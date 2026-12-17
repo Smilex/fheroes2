@@ -320,6 +320,14 @@ Puzzle & Puzzle::operator=( const char * str )
     return *this;
 }
 
+void Puzzle::resetTileOrder()
+{
+    zone1_order = { 0, 1, 2, 3, 4, 5, 6, 11, 12, 17, 18, 23, 24, 29, 30, 35, 36, 41, 42, 43, 44, 45, 46, 47 };
+    zone2_order = { 7, 8, 9, 10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 38, 39, 40 };
+    zone3_order = { 14, 15, 32, 33 };
+    zone4_order = { 20, 21, 26, 27 };
+}
+
 void Puzzle::Update( uint32_t open_obelisk, uint32_t total_obelisk )
 {
     const uint32_t open_puzzle = open_obelisk * numOfPuzzleTiles / total_obelisk;

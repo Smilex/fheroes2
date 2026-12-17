@@ -27,17 +27,21 @@
 #include <cctype>
 #include <cstdint>
 #include <ctime>
+#include <iostream>
 #include <ostream>
 #include <utility>
+#include <vector>
 
 #include "campaign_savedata.h"
 #include "campaign_scenariodata.h"
+#include "color.h"
 #include "dialog.h"
 #include "game.h"
 #include "game_language.h"
 #include "game_over.h"
 #include "logging.h"
 #include "maps_fileinfo.h"
+#include "rand.h"
 #include "save_format_version.h"
 #include "serialize.h"
 #include "settings.h"
@@ -377,6 +381,148 @@ void Game::SetLastSaveName( const std::string & name )
 std::string Game::GetSaveDir()
 {
     return System::concatPath( System::concatPath( System::GetDataDirectory( "fheroes2" ), "files" ), "save" );
+}
+
+std::vector<uint8_t> Game::SerializeWorldState()
+{
+    RWStreamBuf dataStream;
+    dataStream.setBigendian( true );
+
+    dataStream << World::Get() << Settings::Get() << GameOver::Result::Get();
+    if ( Settings::Get().isCampaignGameType() ) {
+        dataStream << Campaign::CampaignSaveData::Get();
+    }
+
+    if ( dataStream.fail() ) {
+        return {};
+    }
+
+    return dataStream.getRaw( 0 );
+}
+
+bool Game::DeserializeWorldState( const std::vector<uint8_t> & buffer )
+{
+    if ( buffer.empty() ) {
+        return false;
+    }
+
+    ROStreamBuf dataStream( buffer );
+    dataStream.setBigendian( true );
+
+    const uint16_t previousVersion = Game::GetVersionOfCurrentSaveFile();
+    Game::SetVersionOfCurrentSaveFile( CURRENT_FORMAT_VERSION );
+
+    dataStream >> World::Get() >> Settings::Get() >> GameOver::Result::Get();
+    if ( !dataStream.fail() && Settings::Get().isCampaignGameType() ) {
+        dataStream >> Campaign::CampaignSaveData::Get();
+    }
+
+    Game::SetVersionOfCurrentSaveFile( previousVersion );
+
+    return !dataStream.fail();
+}
+
+uint64_t Game::HashWorldState()
+{
+    const std::vector<uint8_t> buffer = SerializeWorldState();
+    if ( buffer.empty() ) {
+        return 0;
+    }
+
+    // FNV-1a 64-bit hash over the serialized state bytes.
+    uint64_t hash = 14695981039346656037ULL;
+    for ( const uint8_t byte : buffer ) {
+        hash ^= byte;
+        hash *= 1099511628211ULL;
+    }
+
+    return hash;
+}
+
+bool Game::RunStateHashSelfTest( const std::string & mapPath )
+{
+    // Fix the process/thread RNG before the World singleton is constructed so
+    // that two separate harness runs on the same map start from the same state.
+    // This is not a determinism feature of the game itself.
+    const auto resetHarnessRandom = []() { Rand::CurrentThreadRandomDevice() = Rand::PCG32( 0x5F3759DFULL ); };
+    resetHarnessRandom();
+
+    Settings & conf = Settings::Get();
+    World & currentWorld = World::Get();
+
+    const auto loadState = [&]() -> bool {
+        resetHarnessRandom();
+
+        Maps::FileInfo mapInfo;
+        if ( !mapInfo.readResurrectionMap( mapPath, false, fheroes2::SupportedLanguage::English ) ) {
+            std::cerr << "Failed to read map file: " << mapPath << std::endl;
+            return false;
+        }
+
+        conf.SetGameType( Game::TYPE_STANDARD );
+        conf.setCurrentMapInfo( std::move( mapInfo ) );
+        conf.GetPlayers().SetStartGame();
+
+        if ( !currentWorld.loadResurrectionMap( conf.getCurrentMapInfo().filename ) ) {
+            std::cerr << "Failed to load map into world: " << mapPath << std::endl;
+            return false;
+        }
+
+        // Advance a few days so the harness covers a mid-game state rather than
+        // the pristine day-0 map state.
+        for ( int i = 0; i < 3; ++i ) {
+            currentWorld.NewDay();
+        }
+
+        // Puzzle reveal orders are shuffled when the World singleton is
+        // constructed (before main). Normalize them for the harness so that
+        // two separate process runs on the same map compare the same state.
+        for ( const PlayerColor color : { PlayerColor::BLUE, PlayerColor::GREEN, PlayerColor::RED, PlayerColor::YELLOW, PlayerColor::ORANGE, PlayerColor::PURPLE,
+                                         PlayerColor::NONE } ) {
+            currentWorld.GetKingdom( color ).PuzzleMaps().resetTileOrder();
+        }
+
+        return true;
+    };
+
+    if ( !loadState() ) {
+        return false;
+    }
+
+    const uint64_t initialHash = Game::HashWorldState();
+    const std::vector<uint8_t> serialized = Game::SerializeWorldState();
+    if ( serialized.empty() ) {
+        std::cerr << "State serialization failed." << std::endl;
+        return false;
+    }
+
+    if ( !Game::DeserializeWorldState( serialized ) ) {
+        std::cerr << "State deserialization failed." << std::endl;
+        return false;
+    }
+
+    const uint64_t roundTripHash = Game::HashWorldState();
+
+    // Reload and replay the same short session from the fixed harness seed to
+    // demonstrate that two runs of the same session produce the same hash.
+    if ( !loadState() ) {
+        return false;
+    }
+
+    const uint64_t secondRunHash = Game::HashWorldState();
+
+    std::cout << "Map: " << mapPath << '\n';
+    std::cout << "Serialized bytes: " << serialized.size() << '\n';
+    std::cout << "Initial state hash:  " << initialHash << '\n';
+    std::cout << "Round-trip hash:     " << roundTripHash << '\n';
+    std::cout << "Second run hash:     " << secondRunHash << '\n';
+
+    const bool roundTripOk = ( initialHash != 0 ) && ( initialHash == roundTripHash );
+    const bool repeatRunOk = ( initialHash == secondRunHash );
+    std::cout << "round-trip: " << ( roundTripOk ? "PASS" : "FAIL" ) << '\n';
+    std::cout << "repeat-run: " << ( repeatRunOk ? "PASS" : "FAIL" ) << '\n';
+
+    return roundTripOk && repeatRunOk;
 }
 
 std::string Game::GetSaveFileBaseName()

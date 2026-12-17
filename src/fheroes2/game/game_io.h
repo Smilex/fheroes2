@@ -1,6 +1,6 @@
 /***************************************************************************
  *   fheroes2: https://github.com/ihhub/fheroes2                           *
- *   Copyright (C) 2019 - 2025                                             *
+ *   Copyright (C) 2019 - 2026                                             *
  *                                                                         *
  *   Free Heroes2 Engine: http://sourceforge.net/projects/fheroes2         *
  *   Copyright (C) 2009 by Andrey Afletdinov <fheroes2@gmail.com>          *
@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "game_mode.h"
 
@@ -57,4 +58,14 @@ namespace Game
     bool LoadSAV2FileInfo( std::string filePath, Maps::FileInfo & fileInfo );
 
     bool SaveCompletedCampaignScenario();
+
+    // Serializes the full game world state (World, Settings, GameOver::Result and
+    // campaign data when applicable) into an in-memory big-endian byte buffer.
+    // The on-disk savegame format is unchanged.
+    std::vector<uint8_t> SerializeWorldState();
+    bool DeserializeWorldState( const std::vector<uint8_t> & buffer );
+    uint64_t HashWorldState();
+
+    // Debug-only harness entry point used by `--state-hash-selftest`.
+    bool RunStateHashSelfTest( const std::string & mapPath );
 }

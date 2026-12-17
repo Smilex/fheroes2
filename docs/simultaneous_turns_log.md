@@ -55,3 +55,36 @@ no source edits before Step 0 map; no commits on master.
   1's resolution), and document that interactive GUI feel needs human playtest.
 - Guardrails: no savegame format changes, no network/lobby classes, no
   determinism work, no fog/visibility redesign; revert if a step cannot pass.
+
+## Step 1 — state hash + round-trip harness
+
+- Added `Game::SerializeWorldState()`, `Game::DeserializeWorldState()`,
+  `Game::HashWorldState()` and `Game::RunStateHashSelfTest()` in
+  `src/fheroes2/game/game_io.cpp` (`game_io.h` declarations). Serialization uses
+  the existing `RWStreamBuf`/`ROStreamBuf` big-endian format for `World`,
+  `Settings`, `GameOver::Result` (and campaign data when applicable) entirely
+  in memory; no on-disk savegame format change.
+- `game_io.cpp` uses FNV-1a 64-bit over the serialized bytes. `main()` in
+  `src/fheroes2/game/fheroes2.cpp` handles `--state-hash-selftest [map]`
+  before SDL/display/audio initialization, so the harness runs headless.
+- Harness loads a Resurrection map (`maps/7_deserts.fh2m` by default), advances
+  3 days (`world.NewDay()` loop) to produce a mid-game state, serializes,
+  deserializes, re-hashes, then reloads the same map/session with a fixed
+  harness RNG seed and re-hashes.
+- Decision: `World` and `Puzzle` constructors before `main()` use thread-local
+  RNG to shuffle puzzle reveal orders; added `Puzzle::resetTileOrder()` and
+  call it for all 7 kingdoms inside the harness only, so two separate process
+  runs compare the same state. This does not change normal gameplay or save
+  formats.
+- Build: `make -j$(sysctl -n hw.logicalcpu)` succeeded.
+- Acceptance output (`./fheroes2 --state-hash-selftest maps/7_deserts.fh2m`,
+  run twice in separate processes):
+  - Run 1: `Serialized bytes: 281036`, `Initial state hash:
+    2573283188749910865`, `Round-trip hash: 2573283188749910865`, `Second run
+    hash: 2573283188749910865`, `round-trip: PASS`, `repeat-run: PASS`.
+  - Run 2: `Serialized bytes: 281036`, `Initial state hash:
+    2573283188749910865`, `Round-trip hash: 2573283188749910865`, `Second run
+    hash: 2573283188749910865`, `round-trip: PASS`, `repeat-run: PASS`.
+- Could not run interactive GUI; headless harness covers only the state path.
+- Acceptance: both conditions (hash(state) == hash(deserialize(serialize(state)))
+  on mid-game state; repeat-run same hash) PASS.

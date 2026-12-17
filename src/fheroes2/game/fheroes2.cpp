@@ -25,6 +25,7 @@
 #include <exception>
 #include <iostream>
 #include <memory>
+#include <string>
 
 // Managing compiler warnings for SDL headers
 #if defined( __GNUC__ )
@@ -51,6 +52,7 @@
 #include "game.h"
 #include "game_init.h"
 #include "game_invalid_assets.h"
+#include "game_io.h"
 #include "logging.h"
 
 int main( int argc, char ** argv )
@@ -65,11 +67,16 @@ int main( int argc, char ** argv )
 #endif
 
     try {
-        auto hardwareComponent = Game::createHardwareComponent();
-
         Game::initLogging();
         Game::initDataDir();
         Game::initConfigDir( argv[0] );
+
+        if ( argc > 1 && std::string( argv[1] ) == "--state-hash-selftest" ) {
+            const std::string mapPath = ( argc > 2 ? argv[2] : "maps/7_deserts.fh2m" );
+            return Game::RunStateHashSelfTest( mapPath ) ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
+
+        auto hardwareComponent = Game::createHardwareComponent();
 
         auto coreComponent = Game::createCoreComponent();
         auto displayComponent = Game::createDisplayComponent();
