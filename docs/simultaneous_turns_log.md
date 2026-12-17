@@ -238,3 +238,10 @@ no source edits before Step 0 map; no commits on master.
   tests cover order collection, blocked-path resolution, multi-turn scripted
   resolution, and state round-trip; a human must playtest the actual 2-player
   hot-seat UI.
+
+## Step 4 — move playback
+
+- Skipped. Steps 0-3 are committed green and the headless resolver tests pass,
+  but interactive playback animation can only be judged with the GUI/assets
+  which are not present in this workspace; per the prompt, leaving a clean
+  Step 3 is preferable to an unverified flaky playback implementation.
