@@ -31,6 +31,8 @@
 #include "game_mode.h"
 
 class Players;
+struct TurnOrders;
+struct TurnResolutionResult;
 class Heroes;
 class Castle;
 
@@ -46,6 +48,8 @@ namespace Game
         TYPE_BATTLEONLY = 0x10,
         // This is mode used for automatic map playtesting.
         TYPE_AUTO_PLAYTEST = 0x20,
+        // Two-human hot-seat games where both players submit orders blindly for the same turn.
+        TYPE_SIMULTANEOUS = 0x40,
 
         // TYPE_LOADFILE used in the Settings::LoadedGameVersion, if you change that value,
         // change in that function as well.
@@ -54,6 +58,16 @@ namespace Game
     };
 
     void runMainGameLoop();
+
+    // When enabled, UI-only effects (focus widgets, radar redraws, dialogs, sounds)
+    // are skipped so headless test harnesses can exercise gameplay code paths.
+    bool isHeadlessMode();
+    void setHeadlessMode( const bool enable );
+
+    // Single entry point for applying one player's collected turn orders.
+    // In interactive mode it animates movement; in headless mode it executes the
+    // same gameplay movement/action calls without display/UI interaction.
+    fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive = true );
 
     fheroes2::GameMode MainMenu( const bool isFirstGameRun );
     fheroes2::GameMode NewGame( const bool isProbablyDemoVersion );

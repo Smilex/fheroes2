@@ -65,6 +65,18 @@ namespace
     bool needFadeIn{ true };
 
     uint32_t maps_animation_frame = 0;
+
+    bool headlessMode = false;
+}
+
+bool Game::isHeadlessMode()
+{
+    return headlessMode;
+}
+
+void Game::setHeadlessMode( const bool enable )
+{
+    headlessMode = enable;
 }
 
 bool Game::isCampaign()

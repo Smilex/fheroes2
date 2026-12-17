@@ -149,3 +149,92 @@ no source edits before Step 0 map; no commits on master.
   display/assets are initialized crashed in UI scrollbar generation
   (`ui_scrollbar.cpp:126`), so that test was removed; GUI/animation must be
   playtested by a human. Step 1 harness and build pass.
+
+## Step 3 — simultaneous blind order window (one process)
+
+- Added `Game::TYPE_SIMULTANEOUS = 0x40` in `src/fheroes2/game/game.h:50`.
+  `Game::NewHotSeat( 0 )` (the 2-human hot-seat menu entry) now sets
+  `TYPE_HOTSEAT | TYPE_SIMULTANEOUS` (`src/fheroes2/game/game_newgame.cpp:176`);
+  3-6 player hot-seat still uses sequential `TYPE_HOTSEAT`.
+  `isSimultaneousTurnMode( conf )` (`game_turn_orders.cpp:...`) requires both
+  bits.
+- Rewrote the human phase in `Interface::AdventureMap::StartGame()`
+  (`src/fheroes2/game/game_startgame.cpp`):
+  - Before either window, applies `kingdom.ActionBeforeTurn()` and
+    `kingdom.ActionNewDayResourceUpdate( nullptr )` for all human players so
+    both order windows see the same pre-turn World state (no orders resolved
+    yet). Also autosaves once at day start if configured.
+  - Collects a `TurnOrders` window for each human player in sorted-player order
+    (`SortPlayers`: human players first, ascending player color = player 0 then
+    player 1). Before each window: resets audio, sets `conf.CurrentColor`,
+    recenters/hides panels, covers map with fog via
+    `Maps::updateFogDirectionsInArea(..., 0)`, shows the existing
+    `Game::DialogPlayers( color, "", "%{color} player's turn." )` pass-keyboard
+    dialog, and calls `HumanTurn( ..., isOrderCollectionOnly=true )` so no
+    World state is mutated by collection.
+  - After both windows return `END_TURN`, resolves each `TurnOrders` in fixed
+    order player 0 then player 1 via `Game::ResolveTurnOrders(...)`
+    (interactive animation), checking `GameOver::Result::checkGameOver()`
+    between them. Human players are skipped in the following main player loop
+    while AI players continue in the existing order/branch.
+- Added `prepareHeroMovePath()` in `game_turn_orders.cpp` (declared in
+  `game_turn_orders.h`) and changed `Game::ResolveTurnOrders()` to a single
+  free entry point (`game.h`, `game_startgame.cpp`):
+  - Validates each planned `Route::Step` against current World state. A step is
+    blocked if the tile is no longer passable, occupied by another hero, or the
+    destination object type/ownership changed since collection (covers tile
+    occupied, mine taken/captured, monster killed).
+  - On a blocked path, keeps the valid prefix, stops the hero at the last valid
+    point, records the hero id in `TurnResolutionResult::blockedHeroIds`, and in
+    interactive mode shows `Game::DialogPlayers( heroColor, "Path blocked",
+    "%{color} player, the hero's path was blocked." )`. No bouncing/rerouting.
+  - Interactive mode delegates to `Interface::AdventureMap::ResolveTurnOrders`
+    (same `_startHeroMove` / `Heroes::Move` / `Action` animation path). Headless
+    mode executes the same `Heroes::SetMove/Move/Action` loop without display or
+    input, with a safety step bound (`world.getSize() * 2 + 100`).
+- Added headless guard `Game::isHeadlessMode()` / `Game::setHeadlessMode()`
+  (`game.h/.cpp`, enabled for the CLI harness modes in `fheroes2.cpp`) and
+  guarded UI-only effects in `Heroes::ScoutRadar()` and `Heroes::Action()`
+  (`heroes_action.cpp`) plus `Game::DialogPlayers()` so scripted tests can run
+  without SDL/assets.
+- Added `--simultaneous-turns-selftest` in `fheroes2.cpp`, implemented by
+  `Game::RunSimultaneousTurnsSelfTest()` in `game_io.cpp`. It loads
+  `maps/7_deserts.fh2m`, promotes the first two map players to human, relocates
+  the two chosen heroes to a 5-tile open land run (test fixture only), and:
+  - **Blocked-path test:** both players target the same free tile; player 0
+    resolves first and occupies it, player 1 must stop at the last valid point
+    and report blocked.
+  - **Scripted multi-turn test:** runs 3 consecutive turns, both players collect
+    and resolve move orders each turn (alternating adjacent open tiles), checks
+    heroes moved to destinations, no unexpected blocked paths, and after every
+    turn verifies full-state serialize -> deserialize -> hash round-trip.
+- Acceptance output:
+  - `./fheroes2 --state-hash-selftest maps/7_deserts.fh2m`:
+    `round-trip: PASS`, `repeat-run: PASS`,
+    `order collection (no world mutation): PASS` (initial/round-trip/second-run
+    hash `2573283188749910865`, 281036 bytes).
+  - `./fheroes2 --simultaneous-turns-selftest maps/7_deserts.fh2m`:
+    `blocked-path (occupied tile): PASS (start=450, stopped=449,
+    contested=448, reported=1)`;
+    `scripted simultaneous turn 1: PASS (day=1, bytes=281601)`;
+    `scripted simultaneous turn 2: PASS (day=2, bytes=281601)`;
+    `scripted simultaneous turn 3: PASS (day=3, bytes=281036)`.
+- Decisions a human might want to overrule:
+  - Simultaneous mode is automatically enabled for the 2-human hot-seat menu
+    entry; there is no separate menu/setting/lobby.
+  - Hero movement is the only order type collected. Other actions (castle/hero
+    dialogs, adventure spells, digging, `EventDefaultAction`, sleeping toggle)
+    still mutate World immediately if used during an order window, which can
+    break strict blindness for those actions. This is a known limitation.
+  - At start of simultaneous day, per-player income/events are applied to both
+    players before the first window (`ActionNewDayResourceUpdate(nullptr)`), so
+    event resource dialogs are not shown for humans in this mode; new-week
+    dialog is also skipped for collection windows.
+  - Blocked-path destination-object check is tested via occupied-tile case;
+    mine-taken/monster-dead use the same destination type/ownership comparison
+    but were not separately exercised by the headless test.
+- Could NOT verify interactive GUI flow/animation/pass-keyboard feel because
+  original `DATA`/`ANIM`/`MUSIC` assets are absent in this workspace. Headless
+  tests cover order collection, blocked-path resolution, multi-turn scripted
+  resolution, and state round-trip; a human must playtest the actual 2-player
+  hot-seat UI.

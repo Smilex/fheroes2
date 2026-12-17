@@ -147,8 +147,9 @@ namespace Interface
         fheroes2::GameMode StartGame();
 
         // Applies collected orders through the same hero path/movement/action code path
-        // used by interactive input. Must be invoked from outside the input loop.
-        fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive = true );
+        // used by interactive input, with animation. Prefer Game::ResolveTurnOrders()
+        // as the single external entry point.
+        fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result );
 
         // Returns the planned move for a hero in the currently active order collection, if any.
         const HeroMoveOrder * findActiveHeroMoveOrder( const Heroes & hero ) const;
@@ -175,7 +176,7 @@ namespace Interface
         void MoveHeroFromArrowKeys( Heroes & hero, const int direction );
         void _startHeroMove( Heroes & hero );
 
-        fheroes2::GameMode HumanTurn( const bool isLoadedFromSave, TurnOrders & orders );
+        fheroes2::GameMode HumanTurn( const bool isLoadedFromSave, TurnOrders & orders, const bool isOrderCollectionOnly = false );
 
         IconsPanel _iconsPanel;
         ButtonsPanel _buttonsPanel;

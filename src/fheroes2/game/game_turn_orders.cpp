@@ -23,8 +23,12 @@
 #include <algorithm>
 #include <utility>
 
+#include "direction.h"
+#include "game.h"
 #include "heroes.h"
 #include "maps.h"
+#include "maps_tiles.h"
+#include "settings.h"
 #include "world.h"
 
 HeroMoveOrder * TurnOrders::findHeroMove( const int32_t heroId )
@@ -70,10 +74,15 @@ bool collectHeroMoveOrder( TurnOrders & orders, const Heroes & hero, const int32
         return false;
     }
 
+    const MP2::MapObjectType destinationObjectType = world.getTile( destinationIndex ).getMainObjectType();
+    const PlayerColor destinationObjectOwner = world.ColorCapturedObject( destinationIndex );
+
     if ( HeroMoveOrder * order = orders.findHeroMove( hero.GetID() ); order != nullptr ) {
         order->destinationIndex = destinationIndex;
         order->path = std::move( path );
         order->pathShown = true;
+        order->destinationObjectType = destinationObjectType;
+        order->destinationObjectOwner = destinationObjectOwner;
         return true;
     }
 
@@ -81,6 +90,8 @@ bool collectHeroMoveOrder( TurnOrders & orders, const Heroes & hero, const int32
     order.heroId = hero.GetID();
     order.destinationIndex = destinationIndex;
     order.path = std::move( path );
+    order.destinationObjectType = destinationObjectType;
+    order.destinationObjectOwner = destinationObjectOwner;
     orders.heroMoves.push_back( std::move( order ) );
 
     return true;
@@ -95,4 +106,74 @@ bool removeHeroMoveOrder( TurnOrders & orders, const int32_t heroId )
 
     orders.heroMoves.erase( iter );
     return true;
+}
+
+bool isSimultaneousTurnMode( const Settings & conf )
+{
+    return conf.IsGameType( Game::TYPE_SIMULTANEOUS ) && conf.IsGameType( Game::TYPE_HOTSEAT );
+}
+
+std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const HeroMoveOrder & order, bool & blocked )
+{
+    blocked = false;
+
+    std::list<Route::Step> pathToUse;
+    if ( order.path.empty() ) {
+        blocked = true;
+        return pathToUse;
+    }
+
+    const bool destinationChanged = ( world.getTile( order.destinationIndex ).getMainObjectType() != order.destinationObjectType )
+                                    || ( world.ColorCapturedObject( order.destinationIndex ) != order.destinationObjectOwner );
+
+    int32_t currentIndex = hero.GetIndex();
+    const bool fromWater = hero.isShipMaster();
+
+    for ( const Route::Step & step : order.path ) {
+        const int32_t nextIndex = step.GetIndex();
+        bool stepBlocked = false;
+
+        if ( !Maps::isValidAbsIndex( nextIndex ) || step.GetFrom() != currentIndex ) {
+            stepBlocked = true;
+        }
+        else {
+            const int direction = Maps::GetDirection( currentIndex, nextIndex );
+            if ( direction == Direction::UNKNOWN || direction == Direction::CENTER ) {
+                stepBlocked = true;
+            }
+            else {
+                const Maps::Tile & fromTile = world.getTile( currentIndex );
+                const Maps::Tile & toTile = world.getTile( nextIndex );
+
+                if ( !fromTile.isPassableTo( direction ) ) {
+                    stepBlocked = true;
+                }
+                else if ( !toTile.isPassableFrom( Direction::Reflect( direction ), fromWater, true, hero.GetColor() ) ) {
+                    stepBlocked = true;
+                }
+                else if ( toTile.getHero() != nullptr && toTile.getHero() != &hero ) {
+                    // A tile occupied by another hero (for example, by player 0's resolved move) blocks the path.
+                    stepBlocked = true;
+                }
+                else if ( nextIndex == order.destinationIndex && destinationChanged ) {
+                    // The target object/ownership changed (for example, a monster died or a mine was taken).
+                    stepBlocked = true;
+                }
+            }
+        }
+
+        if ( stepBlocked ) {
+            blocked = true;
+            break;
+        }
+
+        pathToUse.push_back( step );
+        currentIndex = nextIndex;
+    }
+
+    if ( !blocked && destinationChanged ) {
+        blocked = true;
+    }
+
+    return pathToUse;
 }

@@ -3746,6 +3746,10 @@ namespace
 
 void Heroes::ScoutRadar() const
 {
+    if ( Game::isHeadlessMode() ) {
+        return;
+    }
+
     Interface::AdventureMap & I = Interface::AdventureMap::Get();
 
     if ( GetColor() != PlayerColor::NONE ) {
@@ -3789,8 +3793,11 @@ void Heroes::Action( const int tileIndex )
 
     const bool isAIAutoControlMode = player->isAIAutoControlMode();
 
-    if ( !GetKingdom().isControlAI()
-         || ( isAIAutoControlMode && ( !Settings::Get().IsGameType( Game::TYPE_AUTO_PLAYTEST ) || fheroes2::AutoPlaytest::instance().isAnimationEnabled() ) ) ) {
+    const bool isHeadless = Game::isHeadlessMode();
+
+    if ( !isHeadless
+         && ( !GetKingdom().isControlAI()
+              || ( isAIAutoControlMode && ( !Settings::Get().IsGameType( Game::TYPE_AUTO_PLAYTEST ) || fheroes2::AutoPlaytest::instance().isAnimationEnabled() ) ) ) ) {
         focusUpdater = std::make_unique<FocusUpdater>();
 
         if ( isAIAutoControlMode ) {
@@ -3811,7 +3818,7 @@ void Heroes::Action( const int tileIndex )
     assert( heroPosIndex >= 0 );
 
     // Update environment sounds and music before performing the action
-    if ( Game::UpdateSoundsOnFocusUpdate() ) {
+    if ( !isHeadless && Game::UpdateSoundsOnFocusUpdate() ) {
         Game::EnvironmentSoundMixer();
         AudioManager::PlayMusicAsync( MUS::FromGround( world.getTile( heroPosIndex ).GetGround() ), Music::PlaybackMode::RESUME_AND_PLAY_INFINITE );
     }
@@ -3827,7 +3834,7 @@ void Heroes::Action( const int tileIndex )
     }
 
     // Most likely there will be some action or event, immediately center the map on the hero to avoid subsequent minor screen movements
-    if ( isHeroActing || objectType == MP2::OBJ_EVENT ) {
+    if ( !isHeadless && ( isHeroActing || objectType == MP2::OBJ_EVENT ) ) {
         Interface::AdventureMap & I = Interface::AdventureMap::Get();
 
         I.getGameArea().SetCenter( GetCenter() );

@@ -68,4 +68,5 @@ namespace Game
 
     // Debug-only harness entry point used by `--state-hash-selftest`.
     bool RunStateHashSelfTest( const std::string & mapPath );
+    bool RunSimultaneousTurnsSelfTest( const std::string & mapPath );
 }

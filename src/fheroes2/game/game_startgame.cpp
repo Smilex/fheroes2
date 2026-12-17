@@ -251,6 +251,10 @@ fheroes2::GameMode Game::StartGame()
 
 void Game::DialogPlayers( const PlayerColor color, std::string title, std::string message )
 {
+    if ( Game::isHeadlessMode() ) {
+        return;
+    }
+
     const Player * player = Players::Get( color );
     StringReplace( message, "%{color}", ( player ? player->GetName() : Color::String( color ) ) );
 
@@ -736,6 +740,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 
     const bool isAutoPlaytest{ conf.IsGameType( Game::TYPE_AUTO_PLAYTEST ) };
     const bool isAutoPlaytestAnimationEnabled{ fheroes2::AutoPlaytest::instance().isAnimationEnabled() };
+    const bool isSimultaneousGame = isSimultaneousTurnMode( conf ) && !isAutoPlaytest;
 
     const bool isHotSeatGame = conf.IsGameType( Game::TYPE_HOTSEAT );
     if ( !isHotSeatGame ) {
@@ -813,8 +818,132 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 
         res = fheroes2::GameMode::END_TURN;
 
+        if ( isSimultaneousGame ) {
+            struct HumanWindow
+            {
+                TurnOrders orders;
+            };
+
+            // Perform all start-of-day human state updates before either order window so
+            // both players collect orders against the same pre-turn World state.
+            for ( const Player * player : sortedPlayers ) {
+                if ( player == nullptr || player->GetControl() != CONTROL_HUMAN ) {
+                    continue;
+                }
+
+                Kingdom & kingdom = world.GetKingdom( player->GetColor() );
+                if ( !kingdom.isPlay() ) {
+                    continue;
+                }
+
+                kingdom.ActionBeforeTurn();
+                if ( !isLoadedFromSave ) {
+                    kingdom.ActionNewDayResourceUpdate( nullptr );
+                }
+            }
+
+            if ( !isLoadedFromSave && conf.isAutoSaveAtBeginningOfTurnEnabled() ) {
+                Game::AutoSave();
+            }
+
+            std::vector<HumanWindow> humanWindows;
+
+            for ( const Player * player : sortedPlayers ) {
+                if ( player == nullptr || player->GetControl() != CONTROL_HUMAN ) {
+                    continue;
+                }
+
+                const PlayerColor playerColor = player->GetColor();
+                Kingdom & kingdom = world.GetKingdom( playerColor );
+                if ( !kingdom.isPlay() ) {
+                    continue;
+                }
+
+                AudioManager::ResetAudio();
+
+                conf.SetCurrentColor( playerColor );
+
+                _radar.SetHide( true );
+                _radar.SetRedraw( REDRAW_RADAR_CURSOR );
+
+                if ( isHotSeatGame ) {
+                    // Move the area to the center of the map to avoid showing map borders.
+                    _gameArea.SetCenter( fheroes2::Point{ world.w() / 2, world.h() / 2 } );
+
+                    if ( conf.getInterfaceType() == InterfaceType::DYNAMIC && _isCurrentInterfaceEvil != conf.isEvilInterfaceEnabled() ) {
+                        reset();
+                    }
+
+                    _iconsPanel.hideIcons( ICON_ANY );
+                    _statusPanel.Reset();
+
+                    // Fully update fog directions in Hot Seat mode to cover the map with fog on player change.
+                    Maps::updateFogDirectionsInArea( { 0, 0 }, { world.w(), world.h() }, 0 );
+
+                    redraw( REDRAW_GAMEAREA | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+
+                    validateFadeInAndRender();
+
+                    // Reset the music after closing the dialog
+                    const AudioManager::MusicRestorer musicRestorer;
+
+                    AudioManager::PlayMusic( MUS::NEW_MONTH, Music::PlaybackMode::PLAY_ONCE );
+
+                    Game::DialogPlayers( playerColor, "", _( "%{color} player's turn." ) );
+                }
+
+                _iconsPanel.showIcons( ICON_ANY );
+                _iconsPanel.setRedraw();
+
+                HumanWindow window;
+                window.orders.color = playerColor;
+
+                res = HumanTurn( isLoadedFromSave && humanWindows.empty(), window.orders, true );
+                if ( res != fheroes2::GameMode::END_TURN ) {
+                    break;
+                }
+
+                humanWindows.push_back( std::move( window ) );
+            }
+
+            // Resolve in fixed player-index order: first human window (player 0), then second (player 1).
+            if ( res == fheroes2::GameMode::END_TURN ) {
+                for ( HumanWindow & window : humanWindows ) {
+                    if ( !window.orders.empty() ) {
+                        conf.SetCurrentColor( window.orders.color );
+
+                        TurnResolutionResult resolutionResult;
+                        res = Game::ResolveTurnOrders( window.orders, resolutionResult, true );
+
+                        if ( res == fheroes2::GameMode::CANCEL ) {
+                            res = gameResult.checkGameOver();
+                            if ( res == fheroes2::GameMode::CANCEL ) {
+                                res = fheroes2::GameMode::END_TURN;
+                            }
+                        }
+
+                        if ( res != fheroes2::GameMode::END_TURN ) {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if ( res != fheroes2::GameMode::END_TURN ) {
+                conf.SetCurrentColor( PlayerColor::NONE );
+                break;
+            }
+
+            // Both human players' turns were handled above; continue with AI players only.
+            skipTurns = false;
+        }
+
         for ( const Player * player : sortedPlayers ) {
             assert( player != nullptr );
+
+            if ( isSimultaneousGame && player->GetControl() == CONTROL_HUMAN ) {
+                continue;
+            }
 
             if ( skipTurns ) {
                 // Game saves can only be performed during a human player's turn (including when it is under temporary AI control
@@ -887,7 +1016,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 
                     if ( res == fheroes2::GameMode::END_TURN && !humanOrders.empty() ) {
                         TurnResolutionResult resolutionResult;
-                        res = ResolveTurnOrders( humanOrders, resolutionResult, true );
+                        res = Game::ResolveTurnOrders( humanOrders, resolutionResult, true );
                         if ( res == fheroes2::GameMode::CANCEL ) {
                             res = fheroes2::GameMode::END_TURN;
                         }
@@ -1016,7 +1145,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
     return res;
 }
 
-fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSave, TurnOrders & orders )
+fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSave, TurnOrders & orders, const bool isOrderCollectionOnly )
 {
     _activeOrders = &orders;
 
@@ -1045,7 +1174,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
 
     Kingdom & myKingdom = world.GetKingdom( conf.CurrentColor() );
 
-    if ( !isLoadedFromSave ) {
+    if ( !isLoadedFromSave && !isOrderCollectionOnly ) {
         if ( 1 < world.CountWeek() && world.BeginWeek() ) {
             ShowNewWeekDialog();
         }
@@ -1603,7 +1732,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
             setRedraw( REDRAW_GAMEAREA );
         }
 
-        if ( myKingdom.isPlay() ) {
+        if ( !isOrderCollectionOnly && myKingdom.isPlay() ) {
             // These warnings should be shown at the end of the turn
             if ( myCastles.empty() ) {
                 const uint32_t lostTownDays = myKingdom.GetLostTownDays();
@@ -1638,7 +1767,7 @@ const HeroMoveOrder * Interface::AdventureMap::findActiveHeroMoveOrder( const He
     return _activeOrders->findHeroMove( hero.GetID() );
 }
 
-fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive )
+fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result )
 {
     Settings & conf = Settings::Get();
     GameOver::Result & gameResult = GameOver::Result::Get();
@@ -1659,38 +1788,37 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
             continue;
         }
 
-        // Recalculate the path through the same route calculation used by local input,
-        // resolving against the current World state.
-        hero->GetPath().Reset();
-        hero->calculatePath( order.destinationIndex );
+        bool pathBlocked = false;
+        const std::list<Route::Step> pathToUse = prepareHeroMovePath( *hero, order, pathBlocked );
 
-        if ( !hero->GetPath().isValidForMovement() || !hero->MayStillMove( false, true ) ) {
+        const auto reportBlockedPath = [hero]() {
+            Game::DialogPlayers( hero->GetColor(), _( "Path blocked" ), _( "%{color} player, the hero's path was blocked." ) );
+        };
+
+        if ( pathBlocked ) {
             result.blockedHeroIds.push_back( order.heroId );
+        }
+
+        if ( pathToUse.empty() ) {
+            if ( pathBlocked ) {
+                reportBlockedPath();
+            }
             continue;
         }
 
-        if ( !interactive ) {
-            hero->SetMove( true );
+        hero->GetPath().Reset();
+        hero->GetPath().setPath( pathToUse );
 
-            while ( hero->isActive() && hero->isMoveEnabled() ) {
-                hero->Move( true );
-
-                if ( hero->isAction() ) {
-                    const fheroes2::GameMode gameState = gameResult.checkGameOver();
-
-                    hero->ResetAction();
-
-                    if ( gameState != fheroes2::GameMode::CANCEL ) {
-                        hero->SetMove( false );
-
-                        return gameState;
-                    }
-                }
+        if ( !hero->GetPath().isValidForMovement() || !hero->MayStillMove( false, true ) ) {
+            if ( !pathBlocked ) {
+                result.blockedHeroIds.push_back( order.heroId );
             }
-
-            hero->SetMove( false );
-
+            reportBlockedPath();
             continue;
+        }
+
+        if ( pathBlocked ) {
+            reportBlockedPath();
         }
 
         _startHeroMove( *hero );
@@ -1817,6 +1945,73 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
             if ( needRedraw() ) {
                 redraw( 0 );
                 validateFadeInAndRender();
+            }
+        }
+
+        hero->SetMove( false );
+    }
+
+    return fheroes2::GameMode::CANCEL;
+}
+
+fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive )
+{
+    if ( interactive ) {
+        return Interface::AdventureMap::Get().ResolveTurnOrders( orders, result );
+    }
+
+    GameOver::Result & gameResult = GameOver::Result::Get();
+
+    for ( const HeroMoveOrder & order : orders.heroMoves ) {
+        Heroes * hero = world.GetHeroes( order.heroId );
+        if ( hero == nullptr || hero->GetColor() != orders.color || !hero->isActive() ) {
+            continue;
+        }
+
+        bool pathBlocked = false;
+        const std::list<Route::Step> pathToUse = prepareHeroMovePath( *hero, order, pathBlocked );
+
+        if ( pathBlocked ) {
+            result.blockedHeroIds.push_back( order.heroId );
+        }
+
+        if ( pathToUse.empty() ) {
+            continue;
+        }
+
+        hero->GetPath().Reset();
+        hero->GetPath().setPath( pathToUse );
+
+        if ( !hero->GetPath().isValidForMovement() || !hero->MayStillMove( false, true ) ) {
+            if ( !pathBlocked ) {
+                result.blockedHeroIds.push_back( order.heroId );
+            }
+            continue;
+        }
+
+        hero->SetMove( true );
+
+        size_t safetyCounter = 0;
+        const size_t maxSteps = world.getSize() * 2 + 100;
+
+        while ( hero->isActive() && hero->isMoveEnabled() ) {
+            hero->Move( true );
+
+            if ( ++safetyCounter > maxSteps ) {
+                hero->SetMove( false );
+                break;
+            }
+
+            if ( hero->isAction() ) {
+                const fheroes2::GameMode gameState = gameResult.checkGameOver();
+
+                hero->ResetAction();
+
+                if ( gameState != fheroes2::GameMode::CANCEL ) {
+                    hero->SetMove( false );
+
+                    return gameState;
+                }
             }
         }
 

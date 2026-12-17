@@ -172,7 +172,8 @@ fheroes2::GameMode Game::NewHotSeat( const size_t playerCountOptionIndex )
     if ( conf.isCampaignGameType() ) {
         conf.setCurrentMapInfo( {} );
     }
-    conf.SetGameType( Game::TYPE_HOTSEAT );
+    // A two-player hot-seat game uses simultaneous blind order submission.
+    conf.SetGameType( playerCountOptionIndex == 0 ? ( Game::TYPE_HOTSEAT | Game::TYPE_SIMULTANEOUS ) : Game::TYPE_HOTSEAT );
     return playerCountModes[playerCountOptionIndex];
 }
 

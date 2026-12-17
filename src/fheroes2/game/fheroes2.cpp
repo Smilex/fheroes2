@@ -73,7 +73,14 @@ int main( int argc, char ** argv )
 
         if ( argc > 1 && std::string( argv[1] ) == "--state-hash-selftest" ) {
             const std::string mapPath = ( argc > 2 ? argv[2] : "maps/7_deserts.fh2m" );
+            Game::setHeadlessMode( true );
             return Game::RunStateHashSelfTest( mapPath ) ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
+
+        if ( argc > 1 && std::string( argv[1] ) == "--simultaneous-turns-selftest" ) {
+            const std::string mapPath = ( argc > 2 ? argv[2] : "maps/7_deserts.fh2m" );
+            Game::setHeadlessMode( true );
+            return Game::RunSimultaneousTurnsSelfTest( mapPath ) ? EXIT_SUCCESS : EXIT_FAILURE;
         }
 
         auto hardwareComponent = Game::createHardwareComponent();

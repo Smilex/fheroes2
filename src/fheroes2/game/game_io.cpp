@@ -43,6 +43,7 @@
 #include "logging.h"
 #include "heroes.h"
 #include "kingdom.h"
+#include "maps.h"
 #include "maps_fileinfo.h"
 #include "players.h"
 #include "rand.h"
@@ -610,4 +611,372 @@ std::string Game::GetSaveFileExtension( const int gameType )
 bool Game::SaveCompletedCampaignScenario()
 {
     return Save( System::concatPath( GetSaveDir(), GetSaveFileBaseName() ) + "_Complete" + GetSaveFileExtension() );
+}
+
+bool Game::RunSimultaneousTurnsSelfTest( const std::string & mapPath )
+{
+    const auto resetHarnessRandom = []() { Rand::CurrentThreadRandomDevice() = Rand::PCG32( 0x5F3759DFULL ); };
+
+    Settings & conf = Settings::Get();
+    World & currentWorld = World::Get();
+
+    const auto loadFreshState = [&]() -> bool {
+        resetHarnessRandom();
+
+        Maps::FileInfo mapInfo;
+        if ( !mapInfo.readResurrectionMap( mapPath, false, fheroes2::SupportedLanguage::English ) ) {
+            std::cerr << "Failed to read map file: " << mapPath << std::endl;
+            return false;
+        }
+
+        conf.SetGameType( Game::TYPE_HOTSEAT | Game::TYPE_SIMULTANEOUS );
+        if ( !isSimultaneousTurnMode( conf ) ) {
+            std::cerr << "Simultaneous turn mode flag is not active." << std::endl;
+            return false;
+        }
+        conf.setCurrentMapInfo( std::move( mapInfo ) );
+
+        int humanCount = 0;
+        for ( Player * player : conf.GetPlayers() ) {
+            if ( humanCount < 2 ) {
+                player->SetControl( CONTROL_HUMAN );
+                ++humanCount;
+            }
+            else {
+                player->SetControl( CONTROL_AI );
+            }
+        }
+
+        if ( humanCount < 2 ) {
+            std::cerr << "Map does not provide at least two players for simultaneous turns: " << mapPath << std::endl;
+            return false;
+        }
+
+        conf.GetPlayers().SetStartGame();
+
+        if ( !currentWorld.loadResurrectionMap( conf.getCurrentMapInfo().filename ) ) {
+            std::cerr << "Failed to load map into world: " << mapPath << std::endl;
+            return false;
+        }
+
+        // Start on day 1 as StartGame() does.
+        currentWorld.NewDay();
+
+        for ( const PlayerColor color : PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN ) ) ) {
+            currentWorld.ClearFog( color );
+        }
+
+        return true;
+    };
+
+    const auto getHumanColors = [&conf]() {
+        return PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN ) );
+    };
+
+    const auto isSafeTile = [&currentWorld]( const int32_t index ) {
+        if ( !Maps::isValidAbsIndex( index ) ) {
+            return false;
+        }
+
+        const Maps::Tile & tile = currentWorld.getTile( index );
+        if ( tile.getHero() != nullptr ) {
+            return false;
+        }
+        if ( MP2::isInGameActionObject( tile.getMainObjectType(), false ) || MP2::isPickupObject( tile.getMainObjectType() )
+             || tile.getMainObjectType() == MP2::OBJ_MONSTER || tile.getMainObjectType() == MP2::OBJ_CASTLE ) {
+            return false;
+        }
+        if ( !Maps::getMonstersProtectingTile( index, false ).empty() ) {
+            return false;
+        }
+
+        return tile.getMainObjectType() == MP2::OBJ_NONE;
+    };
+
+    const auto orderIsSafe = [&isSafeTile]( const Heroes & hero, const HeroMoveOrder & order ) {
+        if ( order.path.empty() || !isSafeTile( order.destinationIndex ) ) {
+            return false;
+        }
+
+        for ( const Route::Step & step : order.path ) {
+            if ( !isSafeTile( step.GetIndex() ) || !Maps::getMonstersProtectingTile( step.GetIndex(), false ).empty() ) {
+                return false;
+            }
+        }
+
+        return hero.GetColor() != PlayerColor::NONE;
+    };
+
+    const auto findHeroForColor = [&currentWorld]( const PlayerColor color ) -> Heroes * {
+        for ( Heroes * hero : currentWorld.GetKingdom( color ).GetHeroes() ) {
+            if ( hero != nullptr && hero->isActive() && hero->MayStillMove( true, false ) ) {
+                return hero;
+            }
+        }
+
+        return nullptr;
+    };
+
+    const auto findOpenHorizontalRun = [&currentWorld, &isSafeTile]() -> int32_t {
+        const int32_t mapWidth = currentWorld.w();
+        const int32_t mapHeight = currentWorld.h();
+
+        for ( int32_t y = 0; y < mapHeight; ++y ) {
+            for ( int32_t x = 0; x + 4 < mapWidth; ++x ) {
+                bool runIsOpen = true;
+                for ( int32_t offset = 0; offset < 5; ++offset ) {
+                    const int32_t index = y * mapWidth + x + offset;
+                    if ( !isSafeTile( index ) || currentWorld.getTile( index ).isWater() ) {
+                        runIsOpen = false;
+                        break;
+                    }
+                }
+
+                if ( runIsOpen ) {
+                    return y * mapWidth + x;
+                }
+            }
+        }
+
+        return -1;
+    };
+
+    const auto relocateHeroesToOpenRun = [&]( Heroes & hero0, Heroes & hero1, const int32_t runStart ) {
+        hero0.GetPath().Reset();
+        hero0.SetMove( false );
+        hero1.GetPath().Reset();
+        hero1.SetMove( false );
+
+        hero0.Move2Dest( runStart );
+        hero1.Move2Dest( runStart + 4 );
+
+        currentWorld.resetPathfinder();
+
+        for ( const PlayerColor color : PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN ) ) ) {
+            currentWorld.ClearFog( color );
+        }
+    };
+
+    const auto makeOrderFromCandidates = [&orderIsSafe]( TurnOrders & orders, Heroes & hero, const std::vector<int32_t> & candidates, int32_t & destinationOut ) -> bool {
+        if ( !hero.MayStillMove( true, false ) ) {
+            return false;
+        }
+
+        for ( const int32_t destination : candidates ) {
+            if ( destination == hero.GetIndex() ) {
+                continue;
+            }
+
+            TurnOrders candidate;
+            candidate.color = orders.color;
+            if ( !collectHeroMoveOrder( candidate, hero, destination ) ) {
+                continue;
+            }
+
+            const HeroMoveOrder * order = candidate.findHeroMove( hero.GetID() );
+            if ( order == nullptr || !orderIsSafe( hero, *order ) ) {
+                continue;
+            }
+
+            if ( Route::calculatePathPenalty( order->path ) > hero.GetMovePoints() ) {
+                continue;
+            }
+
+            orders = std::move( candidate );
+            destinationOut = destination;
+            return true;
+        }
+
+        return false;
+    };
+
+    if ( !loadFreshState() ) {
+        return false;
+    }
+
+    std::cout << "Simultaneous turns self-test\n";
+
+    const std::vector<PlayerColor> humanColors = getHumanColors();
+    if ( humanColors.size() < 2 ) {
+        std::cerr << "Not enough human players for simultaneous test." << std::endl;
+        return false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Blocked-path test: both players target the same free tile. Player 0
+    // resolves first and occupies it; player 1 must stop at the last valid
+    // point and be reported as blocked.
+    // ---------------------------------------------------------------------
+    const int32_t openRunStart = findOpenHorizontalRun();
+    if ( openRunStart < 0 ) {
+        std::cerr << "Failed to find an open 5-tile run for the blocked-path test." << std::endl;
+        return false;
+    }
+
+    Heroes * const player0Hero = findHeroForColor( humanColors[0] );
+    Heroes * const player1Hero = findHeroForColor( humanColors[1] );
+
+    if ( player0Hero == nullptr || player1Hero == nullptr ) {
+        std::cerr << "Failed to find movable heroes for both human players." << std::endl;
+        return false;
+    }
+
+    relocateHeroesToOpenRun( *player0Hero, *player1Hero, openRunStart );
+
+    const int32_t contestedDestination = openRunStart + 2;
+
+    TurnOrders player0Orders;
+    player0Orders.color = humanColors[0];
+    if ( !collectHeroMoveOrder( player0Orders, *player0Hero, contestedDestination ) ) {
+        std::cerr << "Failed to collect player 0 contested order." << std::endl;
+        return false;
+    }
+
+    TurnOrders player1Orders;
+    player1Orders.color = humanColors[1];
+    if ( !collectHeroMoveOrder( player1Orders, *player1Hero, contestedDestination ) ) {
+        std::cerr << "Failed to collect player 1 contested order." << std::endl;
+        return false;
+    }
+
+    const HeroMoveOrder * const player1Order = player1Orders.findHeroMove( player1Hero->GetID() );
+    if ( player1Order == nullptr || player1Order->path.size() < 2 ) {
+        std::cerr << "Expected player 1 contested path to have at least two steps." << std::endl;
+        return false;
+    }
+
+    const int32_t player1StartIndex = player1Hero->GetIndex();
+
+    {
+        TurnResolutionResult result0;
+        if ( Game::ResolveTurnOrders( player0Orders, result0, false ) != fheroes2::GameMode::CANCEL ) {
+            std::cerr << "Player 0 resolution failed unexpectedly." << std::endl;
+            return false;
+        }
+
+        if ( result0.isPathBlocked( player0Hero->GetID() ) || player0Hero->GetIndex() != contestedDestination ) {
+            std::cerr << "Player 0 did not reach the contested destination." << std::endl;
+            return false;
+        }
+
+        TurnResolutionResult result1;
+        if ( Game::ResolveTurnOrders( player1Orders, result1, false ) != fheroes2::GameMode::CANCEL ) {
+            std::cerr << "Player 1 resolution failed unexpectedly." << std::endl;
+            return false;
+        }
+
+        const bool blockedReported = result1.isPathBlocked( player1Hero->GetID() );
+        const bool stoppedAtLastValidPoint = ( player1Hero->isActive() ) && ( player1Hero->GetIndex() != contestedDestination )
+                                            && ( player1Hero->GetIndex() != player1StartIndex )
+                                            && ( currentWorld.getTile( player1Hero->GetIndex() ).getHero() == player1Hero );
+
+        std::cout << "blocked-path (occupied tile): " << ( blockedReported && stoppedAtLastValidPoint ? "PASS" : "FAIL" )
+                  << " (start=" << player1StartIndex << ", stopped=" << player1Hero->GetIndex() << ", contested=" << contestedDestination
+                  << ", reported=" << blockedReported << ")\n";
+
+        if ( !blockedReported || !stoppedAtLastValidPoint ) {
+            return false;
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Scripted multi-turn run: several consecutive simultaneous turns with
+    // both players submitting and resolving a move order each turn.
+    // ---------------------------------------------------------------------
+    if ( !loadFreshState() ) {
+        return false;
+    }
+
+    const int32_t scriptedRunStart = findOpenHorizontalRun();
+    if ( scriptedRunStart < 0 ) {
+        std::cerr << "Failed to find an open 5-tile run for the scripted turn test." << std::endl;
+        return false;
+    }
+
+    Heroes * scriptedHero0 = findHeroForColor( getHumanColors()[0] );
+    Heroes * scriptedHero1 = findHeroForColor( getHumanColors()[1] );
+    if ( scriptedHero0 == nullptr || scriptedHero1 == nullptr ) {
+        std::cerr << "Failed to find movable heroes for the scripted turn test." << std::endl;
+        return false;
+    }
+
+    const int32_t scriptedHero0Id = scriptedHero0->GetID();
+    const int32_t scriptedHero1Id = scriptedHero1->GetID();
+    const PlayerColor scriptedColor0 = scriptedHero0->GetColor();
+    const PlayerColor scriptedColor1 = scriptedHero1->GetColor();
+
+    relocateHeroesToOpenRun( *scriptedHero0, *scriptedHero1, scriptedRunStart );
+
+    bool scriptedTurnsOk = true;
+
+    for ( int turn = 0; turn < 3 && scriptedTurnsOk; ++turn ) {
+        if ( turn > 0 ) {
+            currentWorld.NewDay();
+        }
+
+        for ( const PlayerColor color : { scriptedColor0, scriptedColor1 } ) {
+            currentWorld.ClearFog( color );
+            Kingdom & kingdom = currentWorld.GetKingdom( color );
+            kingdom.ActionBeforeTurn();
+            kingdom.ActionNewDayResourceUpdate( nullptr );
+        }
+
+        Heroes * hero0 = currentWorld.GetHeroes( scriptedHero0Id );
+        Heroes * hero1 = currentWorld.GetHeroes( scriptedHero1Id );
+        if ( hero0 == nullptr || hero1 == nullptr ) {
+            std::cerr << "A scripted hero disappeared at turn " << turn << std::endl;
+            scriptedTurnsOk = false;
+            break;
+        }
+
+        const int32_t hero0Start = hero0->GetIndex();
+        const int32_t hero1Start = hero1->GetIndex();
+
+        TurnOrders orders0;
+        orders0.color = scriptedColor0;
+        TurnOrders orders1;
+        orders1.color = scriptedColor1;
+
+        int32_t destination0 = -1;
+        int32_t destination1 = -1;
+
+        if ( !makeOrderFromCandidates( orders0, *hero0, { scriptedRunStart, scriptedRunStart + 1 }, destination0 )
+             || !makeOrderFromCandidates( orders1, *hero1, { scriptedRunStart + 4, scriptedRunStart + 3 }, destination1 ) ) {
+            std::cerr << "Failed to create scripted move orders at turn " << turn << std::endl;
+            scriptedTurnsOk = false;
+            break;
+        }
+
+        // Resolve in fixed player-index order (player 0, then player 1).
+        TurnResolutionResult result0;
+        TurnResolutionResult result1;
+        const fheroes2::GameMode mode0 = Game::ResolveTurnOrders( orders0, result0, false );
+        const fheroes2::GameMode mode1 = Game::ResolveTurnOrders( orders1, result1, false );
+
+        const bool ordersResolved = ( mode0 == fheroes2::GameMode::CANCEL ) && ( mode1 == fheroes2::GameMode::CANCEL );
+        const bool heroesMoved = hero0->isActive() && hero1->isActive() && hero0->GetIndex() != hero0Start && hero1->GetIndex() != hero1Start
+                                 && hero0->GetIndex() == destination0 && hero1->GetIndex() == destination1;
+        const bool noUnexpectedBlock = !result0.isPathBlocked( scriptedHero0Id ) && !result1.isPathBlocked( scriptedHero1Id );
+
+        if ( !ordersResolved || !heroesMoved || !noUnexpectedBlock ) {
+            std::cerr << "Scripted simultaneous turn " << ( turn + 1 ) << " failed: resolved=" << ordersResolved << " moved=" << heroesMoved
+                      << " blocked0=" << result0.isPathBlocked( scriptedHero0Id ) << " blocked1=" << result1.isPathBlocked( scriptedHero1Id ) << std::endl;
+            scriptedTurnsOk = false;
+            break;
+        }
+
+        // Verify the full state still serializes/deserializes with the same hash.
+        const uint64_t stateHash = Game::HashWorldState();
+        const std::vector<uint8_t> stateBytes = Game::SerializeWorldState();
+        const bool stateRoundTripOk = ( !stateBytes.empty() ) && Game::DeserializeWorldState( stateBytes ) && ( Game::HashWorldState() == stateHash );
+
+        std::cout << "scripted simultaneous turn " << ( turn + 1 ) << ": " << ( stateRoundTripOk ? "PASS" : "FAIL" ) << " (day=" << currentWorld.CountDay()
+                  << ", bytes=" << stateBytes.size() << ")\n";
+
+        if ( !stateRoundTripOk ) {
+            scriptedTurnsOk = false;
+        }
+    }
+
+    return scriptedTurnsOk;
 }
