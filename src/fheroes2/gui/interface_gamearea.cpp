@@ -40,6 +40,7 @@
 #include "game_assets.h"
 #include "game_delays.h"
 #include "game_interface.h"
+#include "game_turn_orders.h"
 #include "ground.h"
 #include "heroes.h"
 #include "icn.h"
@@ -715,47 +716,66 @@ void Interface::GameArea::Redraw( fheroes2::Image & dst, int flag, bool isPuzzle
 
     const Heroes * currentHero = drawHeroes ? GetFocusHeroes() : nullptr;
 
-    if ( drawRoutes && ( currentHero != nullptr ) && currentHero->GetPath().isShow() ) {
-        const Route::Path & path = currentHero->GetPath();
-        int32_t greenColorSteps = path.GetAllowedSteps();
+    if ( drawRoutes && ( currentHero != nullptr ) ) {
+        Route::Path plannedPath( *currentHero );
+        const Route::Path * pathPtr = nullptr;
 
-        const int32_t pathfinding = currentHero->GetLevelSkill( Skill::Secondary::PATHFINDING );
-
-        Route::Path::const_iterator currentStep = path.begin();
-        Route::Path::const_iterator nextStep = currentStep;
-
-        if ( currentHero->isMoveEnabled() && ( currentHero->GetDirection() == path.GetFrontDirection() ) ) {
-            // Do not draw the first path mark when hero / boat is moving in the direction of the path.
-            ++currentStep;
-            ++nextStep;
-            --greenColorSteps;
+        if ( const HeroMoveOrder * order = Interface::AdventureMap::Get().findActiveHeroMoveOrder( *currentHero );
+             order != nullptr && !order->path.empty() && order->pathShown ) {
+            plannedPath.setPath( order->path );
+            plannedPath.Show();
+            pathPtr = &plannedPath;
+        }
+        else if ( currentHero->GetPath().isShow() ) {
+            pathPtr = &currentHero->GetPath();
         }
 
-        // Not all arrows and their shadows fit in 1 tile. We need to consider an area of 1 tile bigger to properly render everything.
-        const fheroes2::Rect extendedVisibleRoi{ tileROI.x - 1, tileROI.y - 1, tileROI.width + 2, tileROI.height + 2 };
+        if ( pathPtr != nullptr && pathPtr->empty() ) {
+            pathPtr = nullptr;
+        }
 
-        for ( ; currentStep != path.end(); ++currentStep ) {
-            const int32_t tileIndex = currentStep->GetIndex();
-            const fheroes2::Point & mp = Maps::GetPoint( tileIndex );
+        if ( pathPtr != nullptr ) {
+            const Route::Path & path = *pathPtr;
+            int32_t greenColorSteps = path.GetAllowedSteps();
 
-            ++nextStep;
-            --greenColorSteps;
+            const int32_t pathfinding = currentHero->GetLevelSkill( Skill::Secondary::PATHFINDING );
 
-            if ( !( extendedVisibleRoi & mp ) ) {
-                // The mark is on a tile outside the drawing area. Just skip it.
-                continue;
+            Route::Path::const_iterator currentStep = path.begin();
+            Route::Path::const_iterator nextStep = currentStep;
+
+            if ( currentHero->isMoveEnabled() && ( currentHero->GetDirection() == path.GetFrontDirection() ) ) {
+                // Do not draw the first path mark when hero / boat is moving in the direction of the path.
+                ++currentStep;
+                ++nextStep;
+                --greenColorSteps;
             }
 
-            uint32_t routeSpriteIndex = 0;
-            if ( nextStep != path.end() ) {
-                const Maps::Tile & tile = world.getTile( tileIndex );
-                const uint32_t cost = tile.isRoad() ? Maps::Ground::roadPenalty : Maps::Ground::GetPenalty( tile, pathfinding );
+            // Not all arrows and their shadows fit in 1 tile. We need to consider an area of 1 tile bigger to properly render everything.
+            const fheroes2::Rect extendedVisibleRoi{ tileROI.x - 1, tileROI.y - 1, tileROI.width + 2, tileROI.height + 2 };
 
-                routeSpriteIndex = Route::Path::GetIndexSprite( currentStep->GetDirection(), nextStep->GetDirection(), cost );
+            for ( ; currentStep != path.end(); ++currentStep ) {
+                const int32_t tileIndex = currentStep->GetIndex();
+                const fheroes2::Point & mp = Maps::GetPoint( tileIndex );
+
+                ++nextStep;
+                --greenColorSteps;
+
+                if ( !( extendedVisibleRoi & mp ) ) {
+                    // The mark is on a tile outside the drawing area. Just skip it.
+                    continue;
+                }
+
+                uint32_t routeSpriteIndex = 0;
+                if ( nextStep != path.end() ) {
+                    const Maps::Tile & tile = world.getTile( tileIndex );
+                    const uint32_t cost = tile.isRoad() ? Maps::Ground::roadPenalty : Maps::Ground::GetPenalty( tile, pathfinding );
+
+                    routeSpriteIndex = Route::Path::GetIndexSprite( currentStep->GetDirection(), nextStep->GetDirection(), cost );
+                }
+
+                const fheroes2::Sprite & routeSprite = Assets::getImage( ( ( greenColorSteps < 0 ) ? ICN::ROUTERED : ICN::ROUTE ), routeSpriteIndex );
+                BlitOnTile( dst, routeSprite, routeSprite.x() - 12, routeSprite.y() + 2, mp, false, 255 );
             }
-
-            const fheroes2::Sprite & routeSprite = Assets::getImage( ( ( greenColorSteps < 0 ) ? ICN::ROUTERED : ICN::ROUTE ), routeSpriteIndex );
-            BlitOnTile( dst, routeSprite, routeSprite.x() - 12, routeSprite.y() + 2, mp, false, 255 );
         }
     }
 

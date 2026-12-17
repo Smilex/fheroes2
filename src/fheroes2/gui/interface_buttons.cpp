@@ -1,6 +1,6 @@
 /***************************************************************************
  *   fheroes2: https://github.com/ihhub/fheroes2                           *
- *   Copyright (C) 2019 - 2025                                             *
+ *   Copyright (C) 2019 - 2026                                             *
  *                                                                         *
  *   Free Heroes2 Engine: http://sourceforge.net/projects/fheroes2         *
  *   Copyright (C) 2009 by Andrey Afletdinov <fheroes2@gmail.com>          *
@@ -28,6 +28,7 @@
 
 #include "dialog.h"
 #include "game_interface.h"
+#include "game_turn_orders.h"
 #include "heroes.h"
 #include "icn.h"
 #include "interface_base.h"
@@ -246,7 +247,20 @@ void Interface::ButtonsPanel::_setButtonStatus()
 {
     Heroes * currentHero = GetFocusHeroes();
 
-    if ( currentHero && currentHero->GetPath().isValidForMovement() && currentHero->MayStillMove( false, true ) ) {
+    bool hasActiveOrderPath = false;
+    if ( currentHero != nullptr ) {
+        if ( const HeroMoveOrder * order = Interface::AdventureMap::Get().findActiveHeroMoveOrder( *currentHero ); order != nullptr && !order->path.empty() ) {
+            Route::Path previewPath( *currentHero );
+            previewPath.setPath( order->path );
+            hasActiveOrderPath = previewPath.isValidForMovement();
+        }
+    }
+
+    const bool canMoveByPath = ( hasActiveOrderPath && currentHero != nullptr && currentHero->MayStillMove( true, true ) )
+                               || ( currentHero != nullptr && !hasActiveOrderPath && currentHero->GetPath().isValidForMovement()
+                                    && currentHero->MayStillMove( false, true ) );
+
+    if ( currentHero && canMoveByPath ) {
         // Move button: to move the hero by the specified path.
         _buttonHeroMovement.setICNIndexes( 2, 3 );
         _buttonHeroMovement.enable();
@@ -256,7 +270,7 @@ void Interface::ButtonsPanel::_setButtonStatus()
         _buttonHeroMovement.setICNIndexes( 16, 17 );
         _buttonHeroMovement.enable();
     }
-    else if ( currentHero && currentHero->GetPath().isValidForMovement() ) {
+    else if ( currentHero && ( hasActiveOrderPath || currentHero->GetPath().isValidForMovement() ) ) {
         // Inactive button: to show the hero's path can be reset.
         _buttonHeroMovement.setICNIndexes( 18, 19 );
         _buttonHeroMovement.enable();

@@ -44,6 +44,7 @@
 #include "game_io.h"
 #include "game_mode.h"
 #include "game_over.h"
+#include "game_turn_orders.h"
 #include "heroes.h"
 #include "image.h"
 #include "interface_base.h"
@@ -81,6 +82,23 @@ void Interface::AdventureMap::ShowPathOrStartMoveHero( Heroes * hero, const int3
     }
 
     assert( !hero->Modes( Heroes::ENABLEMOVE ) );
+
+    if ( _activeOrders != nullptr ) {
+        const HeroMoveOrder * existing = _activeOrders->findHeroMove( hero->GetID() );
+        if ( existing != nullptr && existing->destinationIndex == destinationIdx ) {
+            return;
+        }
+
+        if ( collectHeroMoveOrder( *_activeOrders, *hero, destinationIdx ) ) {
+            DEBUG_LOG( DBG_GAME, DBG_TRACE,
+                       hero->GetName() << ", distance: " << world.getDistance( *hero, destinationIdx ) << ", orders: " << _activeOrders->heroMoves.size() )
+        }
+
+        _gameArea.SetRedraw();
+        _buttonsPanel.setRedraw();
+
+        return;
+    }
 
     const Route::Path & path = hero->GetPath();
 
@@ -181,6 +199,22 @@ void Interface::AdventureMap::EventNextHero()
 fheroes2::GameMode Interface::AdventureMap::EventHeroMovement()
 {
     if ( Heroes * hero = GetFocusHeroes(); hero ) {
+        if ( _activeOrders != nullptr ) {
+            const HeroMoveOrder * order = _activeOrders->findHeroMove( hero->GetID() );
+            if ( order != nullptr && !order->path.empty() ) {
+                // The order is already queued and will be resolved after the order collection phase.
+                setRedraw( REDRAW_GAMEAREA | REDRAW_BUTTONS );
+
+                return fheroes2::GameMode::CANCEL;
+            }
+
+            if ( MP2::isRevisitAllowedForObject( hero->getObjectTypeUnderHero(), hero->isShipMaster() ) ) {
+                return EventDefaultAction();
+            }
+
+            return fheroes2::GameMode::CANCEL;
+        }
+
         if ( hero->GetPath().isValidForMovement() && hero->MayStillMove( false, true ) ) {
             _startHeroMove( *hero );
         }
@@ -204,7 +238,12 @@ void Interface::AdventureMap::EventResetHeroPath()
         return;
     }
 
-    hero->GetPath().Reset();
+    if ( _activeOrders != nullptr ) {
+        removeHeroMoveOrder( *_activeOrders, hero->GetID() );
+    }
+    else {
+        hero->GetPath().Reset();
+    }
 
     setRedraw( REDRAW_GAMEAREA | REDRAW_BUTTONS );
 }

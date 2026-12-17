@@ -53,6 +53,7 @@
 #include "game_io.h"
 #include "game_mode.h"
 #include "game_over.h"
+#include "game_turn_orders.h"
 #include "heroes.h"
 #include "icn.h"
 #include "image.h"
@@ -840,6 +841,9 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 _radar.SetHide( true );
                 _radar.SetRedraw( REDRAW_RADAR_CURSOR );
 
+                TurnOrders humanOrders;
+                humanOrders.color = playerColor;
+
                 switch ( kingdom.GetControl() ) {
                 case CONTROL_HUMAN:
                     // Reset environment sounds and music theme at the beginning of the human turn
@@ -879,7 +883,15 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     _iconsPanel.showIcons( ICON_ANY );
                     _iconsPanel.setRedraw();
 
-                    res = HumanTurn( isLoadedFromSave );
+                    res = HumanTurn( isLoadedFromSave, humanOrders );
+
+                    if ( res == fheroes2::GameMode::END_TURN && !humanOrders.empty() ) {
+                        TurnResolutionResult resolutionResult;
+                        res = ResolveTurnOrders( humanOrders, resolutionResult, true );
+                        if ( res == fheroes2::GameMode::CANCEL ) {
+                            res = fheroes2::GameMode::END_TURN;
+                        }
+                    }
 
                     // Skip resetting Audio after winning scenario because MUS::VICTORY should continue playing.
                     if ( res == fheroes2::GameMode::HIGHSCORES_STANDARD ) {
@@ -1004,8 +1016,10 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
     return res;
 }
 
-fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSave )
+fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSave, TurnOrders & orders )
 {
+    _activeOrders = &orders;
+
     if ( isLoadedFromSave ) {
         updateFocus();
     }
@@ -1119,6 +1133,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
 
             // Control has just been transferred to AI, end the turn immediately
             if ( player->isAIAutoControlMode() ) {
+                _activeOrders = nullptr;
                 return fheroes2::GameMode::END_TURN;
             }
         }
@@ -1609,7 +1624,206 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
         }
     }
 
+    _activeOrders = nullptr;
+
     return res;
+}
+
+const HeroMoveOrder * Interface::AdventureMap::findActiveHeroMoveOrder( const Heroes & hero ) const
+{
+    if ( _activeOrders == nullptr ) {
+        return nullptr;
+    }
+
+    return _activeOrders->findHeroMove( hero.GetID() );
+}
+
+fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive )
+{
+    Settings & conf = Settings::Get();
+    GameOver::Result & gameResult = GameOver::Result::Get();
+    LocalEvent & le = LocalEvent::Get();
+    Cursor & cursor = Cursor::Get();
+
+    const std::vector<Game::DelayType> delayTypes = { Game::DelayType::CURRENT_HERO_DELAY, Game::DelayType::MAPS_DELAY };
+
+    const auto resetCursor = [this, &cursor]() {
+        cursor.SetThemes( Cursor::POINTER );
+
+        _gameArea.SetUpdateCursor();
+    };
+
+    for ( const HeroMoveOrder & order : orders.heroMoves ) {
+        Heroes * hero = world.GetHeroes( order.heroId );
+        if ( hero == nullptr || hero->GetColor() != orders.color || !hero->isActive() ) {
+            continue;
+        }
+
+        // Recalculate the path through the same route calculation used by local input,
+        // resolving against the current World state.
+        hero->GetPath().Reset();
+        hero->calculatePath( order.destinationIndex );
+
+        if ( !hero->GetPath().isValidForMovement() || !hero->MayStillMove( false, true ) ) {
+            result.blockedHeroIds.push_back( order.heroId );
+            continue;
+        }
+
+        if ( !interactive ) {
+            hero->SetMove( true );
+
+            while ( hero->isActive() && hero->isMoveEnabled() ) {
+                hero->Move( true );
+
+                if ( hero->isAction() ) {
+                    const fheroes2::GameMode gameState = gameResult.checkGameOver();
+
+                    hero->ResetAction();
+
+                    if ( gameState != fheroes2::GameMode::CANCEL ) {
+                        hero->SetMove( false );
+
+                        return gameState;
+                    }
+                }
+            }
+
+            hero->SetMove( false );
+
+            continue;
+        }
+
+        _startHeroMove( *hero );
+
+        bool stopHero = false;
+        int heroAnimationFrameCount = 0;
+        fheroes2::Point heroAnimationOffset;
+        int heroAnimationSpriteId = 0;
+
+        while ( hero->isActive() && hero->isMoveEnabled() ) {
+            if ( !le.HandleEvents( Game::isDelayNeeded( delayTypes ), true ) ) {
+                if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
+                    hero->SetMove( false );
+
+                    return fheroes2::GameMode::QUIT_GAME;
+                }
+
+                continue;
+            }
+
+            if ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.isMouseRightButtonPressed() ) {
+                stopHero = true;
+            }
+
+            if ( Game::validateAnimationDelay( Game::DelayType::CURRENT_HERO_DELAY ) ) {
+                bool resetHeroSprite = false;
+                if ( heroAnimationFrameCount > 0 ) {
+                    const int32_t heroMovementSkipValue = Game::HumanHeroAnimSpeedMultiplier();
+
+                    _gameArea.ShiftCenter( { heroAnimationOffset.x * heroMovementSkipValue, heroAnimationOffset.y * heroMovementSkipValue } );
+                    _gameArea.SetRedraw();
+
+                    if ( heroAnimationOffset != fheroes2::Point() ) {
+                        Game::EnvironmentSoundMixer();
+                    }
+
+                    heroAnimationFrameCount -= heroMovementSkipValue;
+                    if ( ( heroAnimationFrameCount & 0x3 ) == 0 ) {
+                        hero->SetSpriteIndex( heroAnimationSpriteId );
+
+                        if ( heroAnimationFrameCount == 0 ) {
+                            resetHeroSprite = true;
+                        }
+                        else {
+                            ++heroAnimationSpriteId;
+                        }
+                    }
+
+                    const int offsetStep = ( ( 4 - ( heroAnimationFrameCount & 0x3 ) ) & 0x3 );
+                    hero->SetOffset( { heroAnimationOffset.x * offsetStep, heroAnimationOffset.y * offsetStep } );
+                }
+
+                if ( heroAnimationFrameCount == 0 ) {
+                    if ( resetHeroSprite ) {
+                        hero->SetSpriteIndex( heroAnimationSpriteId - 1 );
+                    }
+
+                    if ( hero->isMoveEnabled() ) {
+                        if ( hero->Move( 10 == conf.HeroesMoveSpeed() ) ) {
+                            const RedrawLocker redrawLocker( *this );
+
+                            _gameArea.SetCenter( hero->GetCenter() );
+
+                            if ( stopHero ) {
+                                hero->SetMove( false );
+                                stopHero = false;
+                            }
+                        }
+                        else {
+                            if ( const fheroes2::Point movement( hero->MovementDirection() ); movement != fheroes2::Point() ) {
+                                const RedrawLocker redrawLocker( *this );
+                                const int32_t heroMovementSkipValue = Game::HumanHeroAnimSpeedMultiplier();
+
+                                heroAnimationOffset = movement;
+                                _gameArea.ShiftCenter( movement );
+
+                                heroAnimationFrameCount = 32 - heroMovementSkipValue;
+                                heroAnimationSpriteId = hero->GetSpriteIndex();
+                                if ( heroMovementSkipValue < 4 ) {
+                                    hero->SetSpriteIndex( heroAnimationSpriteId - 1 );
+                                    hero->SetOffset( { heroAnimationOffset.x * heroMovementSkipValue, heroAnimationOffset.y * heroMovementSkipValue } );
+                                }
+                                else {
+                                    ++heroAnimationSpriteId;
+                                }
+                            }
+
+                            _gameArea.SetRedraw();
+                        }
+
+                        if ( hero->isAction() ) {
+                            const fheroes2::GameMode gameState = gameResult.checkGameOver();
+
+                            hero->ResetAction();
+
+                            if ( gameState != fheroes2::GameMode::CANCEL ) {
+                                hero->SetMove( false );
+
+                                return gameState;
+                            }
+                        }
+
+                        if ( !hero->isMoveEnabled() ) {
+                            hero->SetMove( false );
+
+                            if ( Game::isFadeInNeeded() ) {
+                                _gameArea.SetUpdateCursor();
+                            }
+                            else if ( le.isMouseCursorPosInArea( _gameArea.GetROI() ) ) {
+                                cursor.SetThemes( GetCursorTileIndex( _gameArea.GetValidTileIdFromPoint( le.getMouseCursorPos() ) ) );
+                            }
+                            else {
+                                resetCursor();
+                            }
+                        }
+                    }
+                    else {
+                        hero->SetMove( false );
+                        _gameArea.SetUpdateCursor();
+                    }
+                }
+            }
+
+            if ( needRedraw() ) {
+                redraw( 0 );
+                validateFadeInAndRender();
+            }
+        }
+
+        hero->SetMove( false );
+    }
+
+    return fheroes2::GameMode::CANCEL;
 }
 
 void Interface::AdventureMap::mouseCursorAreaClickLeft( const int32_t tileIndex )

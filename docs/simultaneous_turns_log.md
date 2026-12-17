@@ -88,3 +88,64 @@ no source edits before Step 0 map; no commits on master.
 - Could not run interactive GUI; headless harness covers only the state path.
 - Acceptance: both conditions (hash(state) == hash(deserialize(serialize(state)))
   on mid-game state; repeat-run same hash) PASS.
+
+## Step 2 — separate order collection from order resolution
+
+- Added explicit order representation in
+  `src/fheroes2/game/game_turn_orders.h/.cpp`:
+  - `HeroMoveOrder` (hero id, destination tile, planned `Route::Step` path,
+    path visibility), `TurnOrders` (player color + vector of hero moves),
+    `TurnResolutionResult` (blocked hero ids).
+  - `collectHeroMoveOrder()` computes `world.getPath()` and stores the path in
+    the `TurnOrders` object only; it does not write `Heroes::_path`, move
+    heroes, or change world tiles. `removeHeroMoveOrder()` cancels one order.
+- Refactored human turn collection:
+  - `Interface::AdventureMap::HumanTurn( isLoadedFromSave, TurnOrders & )`
+    (`src/fheroes2/game/game_startgame.cpp:1019`) sets `_activeOrders` while the
+    input loop runs.
+  - `interface_events.cpp` path handlers (`ShowPathOrStartMoveHero`,
+    `EventHeroMovement`, `EventResetHeroPath`) now create/replace/remove
+    orders in `_activeOrders` instead of calling `hero->calculatePath()` /
+    `_startHeroMove()` during collection. `EventHeroMovement` leaves queued
+    paths to be resolved after the input loop.
+  - Route drawing (`interface_gamearea.cpp:718+`) and movement button state
+    (`interface_buttons.cpp:249+`) read the planned path from the active
+    `TurnOrders` via `findActiveHeroMoveOrder()`.
+- Added single resolution entry point
+  `Interface::AdventureMap::ResolveTurnOrders( const TurnOrders &, TurnResolutionResult &, bool interactive )`
+  (`src/fheroes2/game/game_startgame.cpp:1641`), invoked from `StartGame()`
+  *outside* `HumanTurn()` after the human turn input loop returns END_TURN
+  (`game_startgame.cpp:886-894`).
+  - It looks up each ordered hero, calls the same
+    `hero->calculatePath( destination )`, then `SetMove(true)` (or
+    `_startHeroMove` in interactive mode), and runs the same `Heroes::Move` /
+    `_moveStep` / `Action` / `ActionNewPosition` path used by the old local
+    input animation. It also returns early on `GameOver::Result::checkGameOver`.
+  - Non-interactive mode (`interactive=false`) runs the same movement code with
+    `hero->Move(true)` without animation delays (intended for harness use).
+- Decisions a human might overrule:
+  - In this step all human hero movements are collected and resolved once at
+    End Turn, including single-player (interactive movement now happens after
+    End Turn instead of immediately on the second click). The movement/action
+    code path is the same, but timing/animation UX differs until Step 3's
+    simultaneous window makes this explicit.
+  - Only hero movement orders are represented. Castle/hero dialogs, adventure
+    spells, digging and `EventDefaultAction` still mutate state directly during
+    the order window (not modeled as orders yet); this is a limitation to
+    document/revisit for full simultaneous play.
+- Headless verification at end of Step 2:
+  `./fheroes2 --state-hash-selftest maps/7_deserts.fh2m` output:
+  - `Initial state hash:  2573283188749910865`
+  - `Round-trip hash:     2573283188749910865`
+  - `Second run hash:     2573283188749910865`
+  - `round-trip: PASS`, `repeat-run: PASS`,
+    `order collection (no world mutation): PASS`.
+- The harness now also collects one reachable hero move order on the loaded
+  map (after clearing human fog as `StartGame()` does) and asserts the
+  serialized World hash before/after collection is identical.
+- Could NOT verify interactive single-player behavior because the workspace has
+  no original game `DATA`/`ANIM`/`MUSIC` assets and the GUI cannot be launched.
+  A headless attempt to call `ResolveTurnOrders(interactive=false)` before the
+  display/assets are initialized crashed in UI scrollbar generation
+  (`ui_scrollbar.cpp:126`), so that test was removed; GUI/animation must be
+  playtested by a human. Step 1 harness and build pass.

@@ -1,6 +1,6 @@
 /***************************************************************************
  *   fheroes2: https://github.com/ihhub/fheroes2                           *
- *   Copyright (C) 2019 - 2025                                             *
+ *   Copyright (C) 2019 - 2026                                             *
  *                                                                         *
  *   Free Heroes2 Engine: http://sourceforge.net/projects/fheroes2         *
  *   Copyright (C) 2009 by Andrey Afletdinov <fheroes2@gmail.com>          *
@@ -26,6 +26,7 @@
 #include <cstdint>
 
 #include "game_mode.h"
+#include "game_turn_orders.h"
 #include "interface_base.h"
 #include "interface_buttons.h"
 #include "interface_cpanel.h"
@@ -145,6 +146,13 @@ namespace Interface
 
         fheroes2::GameMode StartGame();
 
+        // Applies collected orders through the same hero path/movement/action code path
+        // used by interactive input. Must be invoked from outside the input loop.
+        fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive = true );
+
+        // Returns the planned move for a hero in the currently active order collection, if any.
+        const HeroMoveOrder * findActiveHeroMoveOrder( const Heroes & hero ) const;
+
         void mouseCursorAreaClickLeft( const int32_t tileIndex ) override;
         void mouseCursorAreaPressRight( const int32_t tileIndex ) const override;
         void mouseCursorAreaLongPressLeft( const int32_t tileIndex ) override;
@@ -167,7 +175,7 @@ namespace Interface
         void MoveHeroFromArrowKeys( Heroes & hero, const int direction );
         void _startHeroMove( Heroes & hero );
 
-        fheroes2::GameMode HumanTurn( const bool isLoadedFromSave );
+        fheroes2::GameMode HumanTurn( const bool isLoadedFromSave, TurnOrders & orders );
 
         IconsPanel _iconsPanel;
         ButtonsPanel _buttonsPanel;
@@ -176,5 +184,8 @@ namespace Interface
 
         bool _lockRedraw;
         bool _isCurrentInterfaceEvil;
+
+        // Non-owning pointer to the order collection active during HumanTurn().
+        TurnOrders * _activeOrders{ nullptr };
     };
 }

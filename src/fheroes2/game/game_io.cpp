@@ -39,8 +39,12 @@
 #include "game.h"
 #include "game_language.h"
 #include "game_over.h"
+#include "game_turn_orders.h"
 #include "logging.h"
+#include "heroes.h"
+#include "kingdom.h"
 #include "maps_fileinfo.h"
+#include "players.h"
 #include "rand.h"
 #include "save_format_version.h"
 #include "serialize.h"
@@ -522,7 +526,48 @@ bool Game::RunStateHashSelfTest( const std::string & mapPath )
     std::cout << "round-trip: " << ( roundTripOk ? "PASS" : "FAIL" ) << '\n';
     std::cout << "repeat-run: " << ( repeatRunOk ? "PASS" : "FAIL" ) << '\n';
 
-    return roundTripOk && repeatRunOk;
+    // Collecting a move order must not mutate the serialized World state.
+    // Clear fog for human players first, as StartGame() does when a new map starts,
+    // so pathfinding can actually produce a route.
+    const PlayerColorsSet humanColors = conf.GetPlayers().GetColors( CONTROL_HUMAN );
+    for ( const PlayerColor color : PlayerColorsVector( humanColors ) ) {
+        currentWorld.ClearFog( color );
+    }
+
+    bool collectionOrderCreated = false;
+    const uint64_t beforeOrderHash = Game::HashWorldState();
+
+    for ( const PlayerColor color : PlayerColorsVector( humanColors ) ) {
+        for ( Heroes * hero : currentWorld.GetKingdom( color ).GetHeroes() ) {
+            if ( hero == nullptr || !hero->MayStillMove( true, false ) ) {
+                continue;
+            }
+
+            TurnOrders orders;
+            orders.color = color;
+
+            for ( size_t tileIndex = 0; tileIndex < currentWorld.getSize(); ++tileIndex ) {
+                if ( collectHeroMoveOrder( orders, *hero, static_cast<int32_t>( tileIndex ) ) ) {
+                    collectionOrderCreated = true;
+                    break;
+                }
+            }
+
+            if ( collectionOrderCreated ) {
+                break;
+            }
+        }
+
+        if ( collectionOrderCreated ) {
+            break;
+        }
+    }
+
+    const uint64_t afterOrderHash = Game::HashWorldState();
+    const bool collectionNoMutation = collectionOrderCreated && beforeOrderHash == afterOrderHash;
+    std::cout << "order collection (no world mutation): " << ( collectionNoMutation ? "PASS" : "FAIL" ) << '\n';
+
+    return roundTripOk && repeatRunOk && collectionNoMutation;
 }
 
 std::string Game::GetSaveFileBaseName()
