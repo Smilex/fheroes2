@@ -35,6 +35,15 @@
 
 namespace Network
 {
+    struct JoinedPlayerInfo
+    {
+        PeerId peer{ INVALID_PEER_ID };
+        std::string name;
+        uint32_t slot{ 0 };
+        PlayerColor color{ PlayerColor::NONE };
+        bool spectator{ false };
+    };
+
     // Host-authoritative gameplay coordinator built on HostSession and the
     // existing turn-order / world-state / battle-trace serialization.
     // The host is assumed to control the first human color; joined clients are
@@ -56,6 +65,7 @@ namespace Network
         std::vector<PlayerColor> humanColors() const;
         std::vector<PeerId> joinedPeers() const;
         std::vector<PeerId> spectatorPeers() const;
+        std::vector<JoinedPlayerInfo> joinedPlayerInfo() const;
         bool allPlayersJoined() const;
 
         bool syncWorldState();
@@ -77,6 +87,7 @@ namespace Network
         std::vector<PlayerColor> _humanColors;
         PlayerColor _localColor{ PlayerColor::NONE };
         std::map<PeerId, PlayerColor> _peerColors;
+        std::map<PeerId, JoinedPlayerInfo> _joinedPlayerInfo;
         std::vector<PeerId> _spectatorPeers;
         std::map<PlayerColor, TurnOrders> _remoteOrders;
         TurnOrders _localOrders;
@@ -105,6 +116,7 @@ namespace Network
 
         bool isJoined() const;
         bool isRejected() const;
+        const std::string & rejectionReason() const;
         bool isSpectator() const;
         bool isWorldSynced() const;
         uint32_t worldStateUpdates() const;

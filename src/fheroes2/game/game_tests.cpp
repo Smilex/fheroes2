@@ -54,6 +54,7 @@
 #include "heroes.h"
 #include "kingdom.h"
 #include "loopback_transport.h"
+#include "lobby.h"
 #include "map_format_info.h"
 #include "maps.h"
 #include "maps_fileinfo.h"
@@ -3138,6 +3139,104 @@ return false;
     }
 #endif
 
+    bool testNetworkLobby( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        auto spectatorTransport = network.createTransport();
+        auto badTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport || !spectatorTransport || !badTransport ) {
+            return false;
+        }
+
+        Network::HostLobby host( std::move( hostTransport ), "test-map", "HostPlayer", humanColors );
+        Network::ClientLobby client( std::move( clientTransport ), "test-map", "Alice", humanColors );
+        Network::ClientLobby spectator( std::move( spectatorTransport ), "test-map", "Watcher", humanColors, true );
+        Network::ClientLobby badClient( std::move( badTransport ), "wrong-map", "Bob", humanColors );
+
+        const Network::Endpoint endpoint{ "127.0.0.1", 24681 };
+        if ( !host.start( endpoint ) || !spectator.connect( endpoint ) ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 6 && !spectator.isJoined(); ++i ) {
+            host.process();
+            spectator.process();
+        }
+        if ( !spectator.isJoined() || host.allPlayersJoined() || host.startGame() || host.isStarted() ) {
+            return false;
+        }
+
+        if ( !client.connect( endpoint ) || !badClient.connect( endpoint ) ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 12; ++i ) {
+            host.process();
+            client.process();
+            spectator.process();
+            badClient.process();
+            if ( host.allPlayersJoined() && client.isJoined() && badClient.isRejected() ) {
+                break;
+            }
+        }
+
+        if ( host.mapId() != "test-map" || host.playerName() != "HostPlayer" || !host.allPlayersJoined() || host.isStarted() || !client.isJoined()
+             || !badClient.isRejected() || badClient.rejectionReason() != "map mismatch" || client.playerSlot() != 1
+             || client.localColor() != humanColors[1] || !spectator.isSpectator() || spectator.playerSlot() != 0
+             || spectator.localColor() != PlayerColor::NONE ) {
+            return false;
+        }
+
+        const std::vector<Network::LobbyPlayer> players = host.players();
+        if ( players.size() != 3 ) {
+            return false;
+        }
+
+        bool sawHost = false;
+        bool sawClient = false;
+        bool sawSpectator = false;
+        for ( const Network::LobbyPlayer & player : players ) {
+            if ( player.name == "HostPlayer" && player.slot == 0 && player.color == humanColors[0] && player.local && !player.spectator ) {
+                sawHost = true;
+            }
+            else if ( player.name == "Alice" && player.slot == 1 && player.color == humanColors[1] && !player.local && !player.spectator ) {
+                sawClient = true;
+            }
+            else if ( player.name == "Watcher" && player.slot == 0 && player.color == PlayerColor::NONE && !player.local && player.spectator ) {
+                sawSpectator = true;
+            }
+        }
+        if ( !sawHost || !sawClient || !sawSpectator ) {
+            return false;
+        }
+
+        if ( client.isReadyToStart() || spectator.isReadyToStart() || !host.startGame() || !host.isStarted() || host.startGame() ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 8 && ( !client.isReadyToStart() || !spectator.isReadyToStart() ); ++i ) {
+            client.process();
+            spectator.process();
+        }
+        if ( !client.isReadyToStart() || !spectator.isReadyToStart() || client.gameSession().worldStateUpdates() != 1
+             || spectator.gameSession().worldStateUpdates() != 1 ) {
+            return false;
+        }
+
+        client.shutdown();
+        spectator.shutdown();
+        badClient.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testNetworkGameFlow( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -4535,6 +4634,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
+        { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },

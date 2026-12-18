@@ -278,6 +278,7 @@ namespace Network
     {
         _transport.shutdown();
         _hostPeer = INVALID_PEER_ID;
+        _rejectionReason.clear();
         _joined = false;
         _rejected = false;
         _connecting = false;
@@ -317,6 +318,11 @@ namespace Network
         return _rejected;
     }
 
+    const std::string & ClientSession::rejectionReason() const
+    {
+        return _rejectionReason;
+    }
+
     bool ClientSession::isSpectator() const
     {
         return _spectator;
@@ -341,6 +347,8 @@ namespace Network
 
     void ClientSession::failHandshake( const std::string & reason )
     {
+        _rejectionReason = reason;
+
         SessionEvent event;
         event.type = SessionEventType::Rejected;
         event.peer = _hostPeer;

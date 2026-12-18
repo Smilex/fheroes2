@@ -928,3 +928,23 @@ no source edits before Step 0 map; no commits on master.
   playable spectator stream consistency.
 - Verification: default Make build 55 passed, 0 failed; GNS-enabled CMake build
   57 passed, 0 failed.
+
+## Network lobby controllers
+
+- Added `network/lobby.h/.cpp`:
+  - `HostLobby` owns a transport and `HostGameSession`, exposes listen/process
+    lifecycle, map ID and host player name, a unified player roster including
+    local host, remote players and spectators, and a gated `startGame()` that
+    only broadcasts the world state once all human players have joined.
+  - `ClientLobby` owns a transport and `ClientGameSession`, exposes connect,
+    joined/rejected state with rejection reason, spectator role, slot/color and
+    world-sync readiness before entering the game.
+- Extended `HostGameSession` with `JoinedPlayerInfo` tracking names, slots,
+  assigned colors and spectator flags per peer, and added rejection-reason
+  propagation to the client session APIs.
+- Added `state.network.lobby` covering partial-lobby start refusal, spectator
+  join before players, map-ID rejection and reason, host roster details,
+  single-start gating and initial world-state synchronization for player and
+  spectator clients.
+- Verification: default Make build 56 passed, 0 failed; GNS-enabled CMake build
+  58 passed, 0 failed.

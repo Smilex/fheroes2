@@ -113,6 +113,7 @@ namespace Network
 
         bool isJoined() const;
         bool isRejected() const;
+        const std::string & rejectionReason() const;
         bool isSpectator() const;
         PeerId hostPeer() const;
         uint32_t playerSlot() const;
@@ -127,6 +128,7 @@ namespace Network
         std::string _playerName;
         std::vector<SessionEvent> _events;
         PeerId _hostPeer{ INVALID_PEER_ID };
+        std::string _rejectionReason;
         uint32_t _nextSequence{ 1 };
         uint32_t _playerSlot{ 0 };
         bool _spectator{ false };

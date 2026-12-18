@@ -117,6 +117,16 @@ namespace Network
         return _spectatorPeers;
     }
 
+    std::vector<JoinedPlayerInfo> HostGameSession::joinedPlayerInfo() const
+    {
+        std::vector<JoinedPlayerInfo> players;
+        players.reserve( _joinedPlayerInfo.size() );
+        for ( const auto & entry : _joinedPlayerInfo ) {
+            players.push_back( entry.second );
+        }
+        return players;
+    }
+
     bool HostGameSession::allPlayersJoined() const
     {
         if ( _humanColors.empty() ) {
@@ -174,21 +184,30 @@ namespace Network
     {
         switch ( event.type ) {
         case SessionEventType::Joined: {
+            JoinedPlayerInfo info;
+            info.peer = event.peer;
+            info.name = event.text;
+            info.slot = event.playerSlot;
+            info.spectator = event.spectator;
+
             if ( event.spectator ) {
                 if ( std::find( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ) == _spectatorPeers.end() ) {
                     _spectatorPeers.push_back( event.peer );
                 }
-                break;
+            }
+            else {
+                info.color = colorForSlot( _humanColors, event.playerSlot );
+                if ( info.color != PlayerColor::NONE ) {
+                    _peerColors[event.peer] = info.color;
+                }
             }
 
-            const PlayerColor color = colorForSlot( _humanColors, event.playerSlot );
-            if ( color != PlayerColor::NONE ) {
-                _peerColors[event.peer] = color;
-            }
+            _joinedPlayerInfo[event.peer] = std::move( info );
             break;
         }
         case SessionEventType::Disconnected: {
             _spectatorPeers.erase( std::remove( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ), _spectatorPeers.end() );
+            _joinedPlayerInfo.erase( event.peer );
             const auto iter = _peerColors.find( event.peer );
             if ( iter != _peerColors.end() ) {
                 _remoteOrders.erase( iter->second );
@@ -339,6 +358,11 @@ namespace Network
     bool ClientGameSession::isRejected() const
     {
         return _session.isRejected();
+    }
+
+    const std::string & ClientGameSession::rejectionReason() const
+    {
+        return _session.rejectionReason();
     }
 
     bool ClientGameSession::isSpectator() const
