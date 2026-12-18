@@ -3400,6 +3400,7 @@ return false;
             client.process();
         }
         if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+            std::cerr << "fog move: join/start fail" << std::endl;
             return false;
         }
         for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
@@ -3665,6 +3666,120 @@ return false;
              || clientHeroAfter->GetIndex() == clientStart || hostHeroAfter->GetIndex() != hostDest || clientHeroAfter->GetIndex() != clientDest ) {
             std::cerr << "move fail: host " << hostStart << "->" << ( hostHeroAfter ? hostHeroAfter->GetIndex() : -1 ) << " dest=" << hostDest
                       << " client " << clientStart << "->" << ( clientHeroAfter ? clientHeroAfter->GetIndex() : -1 ) << " dest=" << clientDest << std::endl;
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
+    bool testNetworkFogLiveMove( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        Heroes * hostHero = findHeroForColor( humanColors[0] );
+        if ( hostHero == nullptr ) {
+            return false;
+        }
+
+        const int32_t heroId = hostHero->GetID();
+        TurnOrders hostOrders;
+        hostOrders.color = humanColors[0];
+        int32_t destination = -1;
+        size_t bestPathLength = 0;
+        const int32_t tilesCount = static_cast<int32_t>( currentWorld.getSize() );
+        for ( int32_t index = 0; index < tilesCount; ++index ) {
+            if ( currentWorld.getTile( index ).isFog( humanColors[0] ) ) {
+                continue;
+            }
+
+            TurnOrders candidate;
+            candidate.color = humanColors[0];
+            if ( collectHeroMoveOrder( candidate, *hostHero, index ) ) {
+                const PlayerOrder * order = candidate.findHeroMove( heroId );
+                if ( order == nullptr || Route::calculatePathPenalty( order->path ) > hostHero->GetMovePoints() ) {
+                    continue;
+                }
+                if ( order->path.size() > bestPathLength ) {
+                    bestPathLength = order->path.size();
+                    destination = index;
+                    hostOrders = std::move( candidate );
+                }
+            }
+        }
+        if ( destination < 0 || bestPathLength == 0 ) {
+            return false;
+        }
+
+        int32_t fogTilesBefore = 0;
+        for ( int32_t index = 0; index < tilesCount; ++index ) {
+            if ( currentWorld.getTile( index ).isFog( humanColors[0] ) ) {
+                ++fogTilesBefore;
+            }
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+        Network::HostLobby host( std::move( hostTransport ), "fog-move-map", "HostFog", humanColors );
+        Network::ClientLobby client( std::move( clientTransport ), std::string(), "ClientFog", std::vector<PlayerColor>() );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24687 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
+            client.process();
+        }
+        if ( !client.isReadyToStart() ) {
+            return false;
+        }
+
+        host.gameSession().beginTurn();
+        if ( !host.gameSession().submitLocalLiveMove( hostOrders.orders.front() ) ) {
+            return false;
+        }
+
+        const auto startTime = std::chrono::steady_clock::now();
+        if ( !host.gameSession().processPendingLiveMove() ) {
+            return false;
+        }
+        const Heroes * movedHero = currentWorld.GetHeroes( heroId );
+        if ( movedHero == nullptr || movedHero->GetIndex() != destination ) {
+            return false;
+        }
+
+        int32_t fogTilesAfter = 0;
+        for ( int32_t index = 0; index < tilesCount; ++index ) {
+            if ( currentWorld.getTile( index ).isFog( humanColors[0] ) ) {
+                ++fogTilesAfter;
+            }
+        }
+        if ( fogTilesAfter >= fogTilesBefore ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 4; ++i ) {
+            client.process();
+            client.gameSession().applyDeferredWorldStates();
+        }
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now() - startTime ).count();
+        if ( client.gameSession().worldStateUpdates() < 2 || elapsedMs > 2000 ) {
             return false;
         }
 
@@ -5197,6 +5312,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.cheat_persistence", [&mapPath]() { return testNetworkCheatPersistence( mapPath ); } },
         { "state.network.move_sync", [&mapPath]() { return testNetworkMoveSync( mapPath ); } },
         { "state.network.live_move", [&mapPath]() { return testNetworkLiveMove( mapPath ); } },
+        { "state.network.fog_live_move", [&mapPath]() { return testNetworkFogLiveMove( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS

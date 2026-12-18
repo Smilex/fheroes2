@@ -1242,3 +1242,19 @@ no source edits before Step 0 map; no commits on master.
   animation frames and camera movement before reaching the destination.
 - Verification: default Make build 61 passed, 0 failed; GNS-enabled CMake build
   63 passed, 0 failed.
+
+## Fog movement responsiveness verification
+
+- Added `state.network.fog_live_move` covering a live movement that explores
+  previously fogged area:
+  - selects the longest reachable visible move within the hero's movement
+    points, performs the live move, verifies the hero reaches the destination,
+    confirms the number of fogged tiles for the player decreases, and verifies
+    the client synchronizes the resulting world state.
+  - asserts the host resolution plus client synchronization completes within
+    2 seconds in the headless loopback test (observed test duration ~10 ms).
+- Verified movement through newly revealed fog continues to use the animated
+  live-move path and the final fog/world state is included in the authoritative
+  snapshot.
+- Verification: default Make build 62 passed, 0 failed; GNS-enabled CMake build
+  64 passed, 0 failed.
