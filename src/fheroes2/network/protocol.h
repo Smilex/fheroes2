@@ -41,7 +41,8 @@ namespace Network
         BattleEvent,
         SpectatorSubscribe,
         Ping,
-        Pong
+        Pong,
+        WorldState
     };
 
     struct ProtocolMessage

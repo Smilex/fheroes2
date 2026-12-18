@@ -1,0 +1,419 @@
+/***************************************************************************
+ *   fheroes2: https://github.com/ihhub/fheroes2                           *
+ *   Copyright (C) 2026                                                    *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+#include "game_session.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "game.h"
+#include "game_io.h"
+#include "game_messages.h"
+
+namespace Network
+{
+    namespace
+    {
+        std::vector<PlayerColor> normalizedHumanColors( std::vector<PlayerColor> colors )
+        {
+            colors.erase( std::remove( colors.begin(), colors.end(), PlayerColor::NONE ), colors.end() );
+            return colors;
+        }
+
+        PlayerColor colorForSlot( const std::vector<PlayerColor> & humanColors, const uint32_t slot )
+        {
+            if ( slot >= humanColors.size() ) {
+                return PlayerColor::NONE;
+            }
+            return humanColors[slot];
+        }
+    }
+
+    HostGameSession::HostGameSession( Transport & transport, std::string mapId, std::vector<PlayerColor> humanColors )
+        : _session( transport, std::move( mapId ), humanColors.empty() ? 0 : 1 )
+        , _humanColors( normalizedHumanColors( std::move( humanColors ) ) )
+    {
+        _localColor = _humanColors.empty() ? PlayerColor::NONE : _humanColors.front();
+
+        _battleObserver.onSetup = [this]( const uint64_t seed, const Battle::Setup & setup ) {
+            _battleSeed = seed;
+            Battle::TraceEvent event;
+            event.type = Battle::TraceEventType::Setup;
+            event.battleSeed = seed;
+            event.setup = setup;
+            broadcastBattleEvent( event );
+        };
+        _battleObserver.onEntry = [this]( const Battle::TraceEntry & entry ) {
+            Battle::TraceEvent event;
+            event.type = Battle::TraceEventType::Entry;
+            event.battleSeed = _battleSeed;
+            event.entry = entry;
+            broadcastBattleEvent( event );
+        };
+        _battleObserver.onResult = [this]( const Battle::Result & result ) {
+            Battle::TraceEvent event;
+            event.type = Battle::TraceEventType::Result;
+            event.battleSeed = _battleSeed;
+            event.result = result;
+            broadcastBattleEvent( event );
+        };
+    }
+
+    HostGameSession::~HostGameSession() = default;
+
+    bool HostGameSession::start( const Endpoint & endpoint )
+    {
+        return _session.start( endpoint );
+    }
+
+    void HostGameSession::shutdown()
+    {
+        _session.shutdown();
+    }
+
+    PlayerColor HostGameSession::localColor() const
+    {
+        return _localColor;
+    }
+
+    std::vector<PlayerColor> HostGameSession::humanColors() const
+    {
+        return _humanColors;
+    }
+
+    std::vector<PeerId> HostGameSession::joinedPeers() const
+    {
+        std::vector<PeerId> peers;
+        peers.reserve( _peerColors.size() );
+        for ( const auto & entry : _peerColors ) {
+            peers.push_back( entry.first );
+        }
+        return peers;
+    }
+
+    bool HostGameSession::allPlayersJoined() const
+    {
+        if ( _humanColors.empty() ) {
+            return false;
+        }
+
+        for ( size_t i = 1; i < _humanColors.size(); ++i ) {
+            bool found = false;
+            for ( const auto & entry : _peerColors ) {
+                if ( entry.second == _humanColors[i] ) {
+                    found = true;
+                    break;
+                }
+            }
+            if ( !found ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool HostGameSession::broadcastWorldState()
+    {
+        const std::vector<uint8_t> state = Game::SerializeWorldState();
+        if ( state.empty() ) {
+            return false;
+        }
+        return _session.broadcast( MessageType::WorldState, state, Channel::Control, SendMode::ReliableOrdered );
+    }
+
+    bool HostGameSession::syncWorldState()
+    {
+        return broadcastWorldState();
+    }
+
+    bool HostGameSession::broadcastBattleEvent( const Battle::TraceEvent & event )
+    {
+        const std::vector<uint8_t> payload = serializeBattleEventPayload( event );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.broadcast( MessageType::BattleEvent, payload, Channel::Spectator, SendMode::ReliableOrdered );
+    }
+
+    void HostGameSession::process()
+    {
+        _session.process();
+        const std::vector<SessionEvent> events = _session.takeEvents();
+        for ( const SessionEvent & event : events ) {
+            handleSessionEvent( event );
+        }
+    }
+
+    void HostGameSession::handleSessionEvent( const SessionEvent & event )
+    {
+        switch ( event.type ) {
+        case SessionEventType::Joined: {
+            const PlayerColor color = colorForSlot( _humanColors, event.playerSlot );
+            if ( color != PlayerColor::NONE ) {
+                _peerColors[event.peer] = color;
+            }
+            break;
+        }
+        case SessionEventType::Disconnected: {
+            const auto iter = _peerColors.find( event.peer );
+            if ( iter != _peerColors.end() ) {
+                _remoteOrders.erase( iter->second );
+                _peerColors.erase( iter );
+            }
+            break;
+        }
+        case SessionEventType::MessageReceived: {
+            const auto colorIter = _peerColors.find( event.peer );
+            if ( colorIter == _peerColors.end() ) {
+                break;
+            }
+            if ( event.message.type == MessageType::TurnOrders ) {
+                TurnOrders orders;
+                if ( deserializeTurnOrdersPayload( event.message.payload, orders ) && orders.color == colorIter->second ) {
+                    _remoteOrders[colorIter->second] = std::move( orders );
+                }
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    void HostGameSession::beginTurn()
+    {
+        _turnStartState = Game::SerializeWorldState();
+        _localOrders.clear();
+        _hasLocalOrders = false;
+        _remoteOrders.clear();
+    }
+
+    bool HostGameSession::submitLocalOrders( const TurnOrders & orders )
+    {
+        if ( _localColor == PlayerColor::NONE || orders.color != _localColor ) {
+            return false;
+        }
+        _localOrders = orders;
+        _hasLocalOrders = true;
+        return true;
+    }
+
+    std::vector<PlayerColor> HostGameSession::missingOrderColors() const
+    {
+        std::vector<PlayerColor> missing;
+        for ( const PlayerColor color : _humanColors ) {
+            if ( color == _localColor ) {
+                if ( !_hasLocalOrders ) {
+                    missing.push_back( color );
+                }
+            }
+            else if ( _remoteOrders.find( color ) == _remoteOrders.end() ) {
+                missing.push_back( color );
+            }
+        }
+        return missing;
+    }
+
+    bool HostGameSession::allOrdersReady() const
+    {
+        return !_humanColors.empty() && missingOrderColors().empty();
+    }
+
+    bool HostGameSession::resolveTurn( std::vector<TurnResolutionResult> & results, const bool interactive )
+    {
+        if ( !allOrdersReady() ) {
+            return false;
+        }
+
+        if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState ) ) {
+            return false;
+        }
+
+        results.clear();
+        results.reserve( _humanColors.size() );
+
+        for ( const PlayerColor color : _humanColors ) {
+            const TurnOrders * orders = nullptr;
+            if ( color == _localColor ) {
+                orders = &_localOrders;
+            }
+            else {
+                const auto iter = _remoteOrders.find( color );
+                if ( iter == _remoteOrders.end() ) {
+                    return false;
+                }
+                orders = &iter->second;
+            }
+
+            if ( orders->color != color ) {
+                return false;
+            }
+
+            TurnResolutionResult result;
+            const BattleTraceObserverScope observerScope( &_battleObserver );
+            const fheroes2::GameMode mode = Game::ResolveTurnOrders( *orders, result, interactive );
+            if ( mode != fheroes2::GameMode::CANCEL ) {
+                return false;
+            }
+
+            const std::vector<uint8_t> payload = serializeResolutionResultPayload( result );
+            if ( payload.empty() || !_session.broadcast( MessageType::ResolutionResult, payload, Channel::Orders, SendMode::ReliableOrdered ) ) {
+                return false;
+            }
+
+            results.push_back( std::move( result ) );
+        }
+
+        return broadcastWorldState();
+    }
+
+    const Battle::TraceObserver & HostGameSession::battleObserver() const
+    {
+        return _battleObserver;
+    }
+
+    ClientGameSession::ClientGameSession( Transport & transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors )
+        : _session( transport, std::move( mapId ), std::move( playerName ) )
+        , _humanColors( normalizedHumanColors( std::move( humanColors ) ) )
+    {}
+
+    ClientGameSession::~ClientGameSession() = default;
+
+    bool ClientGameSession::connect( const Endpoint & endpoint )
+    {
+        return _session.connect( endpoint );
+    }
+
+    void ClientGameSession::shutdown()
+    {
+        _session.shutdown();
+        _joined = false;
+        _worldSynced = false;
+    }
+
+    bool ClientGameSession::isJoined() const
+    {
+        return _joined;
+    }
+
+    bool ClientGameSession::isRejected() const
+    {
+        return _session.isRejected();
+    }
+
+    bool ClientGameSession::isWorldSynced() const
+    {
+        return _worldSynced;
+    }
+
+    uint32_t ClientGameSession::worldStateUpdates() const
+    {
+        return _worldStateUpdates;
+    }
+
+    PlayerColor ClientGameSession::localColor() const
+    {
+        return _localColor;
+    }
+
+    uint32_t ClientGameSession::playerSlot() const
+    {
+        return _playerSlot;
+    }
+
+    bool ClientGameSession::submitOrders( const TurnOrders & orders )
+    {
+        if ( !_joined || _localColor == PlayerColor::NONE || orders.color != _localColor ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> payload = serializeTurnOrdersPayload( orders );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.send( MessageType::TurnOrders, payload, Channel::Orders, SendMode::ReliableOrdered );
+    }
+
+    std::vector<TurnResolutionResult> ClientGameSession::takeResolutionResults()
+    {
+        std::vector<TurnResolutionResult> results;
+        results.swap( _resolutionResults );
+        return results;
+    }
+
+    std::vector<Battle::TraceEvent> ClientGameSession::takeBattleEvents()
+    {
+        std::vector<Battle::TraceEvent> events;
+        events.swap( _battleEvents );
+        return events;
+    }
+
+    void ClientGameSession::process()
+    {
+        _session.process();
+        const std::vector<SessionEvent> events = _session.takeEvents();
+        for ( const SessionEvent & event : events ) {
+            handleSessionEvent( event );
+        }
+    }
+
+    void ClientGameSession::handleSessionEvent( const SessionEvent & event )
+    {
+        switch ( event.type ) {
+        case SessionEventType::Joined: {
+            _playerSlot = event.playerSlot;
+            _localColor = colorForSlot( _humanColors, _playerSlot );
+            _joined = ( _localColor != PlayerColor::NONE );
+            break;
+        }
+        case SessionEventType::Disconnected:
+            _joined = false;
+            _worldSynced = false;
+            break;
+        case SessionEventType::MessageReceived: {
+            if ( event.message.type == MessageType::WorldState ) {
+                if ( Game::DeserializeWorldState( event.message.payload ) ) {
+                    _worldSynced = true;
+                    ++_worldStateUpdates;
+                }
+            }
+            else if ( event.message.type == MessageType::ResolutionResult ) {
+                TurnResolutionResult result;
+                if ( deserializeResolutionResultPayload( event.message.payload, result ) ) {
+                    _resolutionResults.push_back( std::move( result ) );
+                }
+            }
+            else if ( event.message.type == MessageType::BattleEvent ) {
+                Battle::TraceEvent battleEvent;
+                if ( deserializeBattleEventPayload( event.message.payload, battleEvent ) ) {
+                    _battleEvents.push_back( std::move( battleEvent ) );
+                }
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+}

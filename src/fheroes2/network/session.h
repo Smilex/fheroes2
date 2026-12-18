@@ -53,7 +53,7 @@ namespace Network
     class HostSession final
     {
     public:
-        HostSession( Transport & transport, std::string mapId );
+        HostSession( Transport & transport, std::string mapId, uint32_t firstPlayerSlot = 0 );
         ~HostSession();
 
         HostSession( const HostSession & ) = delete;

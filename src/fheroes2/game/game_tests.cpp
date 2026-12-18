@@ -47,6 +47,7 @@
 #include "game.h"
 #include "game_messages.h"
 #include "game_over.h"
+#include "game_session.h"
 #include "game_turn_orders.h"
 #include "gns_transport.h"
 #include "ground.h"
@@ -2997,6 +2998,184 @@ return false;
     }
 #endif
 
+    bool testNetworkGameFlow( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        auto badTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport || !badTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "test-map", humanColors );
+        Network::ClientGameSession client( *clientTransport, "test-map", "Alice", humanColors );
+        Network::ClientGameSession badClient( *badTransport, "wrong-map", "Bob", humanColors );
+
+        const Network::Endpoint endpoint{ "127.0.0.1", 24680 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) || !badClient.connect( endpoint ) ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 12; ++i ) {
+            host.process();
+            client.process();
+            badClient.process();
+            if ( host.allPlayersJoined() && client.isJoined() && badClient.isRejected() ) {
+                break;
+            }
+        }
+
+        if ( !host.allPlayersJoined() || !client.isJoined() || !badClient.isRejected() || host.joinedPeers().size() != 1
+             || host.localColor() != humanColors[0] || client.localColor() != humanColors[1] || client.playerSlot() != 1 ) {
+            return false;
+        }
+
+        if ( !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 4 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( !client.isWorldSynced() || client.worldStateUpdates() != 1 ) {
+            return false;
+        }
+
+        Heroes * hostHero = findHeroForColor( humanColors[0] );
+        Heroes * clientHero = findHeroForColor( humanColors[1] );
+        if ( hostHero == nullptr || clientHero == nullptr ) {
+            return false;
+        }
+
+        const bool hostWasSleeping = hostHero->Modes( Heroes::SLEEPER );
+        const bool clientWasSleeping = clientHero->Modes( Heroes::SLEEPER );
+
+        TurnOrders hostOrders;
+        hostOrders.color = humanColors[0];
+        if ( !collectHeroActionOrder( hostOrders, *hostHero, OrderType::ToggleSleep ) ) {
+            return false;
+        }
+
+        TurnOrders clientOrders;
+        clientOrders.color = humanColors[1];
+        if ( !collectHeroActionOrder( clientOrders, *clientHero, OrderType::ToggleSleep ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        if ( !host.submitLocalOrders( hostOrders ) || host.allOrdersReady() || host.missingOrderColors() != std::vector<PlayerColor>{ humanColors[1] } ) {
+            return false;
+        }
+
+        if ( !client.submitOrders( clientOrders ) ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 6 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() || !host.missingOrderColors().empty() ) {
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> hostResults;
+        if ( !host.resolveTurn( hostResults, false ) || hostResults.size() != 2 ) {
+            return false;
+        }
+
+        const uint32_t updatesBeforeTurnEnd = client.worldStateUpdates();
+        std::vector<TurnResolutionResult> clientResults;
+        for ( int i = 0; i < 8; ++i ) {
+            client.process();
+            std::vector<TurnResolutionResult> received = client.takeResolutionResults();
+            clientResults.insert( clientResults.end(), received.begin(), received.end() );
+            if ( clientResults.size() >= 2 && client.worldStateUpdates() > updatesBeforeTurnEnd ) {
+                break;
+            }
+        }
+
+        if ( clientResults.size() != 2 || client.worldStateUpdates() != 2 ) {
+            return false;
+        }
+
+        hostHero = findHeroForColor( humanColors[0] );
+        clientHero = findHeroForColor( humanColors[1] );
+        if ( hostHero == nullptr || clientHero == nullptr || hostHero->Modes( Heroes::SLEEPER ) == hostWasSleeping
+             || clientHero->Modes( Heroes::SLEEPER ) == clientWasSleeping ) {
+            return false;
+        }
+
+        // Battle trace events are broadcast live from the host battle observer.
+        Players::SetPlayerControl( humanColors[0], CONTROL_AI );
+        Players::SetPlayerControl( humanColors[1], CONTROL_AI );
+
+        Army attacker;
+        attacker.SetColor( humanColors[0] );
+        attacker.JoinTroop( Monster( Monster::PEASANT ), 20, false );
+        attacker.JoinTroop( Monster( Monster::ARCHER ), 8, false );
+
+        Army defender;
+        defender.SetColor( humanColors[1] );
+        defender.JoinTroop( Monster( Monster::PEASANT ), 15, false );
+        defender.JoinTroop( Monster( Monster::ARCHER ), 5, false );
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            return false;
+        }
+
+        Battle::Result battleResult;
+        {
+            const BattleTraceObserverScope observerScope( &host.battleObserver() );
+            battleResult = Game::BattleLoader( attacker, defender, battleTile );
+        }
+        if ( battleResult.attacker == 0 && battleResult.defender == 0 ) {
+            return false;
+        }
+
+        std::vector<Battle::TraceEvent> clientBattleEvents;
+        for ( int i = 0; i < 8; ++i ) {
+            client.process();
+            std::vector<Battle::TraceEvent> received = client.takeBattleEvents();
+            clientBattleEvents.insert( clientBattleEvents.end(), received.begin(), received.end() );
+            if ( clientBattleEvents.size() >= 3 ) {
+                break;
+            }
+        }
+
+        if ( clientBattleEvents.size() < 3 || clientBattleEvents.front().type != Battle::TraceEventType::Setup
+             || clientBattleEvents.back().type != Battle::TraceEventType::Result || clientBattleEvents.front().battleSeed == 0 ) {
+            return false;
+        }
+
+        for ( const Battle::TraceEvent & event : clientBattleEvents ) {
+            if ( event.battleSeed != clientBattleEvents.front().battleSeed ) {
+                return false;
+            }
+        }
+
+        bool sawEntry = false;
+        for ( const Battle::TraceEvent & event : clientBattleEvents ) {
+            if ( event.type == Battle::TraceEventType::Entry ) {
+                sawEntry = true;
+                break;
+            }
+        }
+        if ( !sawEntry ) {
+            return false;
+        }
+
+        client.shutdown();
+        badClient.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -4186,6 +4365,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
+        { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },
 #endif

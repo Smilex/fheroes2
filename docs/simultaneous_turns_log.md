@@ -830,3 +830,39 @@ no source edits before Step 0 map; no commits on master.
   - ran `state.network.gns_smoke`: PASS; full CMake test suite with GNS: 55
     passed,
   - default Make build still passes 54 tests without GNS.
+
+## Host-authoritative network game session integration
+
+- Added `network/game_session.h/.cpp`:
+  - `HostGameSession`:
+    - wraps `HostSession` with map-id handshake and reserves player slot 0 for
+      the host's local human color; connected clients receive subsequent human
+      color slots.
+    - tracks joined peers by player color, receives and decodes remote
+      `TurnOrders`, validates order color ownership, tracks missing order colors.
+    - `syncWorldState()` broadcasts the serialized world state.
+    - `beginTurn()` snapshots the turn-start world state and clears order queues.
+    - `resolveTurn()` restores the turn-start snapshot, resolves each human
+      player's orders in color order through the existing
+      `Game::ResolveTurnOrders`, broadcasts each `ResolutionResult` payload, and
+      broadcasts the resulting world-state snapshot.
+    - live battle trace observer broadcasts `BattleEvent` frames during actual
+      `Game::BattleLoader` calls through `BattleTraceObserverScope`.
+  - `ClientGameSession`:
+    - connects/joins with the map-id handshake and resolves its local color/slot
+      from the joined slot.
+    - sends local `TurnOrders`, receives/deserializes `WorldState`,
+      `ResolutionResult`, and `BattleEvent` payloads, tracks world state update
+      count, and queues received resolutions/battle events for UI or spectator
+      consumption.
+- Added `WorldState` message type to the versioned protocol.
+- Added `state.network.game_flow` covering:
+  - host/client lobby handshake and wrong-map rejection,
+  - host slot assignment and world-state synchronization,
+  - host local + remote order collection and missing-order detection,
+  - turn resolution of both players, resolution-result delivery, world-state
+    resync, and sleep-order state change,
+  - live battle setup/entry/result event broadcast from the host battle
+    observer to the client.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 55 passed,
+  0 failed, 0 filtered out.

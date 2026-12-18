@@ -37,9 +37,10 @@ namespace Network
         }
     }
 
-    HostSession::HostSession( Transport & transport, std::string mapId )
+    HostSession::HostSession( Transport & transport, std::string mapId, const uint32_t firstPlayerSlot )
         : _transport( transport )
         , _mapId( std::move( mapId ) )
+        , _nextSlot( firstPlayerSlot )
     {}
 
     HostSession::~HostSession() = default;
@@ -89,8 +90,13 @@ namespace Network
     bool HostSession::broadcast( const MessageType type, const std::vector<uint8_t> & payload, const Channel channel, const SendMode mode, const PeerId exceptPeer )
     {
         bool sent = false;
+        bool hasJoinedPeer = false;
         for ( const auto & [peer, state] : _peerStates ) {
-            if ( !state.joined || peer == exceptPeer ) {
+            if ( !state.joined ) {
+                continue;
+            }
+            hasJoinedPeer = true;
+            if ( peer == exceptPeer ) {
                 continue;
             }
             if ( !sendEnvelope( peer, type, payload, channel, mode ) ) {
@@ -99,7 +105,7 @@ namespace Network
             sent = true;
         }
 
-        return sent || _peerStates.empty();
+        return sent || !hasJoinedPeer;
     }
 
     bool HostSession::isJoined( const PeerId peer ) const

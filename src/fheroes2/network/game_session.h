@@ -1,0 +1,126 @@
+/***************************************************************************
+ *   fheroes2: https://github.com/ihhub/fheroes2                           *
+ *   Copyright (C) 2026                                                    *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "battle.h"
+#include "color.h"
+#include "game_turn_orders.h"
+#include "session.h"
+#include "transport.h"
+
+namespace Network
+{
+    // Host-authoritative gameplay coordinator built on HostSession and the
+    // existing turn-order / world-state / battle-trace serialization.
+    // The host is assumed to control the first human color; joined clients are
+    // assigned subsequent human colors by their session player slots.
+    class HostGameSession final
+    {
+    public:
+        HostGameSession( Transport & transport, std::string mapId, std::vector<PlayerColor> humanColors );
+        ~HostGameSession();
+
+        HostGameSession( const HostGameSession & ) = delete;
+        HostGameSession & operator=( const HostGameSession & ) = delete;
+
+        bool start( const Endpoint & endpoint );
+        void shutdown();
+        void process();
+
+        PlayerColor localColor() const;
+        std::vector<PlayerColor> humanColors() const;
+        std::vector<PeerId> joinedPeers() const;
+        bool allPlayersJoined() const;
+
+        bool syncWorldState();
+        void beginTurn();
+        bool submitLocalOrders( const TurnOrders & orders );
+        bool allOrdersReady() const;
+        std::vector<PlayerColor> missingOrderColors() const;
+
+        bool resolveTurn( std::vector<TurnResolutionResult> & results, bool interactive = false );
+
+        const Battle::TraceObserver & battleObserver() const;
+
+    private:
+        bool broadcastWorldState();
+        bool broadcastBattleEvent( const Battle::TraceEvent & event );
+        void handleSessionEvent( const SessionEvent & event );
+
+        HostSession _session;
+        std::vector<PlayerColor> _humanColors;
+        PlayerColor _localColor{ PlayerColor::NONE };
+        std::map<PeerId, PlayerColor> _peerColors;
+        std::map<PlayerColor, TurnOrders> _remoteOrders;
+        TurnOrders _localOrders;
+        bool _hasLocalOrders{ false };
+        std::vector<uint8_t> _turnStartState;
+        uint64_t _battleSeed{ 0 };
+        Battle::TraceObserver _battleObserver;
+    };
+
+    // Client-side gameplay coordinator: joins a host session, receives world
+    // state snapshots, resolution results and live battle trace events, and
+    // sends the local player's TurnOrders.
+    class ClientGameSession final
+    {
+    public:
+        ClientGameSession( Transport & transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors );
+        ~ClientGameSession();
+
+        ClientGameSession( const ClientGameSession & ) = delete;
+        ClientGameSession & operator=( const ClientGameSession & ) = delete;
+
+        bool connect( const Endpoint & endpoint );
+        void shutdown();
+        void process();
+
+        bool isJoined() const;
+        bool isRejected() const;
+        bool isWorldSynced() const;
+        uint32_t worldStateUpdates() const;
+        PlayerColor localColor() const;
+        uint32_t playerSlot() const;
+
+        bool submitOrders( const TurnOrders & orders );
+
+        std::vector<TurnResolutionResult> takeResolutionResults();
+        std::vector<Battle::TraceEvent> takeBattleEvents();
+
+    private:
+        void handleSessionEvent( const SessionEvent & event );
+
+        ClientSession _session;
+        std::vector<PlayerColor> _humanColors;
+        PlayerColor _localColor{ PlayerColor::NONE };
+        uint32_t _playerSlot{ 0 };
+        bool _joined{ false };
+        bool _worldSynced{ false };
+        uint32_t _worldStateUpdates{ 0 };
+        std::vector<TurnResolutionResult> _resolutionResults;
+        std::vector<Battle::TraceEvent> _battleEvents;
+    };
+}
