@@ -30,6 +30,7 @@
 #include "game.h"
 #include "game_io.h"
 #include "game_messages.h"
+#include "settings.h"
 
 namespace Network
 {
@@ -284,6 +285,27 @@ namespace Network
 
         results.clear();
         results.reserve( _humanColors.size() );
+
+        // Authoritative host resolution must not open local battle or decision
+        // interfaces for remote players. Preserve the local UI settings while
+        // forcing deterministic headless resolution of every submitted order.
+        const bool previousHeadless = Game::isHeadlessMode();
+        const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
+        struct ResolutionModeGuard
+        {
+            bool headless;
+            bool autoResolve;
+
+            ~ResolutionModeGuard()
+            {
+                Game::setHeadlessMode( headless );
+                Settings::Get().setBattleAutoResolve( autoResolve );
+            }
+        };
+
+        const ResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve };
+        Game::setHeadlessMode( true );
+        Settings::Get().setBattleAutoResolve( true );
 
         for ( const PlayerColor color : _humanColors ) {
             const TurnOrders * orders = nullptr;

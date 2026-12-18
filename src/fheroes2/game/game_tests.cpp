@@ -3331,8 +3331,9 @@ return false;
             return false;
         }
 
+        Settings::Get().setBattleAutoResolve( false );
         std::vector<TurnResolutionResult> hostResults;
-        if ( !host.resolveTurn( hostResults, false, false ) || hostResults.size() != 2 ) {
+        if ( !host.resolveTurn( hostResults, false, false ) || hostResults.size() != 2 || Settings::Get().BattleAutoResolve() ) {
             return false;
         }
 

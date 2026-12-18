@@ -981,3 +981,16 @@ no source edits before Step 0 map; no commits on master.
 - Verification: default Make build 56 passed, 0 failed; GNS-enabled CMake build
   58 passed, 0 failed. GUI lobby/game screens were not interactively verified
   because synthetic input injection is unavailable in this environment.
+
+## Deterministic headless host resolution
+
+- `HostGameSession::resolveTurn()` now runs authoritative resolution in a
+  scoped headless mode with battle auto-resolve forced on and restores both the
+  caller's headless state and auto-resolve setting afterwards. This prevents
+  remote players' battles or decision dialogs from opening on the host UI
+  during authoritative resolution.
+- Extended `state.network.game_flow` to verify the caller's auto-resolve
+  setting is preserved across host resolution.
+- Verification: default Make build 56 passed, 0 failed; GNS-enabled CMake build
+  58 passed, 0 failed. Desktop network lobby/gameplay UI still lacks interactive
+  verification due unavailable synthetic input.
