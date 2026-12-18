@@ -594,6 +594,7 @@ Battle::Result Battle::Replay( Army & attackingArmy, Army & defendingArmy, const
 
     Rand::PCG32 randomGenerator( trace.battleSeed );
     Arena arena( attackingArmy, defendingArmy, tileIndex, showInterface, randomGenerator );
+    arena.setSpectatorMode( showInterface );
 
     arena.replayTrace( trace );
     result = arena.GetResult();
@@ -661,6 +662,7 @@ Battle::Result Battle::Replay( const Trace & trace, const bool showInterface )
 
     Rand::PCG32 randomGenerator( trace.battleSeed );
     Arena arena( *attackingArmy, *defendingArmy, setup.tileIndex, showInterface, randomGenerator, castle.get() );
+    arena.setSpectatorMode( showInterface );
 
     arena.replayTrace( trace );
     result = arena.GetResult();

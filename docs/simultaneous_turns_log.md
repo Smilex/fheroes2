@@ -609,3 +609,17 @@ no source edits before Step 0 map; no commits on master.
     replays it from serialized hero/army snapshot data.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 47 passed,
   0 failed, 0 filtered out.
+
+## Battle spectator playback mode
+
+- Added `Arena` spectator-mode state and `setSpectatorMode()` /
+  `isSpectatorMode()`.
+- `Battle::Replay(trace, true)` now constructs and renders the battle with the
+  normal UI, sets spectator mode, feeds recorded commands directly into
+  `ApplyAction` with recorded unit/context/RNG snapshots, and never calls
+  `HumanTurn` or `getPendingActions()` so local battle input cannot issue
+  orders.
+- In spectator mode, UI-only recorded commands (`TOGGLE_AUTO_COMBAT`,
+  `QUICK_COMBAT`) are skipped so they cannot tear down the spectator interface
+  or alter playback state.
+- Header comment documents the spectator contract.

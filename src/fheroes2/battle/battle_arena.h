@@ -110,6 +110,14 @@ namespace Battle
         {
             _trace = trace;
         }
+        void setSpectatorMode( const bool enable )
+        {
+            _isSpectatorMode = enable;
+        }
+        bool isSpectatorMode() const
+        {
+            return _isSpectatorMode;
+        }
         bool BattleValid() const;
 
         bool AutoCombatInProgress() const;
@@ -338,6 +346,7 @@ namespace Battle
         Unit * CreateMirrorImage( Unit & unit );
 
         Trace * _trace{ nullptr };
+        bool _isSpectatorMode{ false };
 
         std::unique_ptr<Force> _attackingArmy;
         std::unique_ptr<Force> _defendingArmy;

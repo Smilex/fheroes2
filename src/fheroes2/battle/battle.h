@@ -67,6 +67,9 @@ namespace Battle
     };
 
     Result Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace = nullptr );
+    // Replays a recorded trace. When 'showInterface' is true, Arena renders the
+    // battle with the normal battle UI in spectator mode: no HumanTurn or local
+    // command input is processed, and UI-only commands are skipped.
     Result Replay( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const Trace & trace, const bool showInterface = false );
     Result Replay( const Trace & trace, const bool showInterface = false );
 

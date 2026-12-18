@@ -688,6 +688,11 @@ void Battle::Arena::replayTrace( const Trace & trace )
 
         Command command = entry.command;
 
+        // UI-only commands must not tear down the spectator interface or alter local playback state.
+        if ( _isSpectatorMode && ( command.GetType() == CommandType::TOGGLE_AUTO_COMBAT || command.GetType() == CommandType::QUICK_COMBAT ) ) {
+            continue;
+        }
+
         // MORALE commands are normally generated after random morale has been set on the unit.
         // Restore that prerequisite state while replaying the recorded command.
         if ( command.GetType() == CommandType::MORALE ) {
