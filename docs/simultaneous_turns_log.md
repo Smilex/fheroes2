@@ -352,3 +352,19 @@ no source edits before Step 0 map; no commits on master.
   monster joining, level-up skills, meetings, object actions), interactive
   battles, and sequential-mode dialog orders (sequential currently applies
   dialog changes immediately without recording).
+
+## Order model phase 3 — order serialization
+
+- Added versioned wire representation for `TurnOrders`/`PlayerOrder` in
+  `game_turn_orders.h/.cpp`: stream operators plus
+  `serializeTurnOrders()` / `deserializeTurnOrders()` using the existing
+  big-endian `RWStreamBuf`/`ROStreamBuf` serialization (all fields, route
+  steps, destination snapshots, army/artifact payloads). Format version is
+  `turnOrdersFormatVersion = 1`; independent of the savegame format.
+- Headless verification:
+  - `turn order serialization: PASS` in `--state-hash-selftest` (round-trip
+    re-encoding equality including move/action/payload orders).
+  - All earlier harness checks still pass.
+- Still NOT orders / next work: resolution-time choice dialogs (chests,
+  monster joining, level-up skills, meetings, object actions), interactive
+  battles, and sequential-mode dialog actions remaining direct local mutations.

@@ -596,7 +596,29 @@ bool Game::RunStateHashSelfTest( const std::string & mapPath )
     }
     std::cout << "hero action order (collect + resolve): " << ( actionOrderOk ? "PASS" : "FAIL" ) << '\n';
 
-    return roundTripOk && repeatRunOk && collectionNoMutation && actionOrderOk;
+    bool orderSerializationOk = false;
+    if ( collectionNoMutation ) {
+        if ( const Heroes * hero = currentWorld.GetHeroes( collectedHeroId ); hero != nullptr ) {
+            TurnOrders wireOrders;
+            wireOrders.color = collectedHeroColor;
+            collectHeroActionOrder( wireOrders, *hero, OrderType::DigArtifact, hero->GetIndex() );
+
+            PlayerOrder payloadOrder;
+            payloadOrder.type = OrderType::SetHeroArmy;
+            payloadOrder.heroId = hero->GetID();
+            payloadOrder.payload = { 1, 2, 3, 4 };
+            wireOrders.orders.push_back( std::move( payloadOrder ) );
+
+            const std::vector<uint8_t> wireBytes = serializeTurnOrders( wireOrders );
+            TurnOrders decoded;
+            const bool decodedOk = ( !wireBytes.empty() ) && deserializeTurnOrders( wireBytes, decoded );
+            const std::vector<uint8_t> reencoded = serializeTurnOrders( decoded );
+            orderSerializationOk = decodedOk && ( reencoded == wireBytes ) && ( decoded.orders.size() == wireOrders.orders.size() );
+        }
+    }
+    std::cout << "turn order serialization: " << ( orderSerializationOk ? "PASS" : "FAIL" ) << '\n';
+
+    return roundTripOk && repeatRunOk && collectionNoMutation && actionOrderOk && orderSerializationOk;
 }
 
 std::string Game::GetSaveFileBaseName()

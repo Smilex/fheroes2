@@ -405,3 +405,72 @@ std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const PlayerOrder & o
 
     return pathToUse;
 }
+
+OStreamBase & operator<<( OStreamBase & stream, const PlayerOrder & order )
+{
+    stream << static_cast<uint8_t>( order.type ) << order.heroId << order.tileIndex << order.spellId << order.targetIndex << order.objectIndex << order.secondaryIndex
+           << order.count << order.count2 << order.path << order.pathShown << order.payload << order.destinationObjectType << order.destinationObjectOwner;
+
+    return stream;
+}
+
+IStreamBase & operator>>( IStreamBase & stream, PlayerOrder & order )
+{
+    uint8_t type = 0;
+    stream >> type;
+
+    order.type = static_cast<OrderType>( type );
+    stream >> order.heroId >> order.tileIndex >> order.spellId >> order.targetIndex >> order.objectIndex >> order.secondaryIndex >> order.count >> order.count2 >> order.path
+        >> order.pathShown >> order.payload >> order.destinationObjectType >> order.destinationObjectOwner;
+
+    return stream;
+}
+
+OStreamBase & operator<<( OStreamBase & stream, const TurnOrders & orders )
+{
+    stream << orders.color << orders.orders;
+
+    return stream;
+}
+
+IStreamBase & operator>>( IStreamBase & stream, TurnOrders & orders )
+{
+    stream >> orders.color >> orders.orders;
+
+    return stream;
+}
+
+std::vector<uint8_t> serializeTurnOrders( const TurnOrders & orders )
+{
+    RWStreamBuf buffer;
+    buffer.setBigendian( true );
+    buffer << turnOrdersFormatVersion << orders;
+
+    if ( buffer.fail() ) {
+        return {};
+    }
+
+    return buffer.getRaw( 0 );
+}
+
+bool deserializeTurnOrders( const std::vector<uint8_t> & buffer, TurnOrders & orders )
+{
+    if ( buffer.empty() ) {
+        return false;
+    }
+
+    ROStreamBuf stream( buffer );
+    stream.setBigendian( true );
+
+    uint8_t version = 0;
+    stream >> version;
+
+    if ( stream.fail() || version != turnOrdersFormatVersion ) {
+        return false;
+    }
+
+    orders.clear();
+    stream >> orders;
+
+    return !stream.fail();
+}

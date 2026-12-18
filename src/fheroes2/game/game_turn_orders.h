@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <list>
 #include <vector>
@@ -29,6 +30,8 @@
 #include "route.h"
 
 class Army;
+class IStreamBase;
+class OStreamBase;
 class Castle;
 class Heroes;
 class Kingdom;
@@ -147,3 +150,15 @@ void recordHeroDismissOrder( const Heroes & hero, const int reason );
 void recordCastleArmyStateOrder( const Castle & castle );
 void recordHeroArmyStateOrder( const Heroes & hero );
 void recordHeroArtifactsStateOrder( const Heroes & hero );
+
+// Wire/job representation of collected orders. Format is versioned and
+// independent from the on-disk savegame format.
+constexpr uint8_t turnOrdersFormatVersion = 1;
+
+OStreamBase & operator<<( OStreamBase & stream, const PlayerOrder & order );
+IStreamBase & operator>>( IStreamBase & stream, PlayerOrder & order );
+OStreamBase & operator<<( OStreamBase & stream, const TurnOrders & orders );
+IStreamBase & operator>>( IStreamBase & stream, TurnOrders & orders );
+
+std::vector<uint8_t> serializeTurnOrders( const TurnOrders & orders );
+bool deserializeTurnOrders( const std::vector<uint8_t> & buffer, TurnOrders & orders );
