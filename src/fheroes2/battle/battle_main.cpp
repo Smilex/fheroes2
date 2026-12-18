@@ -559,6 +559,10 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
         }
         result = arena.GetResult();
 
+        if ( observer != nullptr && observer->onResult ) {
+            observer->onResult( result );
+        }
+
         HeroBase * const winnerHero = ( result.attacker & RESULT_WINS ? attackingArmyCommander : ( result.defender & RESULT_WINS ? defendingArmyCommander : nullptr ) );
         HeroBase * const loserHero = ( result.attacker & RESULT_LOSS ? attackingArmyCommander : ( result.defender & RESULT_LOSS ? defendingArmyCommander : nullptr ) );
 

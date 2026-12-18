@@ -675,3 +675,28 @@ no source edits before Step 0 map; no commits on master.
   a separately running host process executes the battlefield being watched.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 49 passed,
   0 failed, 0 filtered out.
+
+## Spectator event framing
+
+- Added versioned, length-prefixed `Battle::TraceEvent` frames with types
+  `Setup`, `Entry` and `Result`:
+  - `serializeTraceEvent()` / `deserializeTraceEvent()` round-trip individual
+    live events with strict version/type/command-shape/length validation.
+  - `Battle::TraceObserver` gained `onResult()`, invoked when a battle attempt
+    completes.
+- Added `Battle::TraceEventDecoder` for transport-style incremental input:
+  - `feed()` accepts arbitrary byte chunks,
+  - `nextEvent()` returns `EventReady`, `NeedMoreData` or `Invalid`,
+  - complete frames are extracted and malformed/huge-length frames are rejected.
+- Refactored battle trace setup/entry serialization into shared helpers used by
+  both full-trace and event-frame formats.
+- Added `state.battle.event_framing` covering:
+  - observer `onSetup` / `onEntry` / `onResult` event ordering,
+  - per-frame validation and rejection of wrong version, truncation, trailing
+    bytes and unknown event types,
+  - decoding concatenated events fed in arbitrary chunk sizes,
+  - driving a spectator session from decoded setup/entry events and matching
+    the decoded result frame,
+  - decoder invalid-frame and partial-frame behavior.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 50 passed,
+  0 failed, 0 filtered out.

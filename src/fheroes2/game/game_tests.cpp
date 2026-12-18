@@ -2014,6 +2014,233 @@ namespace
         return !invalidSession.start( Battle::Trace() );
     }
 
+    bool testBattleEventFraming( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            return false;
+        }
+
+        const PlayerColor attackerColor = humanColors[0];
+        const PlayerColor defenderColor = humanColors[1];
+        Players::SetPlayerControl( attackerColor, CONTROL_AI );
+        Players::SetPlayerControl( defenderColor, CONTROL_AI );
+
+        Army attacker;
+        attacker.SetColor( attackerColor );
+        attacker.JoinTroop( Monster( Monster::PEASANT ), 35, false );
+        attacker.JoinTroop( Monster( Monster::ARCHER ), 12, false );
+
+        Army defender;
+        defender.SetColor( defenderColor );
+        defender.JoinTroop( Monster( Monster::PEASANT ), 25, false );
+        defender.JoinTroop( Monster( Monster::ARCHER ), 8, false );
+
+        std::vector<uint8_t> streamBytes;
+        bool framingOk = true;
+        bool setupSeen = false;
+        uint64_t observedSeed = 0;
+        Battle::Setup setupEventSetup;
+        std::vector<Battle::TraceEvent> expectedEvents;
+        Battle::Result observedResult;
+
+        const auto appendFrame = [&]( const Battle::TraceEvent & event ) {
+            const std::vector<uint8_t> frame = Battle::serializeTraceEvent( event );
+            if ( frame.empty() ) {
+                framingOk = false;
+                return;
+            }
+            streamBytes.insert( streamBytes.end(), frame.begin(), frame.end() );
+            expectedEvents.push_back( event );
+        };
+
+        Battle::TraceObserver observer;
+        observer.onSetup = [&]( const uint64_t seed, const Battle::Setup & setup ) {
+            setupSeen = true;
+            observedSeed = seed;
+            setupEventSetup = setup;
+
+            Battle::TraceEvent event;
+            event.type = Battle::TraceEventType::Setup;
+            event.battleSeed = seed;
+            event.setup = setup;
+            appendFrame( event );
+        };
+        observer.onEntry = [&]( const Battle::TraceEntry & entry ) {
+            if ( !setupSeen ) {
+                framingOk = false;
+            }
+
+            Battle::TraceEvent event;
+            event.type = Battle::TraceEventType::Entry;
+            event.battleSeed = observedSeed;
+            event.entry = entry;
+            appendFrame( event );
+        };
+        observer.onResult = [&]( const Battle::Result & result ) {
+            if ( !setupSeen || ( result.attacker == 0 && result.defender == 0 ) ) {
+                framingOk = false;
+            }
+
+            observedResult = result;
+
+            Battle::TraceEvent event;
+            event.type = Battle::TraceEventType::Result;
+            event.battleSeed = observedSeed;
+            event.result = result;
+            appendFrame( event );
+        };
+
+        const Battle::Result result = Battle::Loader( attacker, defender, battleTile, nullptr, &observer );
+        if ( !framingOk || streamBytes.empty() || expectedEvents.size() < 3 || !setupSeen || observedResult.attacker != result.attacker
+             || observedResult.defender != result.defender ) {
+            return false;
+        }
+
+        // Validate each frame type and reject malformed frames.
+        for ( const Battle::TraceEvent & expected : expectedEvents ) {
+            const std::vector<uint8_t> frame = Battle::serializeTraceEvent( expected );
+            Battle::TraceEvent decoded;
+            if ( frame.size() < 5 || !Battle::deserializeTraceEvent( frame, decoded ) || decoded.type != expected.type
+                 || decoded.battleSeed != expected.battleSeed ) {
+                return false;
+            }
+
+            std::vector<uint8_t> wrongVersion = frame;
+            wrongVersion[4] = static_cast<uint8_t>( wrongVersion[4] + 1 );
+            if ( Battle::deserializeTraceEvent( wrongVersion, decoded ) ) {
+                return false;
+            }
+
+            std::vector<uint8_t> truncated = frame;
+            truncated.pop_back();
+            if ( Battle::deserializeTraceEvent( truncated, decoded ) ) {
+                return false;
+            }
+
+            std::vector<uint8_t> trailing = frame;
+            trailing.push_back( 0 );
+            if ( Battle::deserializeTraceEvent( trailing, decoded ) ) {
+                return false;
+            }
+
+            std::vector<uint8_t> unknownType = frame;
+            unknownType[5] = 0xFF;
+            if ( Battle::deserializeTraceEvent( unknownType, decoded ) ) {
+                return false;
+            }
+        }
+
+        // Decode the concatenated stream fed in arbitrary small chunks.
+        Battle::TraceEventDecoder decoder;
+        std::vector<Battle::TraceEvent> decodedEvents;
+        size_t offset = 0;
+        const std::array<size_t, 5> chunkPattern = { 1, 3, 2, 5, 7 };
+        size_t patternIndex = 0;
+
+        while ( offset < streamBytes.size() ) {
+            const size_t chunkSize = std::min( chunkPattern[patternIndex % chunkPattern.size()], streamBytes.size() - offset );
+            ++patternIndex;
+            decoder.feed( streamBytes.data() + offset, chunkSize );
+            offset += chunkSize;
+
+            while ( true ) {
+                Battle::TraceEvent event;
+                const Battle::TraceEventDecodeStatus status = decoder.nextEvent( event );
+                if ( status == Battle::TraceEventDecodeStatus::NeedMoreData ) {
+                    break;
+                }
+                if ( status == Battle::TraceEventDecodeStatus::Invalid || decoder.hasError() ) {
+                    return false;
+                }
+                decodedEvents.push_back( std::move( event ) );
+            }
+        }
+
+        if ( decoder.hasError() || decodedEvents.size() != expectedEvents.size() ) {
+            return false;
+        }
+
+        Battle::TraceEvent trailingCheckEvent;
+        if ( decoder.nextEvent( trailingCheckEvent ) != Battle::TraceEventDecodeStatus::NeedMoreData ) {
+            return false;
+        }
+
+        for ( size_t i = 0; i < decodedEvents.size(); ++i ) {
+            const Battle::TraceEvent & decoded = decodedEvents[i];
+            const Battle::TraceEvent & expected = expectedEvents[i];
+            if ( decoded.type != expected.type || decoded.battleSeed != expected.battleSeed ) {
+                return false;
+            }
+        }
+
+        // Drive a spectator session from the decoded setup/entry/result events.
+        const Battle::TraceEvent & setupEvent = decodedEvents.front();
+        if ( setupEvent.type != Battle::TraceEventType::Setup || setupEvent.setup.tileIndex != battleTile
+             || setupEvent.setup.attackerArmy != setupEventSetup.attackerArmy ) {
+            return false;
+        }
+
+        Battle::Trace initialTrace;
+        initialTrace.battleSeed = setupEvent.battleSeed;
+        initialTrace.setup = setupEvent.setup;
+
+        Battle::Result sessionResult;
+        {
+            Battle::SpectatorSession session( false );
+            if ( !session.start( initialTrace ) ) {
+                return false;
+            }
+
+            for ( size_t i = 1; i + 1 < decodedEvents.size(); ++i ) {
+                if ( decodedEvents[i].type != Battle::TraceEventType::Entry || !session.feed( decodedEvents[i].entry ) ) {
+                    return false;
+                }
+            }
+
+            if ( !session.isFinished() ) {
+                return false;
+            }
+            sessionResult = session.getResult();
+        }
+
+        const Battle::TraceEvent & resultEvent = decodedEvents.back();
+        if ( resultEvent.type != Battle::TraceEventType::Result || resultEvent.result.attacker != result.attacker
+             || resultEvent.result.defender != result.defender || sessionResult.attacker != result.attacker || sessionResult.defender != result.defender ) {
+            return false;
+        }
+
+        // Invalid decoder states.
+        Battle::TraceEventDecoder invalidDecoder;
+        Battle::TraceEvent event;
+        const std::vector<uint8_t> invalidSize = { 0x7F, 0xFF, 0xFF, 0xFF };
+        invalidDecoder.feed( invalidSize );
+        if ( invalidDecoder.nextEvent( event ) != Battle::TraceEventDecodeStatus::Invalid || !invalidDecoder.hasError() ) {
+            return false;
+        }
+
+        Battle::TraceEventDecoder partialDecoder;
+        const std::vector<uint8_t> firstFrame = Battle::serializeTraceEvent( expectedEvents.front() );
+        if ( firstFrame.size() < 3 ) {
+            return false;
+        }
+        partialDecoder.feed( std::vector<uint8_t>( firstFrame.begin(), firstFrame.begin() + 3 ) );
+        if ( partialDecoder.nextEvent( event ) != Battle::TraceEventDecodeStatus::NeedMoreData ) {
+            return false;
+        }
+        partialDecoder.feed( std::vector<uint8_t>( firstFrame.begin() + 3, firstFrame.end() ) );
+        if ( partialDecoder.nextEvent( event ) != Battle::TraceEventDecodeStatus::EventReady || event.type != Battle::TraceEventType::Setup ) {
+            return false;
+        }
+
+        return true;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -3198,6 +3425,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.hero_trace_replay", [&mapPath]() { return testBattleHeroTraceReplay( mapPath ); } },
         { "state.battle.resolution_order", [&mapPath]() { return testBattleResolutionOrder( mapPath ); } },
         { "state.battle.spectator_stream", [&mapPath]() { return testBattleSpectatorStream( mapPath ); } },
+        { "state.battle.event_framing", [&mapPath]() { return testBattleEventFraming( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },

@@ -55,6 +55,8 @@ namespace Battle
     class Command final : public std::vector<int>
     {
     public:
+        Command() = default;
+
         static constexpr std::integral_constant<CommandType, CommandType::MOVE> MOVE{};
         static constexpr std::integral_constant<CommandType, CommandType::ATTACK> ATTACK{};
         static constexpr std::integral_constant<CommandType, CommandType::SPELLCAST> SPELLCAST{};
@@ -147,7 +149,7 @@ namespace Battle
     private:
         Command & operator>>( int & val );
 
-        CommandType _type;
+        CommandType _type{ CommandType::SKIP };
     };
 
     enum class CommanderKind : uint8_t
@@ -172,6 +174,8 @@ namespace Battle
 
     struct TraceEntry
     {
+        TraceEntry() = default;
+
         Command command;
 
         uint32_t turnNumber{ 0 };
@@ -203,6 +207,8 @@ namespace Battle
         }
     };
 
+    struct Result;
+
     struct TraceObserver
     {
         // Called once per battle attempt before any command entries are
@@ -210,6 +216,8 @@ namespace Battle
         std::function<void( uint64_t battleSeed, const Setup & setup )> onSetup;
         // Called for each applied command entry as soon as it is recorded.
         std::function<void( const TraceEntry & entry )> onEntry;
+        // Called when the battle attempt has produced its final result.
+        std::function<void( const Result & result )> onResult;
     };
 
     constexpr uint8_t battleTraceFormatVersion = 1;

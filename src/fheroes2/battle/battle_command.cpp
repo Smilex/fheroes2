@@ -23,6 +23,8 @@
 
 #include "battle_command.h"
 
+#include "battle.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -154,6 +156,65 @@ namespace
     }
 }
 
+namespace
+{
+    void writeSetup( OStreamBase & stream, const Battle::Setup & setup )
+    {
+        stream << setup.tileIndex << setup.attackerCommander << setup.defenderCommander << setup.attackerArmy << setup.defenderArmy << setup.attackerHero
+               << setup.defenderHero << setup.castle;
+    }
+
+    bool readSetup( IStreamBase & stream, Battle::Setup & setup )
+    {
+        uint8_t attackerCommander = 0;
+        uint8_t defenderCommander = 0;
+        stream >> setup.tileIndex >> attackerCommander >> defenderCommander >> setup.attackerArmy >> setup.defenderArmy >> setup.attackerHero >> setup.defenderHero
+            >> setup.castle;
+
+        if ( stream.fail() || attackerCommander > static_cast<uint8_t>( Battle::CommanderKind::Captain )
+             || defenderCommander > static_cast<uint8_t>( Battle::CommanderKind::Captain ) || setup.tileIndex < 0 ) {
+            return false;
+        }
+
+        setup.attackerCommander = static_cast<Battle::CommanderKind>( attackerCommander );
+        setup.defenderCommander = static_cast<Battle::CommanderKind>( defenderCommander );
+        return true;
+    }
+
+    void writeTraceEntry( OStreamBase & stream, const Battle::TraceEntry & entry )
+    {
+        stream << static_cast<int32_t>( entry.command.GetType() ) << static_cast<const std::vector<int> &>( entry.command ) << entry.turnNumber
+               << entry.currentUnitUid << entry.lastActiveUnitArmyColor;
+        writeUint64( stream, entry.randomState );
+        writeUint64( stream, entry.randomStream );
+    }
+
+    bool readTraceEntry( IStreamBase & stream, Battle::TraceEntry & entry )
+    {
+        int32_t commandTypeValue = 0;
+        std::vector<int> params;
+        uint32_t turnNumber = 0;
+        uint32_t currentUnitUid = 0;
+        PlayerColor lastActiveColor = PlayerColor::NONE;
+
+        stream >> commandTypeValue >> params >> turnNumber >> currentUnitUid >> lastActiveColor;
+        const uint64_t randomState = readUint64( stream );
+        const uint64_t randomStream = readUint64( stream );
+
+        if ( stream.fail() || !isValidCommandType( commandTypeValue ) || params.size() > 256 ) {
+            return false;
+        }
+
+        const Battle::CommandType commandType = static_cast<Battle::CommandType>( commandTypeValue );
+        if ( !isValidCommandShape( commandType, params ) ) {
+            return false;
+        }
+
+        entry = Battle::TraceEntry( Battle::Command( commandType, std::move( params ) ), turnNumber, currentUnitUid, lastActiveColor, randomState, randomStream );
+        return true;
+    }
+}
+
 std::vector<uint8_t> Battle::serializeBattleTrace( const Trace & trace )
 {
     RWStreamBuf buffer;
@@ -161,16 +222,12 @@ std::vector<uint8_t> Battle::serializeBattleTrace( const Trace & trace )
 
     buffer << battleTraceFormatVersion;
     writeUint64( buffer, trace.battleSeed );
-    buffer << trace.setup.tileIndex << trace.setup.attackerCommander << trace.setup.defenderCommander << trace.setup.attackerArmy << trace.setup.defenderArmy
-           << trace.setup.attackerHero << trace.setup.defenderHero << trace.setup.castle;
+    writeSetup( buffer, trace.setup );
 
     buffer.put32( static_cast<uint32_t>( trace.entries.size() ) );
 
     for ( const TraceEntry & entry : trace.entries ) {
-        buffer << static_cast<int32_t>( entry.command.GetType() ) << static_cast<const std::vector<int> &>( entry.command ) << entry.turnNumber
-               << entry.currentUnitUid << entry.lastActiveUnitArmyColor;
-        writeUint64( buffer, entry.randomState );
-        writeUint64( buffer, entry.randomStream );
+        writeTraceEntry( buffer, entry );
     }
 
     if ( buffer.fail() ) {
@@ -197,21 +254,9 @@ bool Battle::deserializeBattleTrace( const std::vector<uint8_t> & buffer, Trace 
         return false;
     }
 
-    uint8_t attackerCommander = 0;
-    uint8_t defenderCommander = 0;
     decoded.battleSeed = readUint64( stream );
-    stream >> decoded.setup.tileIndex >> attackerCommander >> defenderCommander >> decoded.setup.attackerArmy >> decoded.setup.defenderArmy >> decoded.setup.attackerHero
-        >> decoded.setup.defenderHero >> decoded.setup.castle;
 
-    if ( stream.fail() || attackerCommander > static_cast<uint8_t>( CommanderKind::Captain )
-         || defenderCommander > static_cast<uint8_t>( CommanderKind::Captain ) ) {
-        return false;
-    }
-
-    decoded.setup.attackerCommander = static_cast<CommanderKind>( attackerCommander );
-    decoded.setup.defenderCommander = static_cast<CommanderKind>( defenderCommander );
-
-    if ( decoded.setup.tileIndex < 0 ) {
+    if ( !readSetup( stream, decoded.setup ) ) {
         return false;
     }
 
@@ -223,27 +268,11 @@ bool Battle::deserializeBattleTrace( const std::vector<uint8_t> & buffer, Trace 
     decoded.entries.reserve( entryCount );
 
     for ( uint32_t i = 0; i < entryCount; ++i ) {
-        int32_t commandTypeValue = 0;
-        std::vector<int> params;
-        uint32_t turnNumber = 0;
-        uint32_t currentUnitUid = 0;
-        PlayerColor lastActiveColor = PlayerColor::NONE;
-        uint64_t randomState = 0;
-        uint64_t randomStream = 0;
-
-        stream >> commandTypeValue >> params >> turnNumber >> currentUnitUid >> lastActiveColor;
-        randomState = readUint64( stream );
-        randomStream = readUint64( stream );
-        if ( stream.fail() || !isValidCommandType( commandTypeValue ) || params.size() > 256 ) {
+        TraceEntry entry;
+        if ( !readTraceEntry( stream, entry ) ) {
             return false;
         }
-
-        const CommandType commandType = static_cast<CommandType>( commandTypeValue );
-        if ( !isValidCommandShape( commandType, params ) ) {
-            return false;
-        }
-
-        decoded.entries.emplace_back( Command( commandType, std::move( params ) ), turnNumber, currentUnitUid, lastActiveColor, randomState, randomStream );
+        decoded.entries.push_back( std::move( entry ) );
     }
 
     if ( stream.fail() || !stream.getRaw( 0 ).empty() ) {
@@ -252,4 +281,158 @@ bool Battle::deserializeBattleTrace( const std::vector<uint8_t> & buffer, Trace 
 
     trace = std::move( decoded );
     return true;
+}
+
+std::vector<uint8_t> Battle::serializeTraceEvent( const TraceEvent & event )
+{
+    RWStreamBuf payload;
+    payload.setBigendian( true );
+    payload << battleTraceEventFormatVersion << static_cast<uint8_t>( event.type );
+    writeUint64( payload, event.battleSeed );
+
+    switch ( event.type ) {
+    case TraceEventType::Setup:
+        writeSetup( payload, event.setup );
+        break;
+    case TraceEventType::Entry:
+        writeTraceEntry( payload, event.entry );
+        break;
+    case TraceEventType::Result:
+        payload << event.result.attacker << event.result.defender << event.result.attackerExperience << event.result.defenderExperience
+                << event.result.numOfDeadUnitsForNecromancy;
+        break;
+    default:
+        return {};
+    }
+
+    if ( payload.fail() ) {
+        return {};
+    }
+
+    const std::vector<uint8_t> payloadBytes = payload.getRaw( 0 );
+    if ( payloadBytes.empty() || payloadBytes.size() > battleTraceEventMaxPayloadSize ) {
+        return {};
+    }
+
+    const uint32_t payloadSize = static_cast<uint32_t>( payloadBytes.size() );
+    std::vector<uint8_t> frame;
+    frame.reserve( 4 + payloadBytes.size() );
+    frame.push_back( static_cast<uint8_t>( ( payloadSize >> 24 ) & 0xFF ) );
+    frame.push_back( static_cast<uint8_t>( ( payloadSize >> 16 ) & 0xFF ) );
+    frame.push_back( static_cast<uint8_t>( ( payloadSize >> 8 ) & 0xFF ) );
+    frame.push_back( static_cast<uint8_t>( payloadSize & 0xFF ) );
+    frame.insert( frame.end(), payloadBytes.begin(), payloadBytes.end() );
+    return frame;
+}
+
+bool Battle::deserializeTraceEvent( const std::vector<uint8_t> & frame, TraceEvent & event )
+{
+    if ( frame.size() < 4 ) {
+        return false;
+    }
+
+    const uint32_t payloadSize = ( static_cast<uint32_t>( frame[0] ) << 24 ) | ( static_cast<uint32_t>( frame[1] ) << 16 )
+                                 | ( static_cast<uint32_t>( frame[2] ) << 8 ) | static_cast<uint32_t>( frame[3] );
+    if ( payloadSize == 0 || payloadSize > battleTraceEventMaxPayloadSize || frame.size() != 4 + payloadSize ) {
+        return false;
+    }
+
+    const std::vector<uint8_t> payload( frame.begin() + 4, frame.end() );
+    ROStreamBuf stream( payload );
+    stream.setBigendian( true );
+
+    uint8_t version = 0;
+    uint8_t typeValue = 0;
+    stream >> version >> typeValue;
+    if ( stream.fail() || version != battleTraceEventFormatVersion || typeValue > static_cast<uint8_t>( TraceEventType::Result ) ) {
+        return false;
+    }
+
+    TraceEvent decoded;
+    decoded.type = static_cast<TraceEventType>( typeValue );
+    decoded.battleSeed = readUint64( stream );
+
+    switch ( decoded.type ) {
+    case TraceEventType::Setup:
+        if ( !readSetup( stream, decoded.setup ) ) {
+            return false;
+        }
+        break;
+    case TraceEventType::Entry:
+        if ( !readTraceEntry( stream, decoded.entry ) ) {
+            return false;
+        }
+        break;
+    case TraceEventType::Result:
+        stream >> decoded.result.attacker >> decoded.result.defender >> decoded.result.attackerExperience >> decoded.result.defenderExperience
+            >> decoded.result.numOfDeadUnitsForNecromancy;
+        if ( stream.fail() ) {
+            return false;
+        }
+        break;
+    default:
+        return false;
+    }
+
+    if ( stream.fail() || !stream.getRaw( 0 ).empty() ) {
+        return false;
+    }
+
+    event = std::move( decoded );
+    return true;
+}
+
+void Battle::TraceEventDecoder::feed( const uint8_t * data, const size_t size )
+{
+    if ( _error || data == nullptr || size == 0 ) {
+        return;
+    }
+
+    _buffer.insert( _buffer.end(), data, data + size );
+}
+
+void Battle::TraceEventDecoder::feed( const std::vector<uint8_t> & bytes )
+{
+    if ( !bytes.empty() ) {
+        feed( bytes.data(), bytes.size() );
+    }
+}
+
+Battle::TraceEventDecodeStatus Battle::TraceEventDecoder::nextEvent( TraceEvent & event )
+{
+    if ( _error ) {
+        return TraceEventDecodeStatus::Invalid;
+    }
+
+    if ( _buffer.size() < 4 ) {
+        return TraceEventDecodeStatus::NeedMoreData;
+    }
+
+    const uint32_t payloadSize = ( static_cast<uint32_t>( _buffer[0] ) << 24 ) | ( static_cast<uint32_t>( _buffer[1] ) << 16 )
+                                 | ( static_cast<uint32_t>( _buffer[2] ) << 8 ) | static_cast<uint32_t>( _buffer[3] );
+    if ( payloadSize == 0 || payloadSize > battleTraceEventMaxPayloadSize ) {
+        _error = true;
+        _buffer.clear();
+        return TraceEventDecodeStatus::Invalid;
+    }
+
+    if ( _buffer.size() < 4 + payloadSize ) {
+        return TraceEventDecodeStatus::NeedMoreData;
+    }
+
+    const std::vector<uint8_t> frame( _buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>( 4 + payloadSize ) );
+    if ( !deserializeTraceEvent( frame, event ) ) {
+        _error = true;
+        _buffer.clear();
+        return TraceEventDecodeStatus::Invalid;
+    }
+
+    _buffer.erase( _buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>( 4 + payloadSize ) );
+    return TraceEventDecodeStatus::EventReady;
+}
+
+void Battle::TraceEventDecoder::reset()
+{
+    _buffer.clear();
+    _error = false;
 }

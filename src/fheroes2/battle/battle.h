@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -66,6 +67,52 @@ namespace Battle
         {
             return defenderExperience;
         }
+    };
+
+    enum class TraceEventType : uint8_t
+    {
+        Setup,
+        Entry,
+        Result
+    };
+
+    struct TraceEvent
+    {
+        TraceEventType type{ TraceEventType::Setup };
+        uint64_t battleSeed{ 0 };
+        Setup setup;
+        TraceEntry entry;
+        Result result;
+    };
+
+    constexpr uint8_t battleTraceEventFormatVersion = 1;
+    constexpr uint32_t battleTraceEventMaxPayloadSize = 16U * 1024U * 1024U;
+
+    std::vector<uint8_t> serializeTraceEvent( const TraceEvent & event );
+    bool deserializeTraceEvent( const std::vector<uint8_t> & frame, TraceEvent & event );
+
+    enum class TraceEventDecodeStatus : uint8_t
+    {
+        EventReady,
+        NeedMoreData,
+        Invalid
+    };
+
+    class TraceEventDecoder final
+    {
+    public:
+        void feed( const uint8_t * data, const size_t size );
+        void feed( const std::vector<uint8_t> & bytes );
+        TraceEventDecodeStatus nextEvent( TraceEvent & event );
+        bool hasError() const
+        {
+            return _error;
+        }
+        void reset();
+
+    private:
+        std::vector<uint8_t> _buffer;
+        bool _error{ false };
     };
 
     Result Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace = nullptr, const TraceObserver * observer = nullptr );
