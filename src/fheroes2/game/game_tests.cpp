@@ -3332,12 +3332,10 @@ return false;
         }
 
         std::vector<TurnResolutionResult> hostResults;
-        if ( !host.resolveTurn( hostResults, false ) || hostResults.size() != 2 ) {
+        if ( !host.resolveTurn( hostResults, false, false ) || hostResults.size() != 2 ) {
             return false;
         }
 
-        const uint32_t updatesBeforeTurnEnd = client.worldStateUpdates();
-        const uint32_t spectatorUpdatesBeforeTurnEnd = spectator.worldStateUpdates();
         std::vector<TurnResolutionResult> clientResults;
         std::vector<TurnResolutionResult> spectatorResults;
         for ( int i = 0; i < 8; ++i ) {
@@ -3347,13 +3345,29 @@ return false;
             clientResults.insert( clientResults.end(), received.begin(), received.end() );
             received = spectator.takeResolutionResults();
             spectatorResults.insert( spectatorResults.end(), received.begin(), received.end() );
-            if ( clientResults.size() >= 2 && spectatorResults.size() >= 2 && client.worldStateUpdates() > updatesBeforeTurnEnd
-                 && spectator.worldStateUpdates() > spectatorUpdatesBeforeTurnEnd ) {
+            if ( clientResults.size() >= 2 && spectatorResults.size() >= 2 ) {
                 break;
             }
         }
 
-        if ( clientResults.size() != 2 || spectatorResults.size() != 2 || client.worldStateUpdates() != 2 || spectator.worldStateUpdates() != 2 ) {
+        if ( clientResults.size() != 2 || spectatorResults.size() != 2 || client.worldStateUpdates() != 1 || spectator.worldStateUpdates() != 1 ) {
+            return false;
+        }
+
+        const uint32_t updatesBeforeTurnEnd = client.worldStateUpdates();
+        const uint32_t spectatorUpdatesBeforeTurnEnd = spectator.worldStateUpdates();
+        if ( !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8; ++i ) {
+            client.process();
+            spectator.process();
+            if ( client.worldStateUpdates() > updatesBeforeTurnEnd && spectator.worldStateUpdates() > spectatorUpdatesBeforeTurnEnd ) {
+                break;
+            }
+        }
+
+        if ( client.worldStateUpdates() != 2 || spectator.worldStateUpdates() != 2 ) {
             return false;
         }
 

@@ -74,7 +74,7 @@ namespace Network
         bool allOrdersReady() const;
         std::vector<PlayerColor> missingOrderColors() const;
 
-        bool resolveTurn( std::vector<TurnResolutionResult> & results, bool interactive = false );
+        bool resolveTurn( std::vector<TurnResolutionResult> & results, bool interactive = false, bool broadcastFinalState = true );
 
         const Battle::TraceObserver & battleObserver() const;
 

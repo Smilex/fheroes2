@@ -52,7 +52,9 @@
 #include "game_interface.h" // IWYU pragma: associated
 #include "game_io.h"
 #include "game_mode.h"
+#include "game_network.h"
 #include "game_over.h"
+#include "game_session.h"
 #include "game_turn_orders.h"
 #include "heroes.h"
 #include "icn.h"
@@ -407,7 +409,9 @@ fheroes2::GameMode Game::StartGame()
     if ( !conf.LoadedGameVersion() )
         GameOver::Result::Get().Reset();
 
-    return Interface::AdventureMap::Get().StartGame();
+    const fheroes2::GameMode result = Interface::AdventureMap::Get().StartGame();
+    Game::clearNetworkSession();
+    return result;
 }
 
 void Game::DialogPlayers( const PlayerColor color, std::string title, std::string message )
@@ -899,12 +903,20 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 {
     Settings & conf = Settings::Get();
 
+    if ( conf.IsGameType( Game::TYPE_NETWORK ) && Game::isNetworkClient() ) {
+        return startNetworkClientGame();
+    }
+
+    Network::HostGameSession * networkHostSession
+        = ( conf.IsGameType( Game::TYPE_NETWORK ) && Game::isNetworkHost() ) ? Game::activeNetworkHostSession() : nullptr;
+    const bool isNetworkHost = ( networkHostSession != nullptr );
+
     const bool isAutoPlaytest{ conf.IsGameType( Game::TYPE_AUTO_PLAYTEST ) };
     const bool isAutoPlaytestAnimationEnabled{ fheroes2::AutoPlaytest::instance().isAnimationEnabled() };
-    const bool isSimultaneousGame = isSimultaneousTurnMode( conf ) && !isAutoPlaytest;
+    const bool isSimultaneousGame = ( isSimultaneousTurnMode( conf ) || isNetworkHost ) && !isAutoPlaytest;
 
     const bool isHotSeatGame = conf.IsGameType( Game::TYPE_HOTSEAT );
-    if ( !isHotSeatGame ) {
+    if ( !isHotSeatGame && !isNetworkHost ) {
         // It is not a Hot Seat (multiplayer) game so we set current color to the only human player.
         conf.SetCurrentColor( static_cast<PlayerColor>( Players::HumanColors() ) );
     }
@@ -943,7 +955,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
         }
     }
 
-    if ( !isHotSeatGame ) {
+    if ( !isHotSeatGame && !isNetworkHost ) {
         // Fully update fog directions if there will be only one human player.
         Interface::GameArea::updateMapFogDirections();
     }
@@ -1002,77 +1014,141 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 Game::AutoSave();
             }
 
-            std::vector<PlayerColor> simultaneousHumanColors;
-            for ( const Player * player : sortedPlayers ) {
-                if ( player != nullptr && player->GetControl() == CONTROL_HUMAN ) {
-                    simultaneousHumanColors.push_back( player->GetColor() );
+            if ( isNetworkHost ) {
+                if ( !networkHostSession->syncWorldState() ) {
+                    res = fheroes2::GameMode::MAIN_MENU;
+                    conf.SetCurrentColor( PlayerColor::NONE );
+                    break;
                 }
-            }
 
-            SimultaneousTurnSessionCallbacks callbacks;
-            callbacks.collectOrders = [&]( const PlayerColor playerColor, TurnOrders & orders, const bool firstLoadedSave ) -> fheroes2::GameMode {
-                AudioManager::ResetAudio();
+                networkHostSession->beginTurn();
 
-                conf.SetCurrentColor( playerColor );
+                TurnOrders localOrders;
+                localOrders.color = networkHostSession->localColor();
+                conf.SetCurrentColor( localOrders.color );
 
                 _radar.SetHide( true );
                 _radar.SetRedraw( REDRAW_RADAR_CURSOR );
-
-                if ( isHotSeatGame ) {
-                    // Move the area to the center of the map to avoid showing map borders.
-                    _gameArea.SetCenter( fheroes2::Point{ world.w() / 2, world.h() / 2 } );
-
-                    if ( conf.getInterfaceType() == InterfaceType::DYNAMIC && _isCurrentInterfaceEvil != conf.isEvilInterfaceEnabled() ) {
-                        reset();
-                    }
-
-                    _iconsPanel.hideIcons( ICON_ANY );
-                    _statusPanel.Reset();
-
-                    // Fully update fog directions in Hot Seat mode to cover the map with fog on player change.
-                    Maps::updateFogDirectionsInArea( { 0, 0 }, { world.w(), world.h() }, 0 );
-
-                    redraw( REDRAW_GAMEAREA | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
-
-                    validateFadeInAndRender();
-
-                    // Reset the music after closing the dialog
-                    const AudioManager::MusicRestorer musicRestorer;
-
-                    AudioManager::PlayMusic( MUS::NEW_MONTH, Music::PlaybackMode::PLAY_ONCE );
-
-                    Game::DialogPlayers( playerColor, "", _( "%{color} player's turn." ) );
-                }
-
                 _iconsPanel.showIcons( ICON_ANY );
                 _iconsPanel.setRedraw();
 
-                return HumanTurn( firstLoadedSave, orders, true );
-            };
+                res = HumanTurn( isLoadedFromSave, localOrders, true );
 
-            callbacks.beforeResolve = [&]( const PlayerColor playerColor ) { conf.SetCurrentColor( playerColor ); };
-            callbacks.afterStateRestore = [&]() {
-                if ( isHotSeatGame ) {
-                    _iconsPanel.hideIcons( ICON_ANY );
-                    _statusPanel.Reset();
-                    reset();
+                if ( res != fheroes2::GameMode::END_TURN ) {
+                    conf.SetCurrentColor( PlayerColor::NONE );
+                    break;
                 }
-            };
 
-            const SimultaneousTurnSessionResult sessionResult = RunSimultaneousTurnSession( simultaneousHumanColors, isLoadedFromSave, true, std::move( callbacks ) );
-            res = sessionResult.mode;
+                if ( !networkHostSession->submitLocalOrders( localOrders ) ) {
+                    res = fheroes2::GameMode::MAIN_MENU;
+                    conf.SetCurrentColor( PlayerColor::NONE );
+                    break;
+                }
 
-            if ( res == fheroes2::GameMode::END_TURN ) {
+                LocalEvent & networkEvent = LocalEvent::Get();
+                while ( !networkHostSession->allOrdersReady() ) {
+                    networkHostSession->process();
+                    if ( !networkHostSession->allPlayersJoined() ) {
+                        res = fheroes2::GameMode::MAIN_MENU;
+                        break;
+                    }
+                    if ( !networkEvent.HandleEvents() ) {
+                        if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
+                            res = fheroes2::GameMode::QUIT_GAME;
+                            break;
+                        }
+                    }
+                }
+
+                if ( res != fheroes2::GameMode::END_TURN ) {
+                    conf.SetCurrentColor( PlayerColor::NONE );
+                    break;
+                }
+
+                std::vector<TurnResolutionResult> networkResults;
+                if ( !networkHostSession->resolveTurn( networkResults, false, false ) ) {
+                    res = fheroes2::GameMode::MAIN_MENU;
+                    conf.SetCurrentColor( PlayerColor::NONE );
+                    break;
+                }
+
                 sortedPlayers = conf.GetPlayers().getVector();
                 std::sort( sortedPlayers.begin(), sortedPlayers.end(), SortPlayers );
+                skipTurns = false;
             }
             else {
-                conf.SetCurrentColor( PlayerColor::NONE );
-                break;
-            }
+                std::vector<PlayerColor> simultaneousHumanColors;
+                for ( const Player * player : sortedPlayers ) {
+                    if ( player != nullptr && player->GetControl() == CONTROL_HUMAN ) {
+                        simultaneousHumanColors.push_back( player->GetColor() );
+                    }
+                }
 
-            // Both human players' turns were handled above; continue with AI players only.
-            skipTurns = false;
+                SimultaneousTurnSessionCallbacks callbacks;
+                callbacks.collectOrders = [&]( const PlayerColor playerColor, TurnOrders & orders, const bool firstLoadedSave ) -> fheroes2::GameMode {
+                    AudioManager::ResetAudio();
+
+                    conf.SetCurrentColor( playerColor );
+
+                    _radar.SetHide( true );
+                    _radar.SetRedraw( REDRAW_RADAR_CURSOR );
+
+                    if ( isHotSeatGame ) {
+                        // Move the area to the center of the map to avoid showing map borders.
+                        _gameArea.SetCenter( fheroes2::Point{ world.w() / 2, world.h() / 2 } );
+
+                        if ( conf.getInterfaceType() == InterfaceType::DYNAMIC && _isCurrentInterfaceEvil != conf.isEvilInterfaceEnabled() ) {
+                            reset();
+                        }
+
+                        _iconsPanel.hideIcons( ICON_ANY );
+                        _statusPanel.Reset();
+
+                        // Fully update fog directions in Hot Seat mode to cover the map with fog on player change.
+                        Maps::updateFogDirectionsInArea( { 0, 0 }, { world.w(), world.h() }, 0 );
+
+                        redraw( REDRAW_GAMEAREA | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+
+                        validateFadeInAndRender();
+
+                        // Reset the music after closing the dialog
+                        const AudioManager::MusicRestorer musicRestorer;
+
+                        AudioManager::PlayMusic( MUS::NEW_MONTH, Music::PlaybackMode::PLAY_ONCE );
+
+                        Game::DialogPlayers( playerColor, "", _( "%{color} player's turn." ) );
+                    }
+
+                    _iconsPanel.showIcons( ICON_ANY );
+                    _iconsPanel.setRedraw();
+
+                    return HumanTurn( firstLoadedSave, orders, true );
+                };
+
+                callbacks.beforeResolve = [&]( const PlayerColor playerColor ) { conf.SetCurrentColor( playerColor ); };
+                callbacks.afterStateRestore = [&]() {
+                    if ( isHotSeatGame ) {
+                        _iconsPanel.hideIcons( ICON_ANY );
+                        _statusPanel.Reset();
+                        reset();
+                    }
+                };
+
+                const SimultaneousTurnSessionResult sessionResult = RunSimultaneousTurnSession( simultaneousHumanColors, isLoadedFromSave, true, std::move( callbacks ) );
+                res = sessionResult.mode;
+
+                if ( res == fheroes2::GameMode::END_TURN ) {
+                    sortedPlayers = conf.GetPlayers().getVector();
+                    std::sort( sortedPlayers.begin(), sortedPlayers.end(), SortPlayers );
+                }
+                else {
+                    conf.SetCurrentColor( PlayerColor::NONE );
+                    break;
+                }
+
+                // Both human players' turns were handled above; continue with AI players only.
+                skipTurns = false;
+            }
         }
 
         for ( const Player * player : sortedPlayers ) {
@@ -1320,6 +1396,93 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
     }
 
     return res;
+}
+
+fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
+{
+    Settings & conf = Settings::Get();
+    Network::ClientGameSession * session = Game::activeNetworkClientSession();
+    if ( session == nullptr ) {
+        return fheroes2::GameMode::MAIN_MENU;
+    }
+
+    const bool isSpectator = session->isSpectator();
+
+    reset();
+
+    _radar.Build();
+    _radar.SetHide( true );
+    _iconsPanel.hideIcons( ICON_ANY );
+    _statusPanel.Reset();
+
+    redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+    Game::setDisplayFadeIn();
+    validateFadeInAndRender();
+
+    while ( true ) {
+        const uint32_t updatesBeforeWait = session->worldStateUpdates();
+        while ( session->worldStateUpdates() == updatesBeforeWait ) {
+            session->process();
+            if ( !session->isJoined() ) {
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+            LocalEvent & le = LocalEvent::Get();
+            if ( !le.HandleEvents() ) {
+                if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
+                    return fheroes2::GameMode::QUIT_GAME;
+                }
+            }
+        }
+
+        reset();
+        _radar.Build();
+        _radar.SetHide( true );
+        _iconsPanel.hideIcons( ICON_ANY );
+        _statusPanel.Reset();
+        conf.SetCurrentColor( session->isSpectator() ? PlayerColor::NONE : session->localColor() );
+        redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+        Game::setDisplayFadeIn();
+        validateFadeInAndRender();
+
+        if ( isSpectator ) {
+            continue;
+        }
+
+        const std::vector<uint8_t> snapshot = Game::SerializeWorldState();
+        if ( snapshot.empty() ) {
+            return fheroes2::GameMode::MAIN_MENU;
+        }
+
+        conf.SetCurrentColor( session->localColor() );
+
+        _radar.SetHide( false );
+        _radar.SetRedraw( REDRAW_RADAR | REDRAW_RADAR_CURSOR );
+        _iconsPanel.showIcons( ICON_ANY );
+        _iconsPanel.setRedraw();
+        _statusPanel.Reset();
+
+        if ( conf.getInterfaceType() == InterfaceType::DYNAMIC && _isCurrentInterfaceEvil != conf.isEvilInterfaceEnabled() ) {
+            reset();
+        }
+
+        redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+        validateFadeInAndRender();
+
+        TurnOrders orders;
+        orders.color = session->localColor();
+        const fheroes2::GameMode collectMode = HumanTurn( false, orders, true );
+        if ( collectMode != fheroes2::GameMode::END_TURN ) {
+            return collectMode;
+        }
+
+        if ( !Game::DeserializeWorldState( snapshot ) ) {
+            return fheroes2::GameMode::MAIN_MENU;
+        }
+
+        if ( !session->submitOrders( orders ) ) {
+            return fheroes2::GameMode::MAIN_MENU;
+        }
+    }
 }
 
 fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSave, TurnOrders & orders, const bool isOrderCollectionOnly )

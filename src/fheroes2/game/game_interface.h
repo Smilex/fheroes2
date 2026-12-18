@@ -178,6 +178,8 @@ namespace Interface
 
         fheroes2::GameMode HumanTurn( const bool isLoadedFromSave, TurnOrders & orders, const bool isOrderCollectionOnly = false );
 
+        fheroes2::GameMode startNetworkClientGame();
+
         IconsPanel _iconsPanel;
         ButtonsPanel _buttonsPanel;
         ControlPanel _controlPanel;

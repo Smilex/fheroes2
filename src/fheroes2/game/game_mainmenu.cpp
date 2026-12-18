@@ -196,6 +196,9 @@ void Game::runMainGameLoop()
             result = Game::SelectScenario( humanPlayerCount + 1 );
             break;
         }
+        case fheroes2::GameMode::NETWORK_MENU:
+            result = Game::NetworkMenu();
+            break;
         case fheroes2::GameMode::START_GAME:
             result = Game::StartGame();
             break;

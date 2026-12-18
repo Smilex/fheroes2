@@ -272,7 +272,7 @@ namespace Network
         return !_humanColors.empty() && missingOrderColors().empty();
     }
 
-    bool HostGameSession::resolveTurn( std::vector<TurnResolutionResult> & results, const bool interactive )
+    bool HostGameSession::resolveTurn( std::vector<TurnResolutionResult> & results, const bool interactive, const bool broadcastFinalState )
     {
         if ( !allOrdersReady() ) {
             return false;
@@ -317,7 +317,7 @@ namespace Network
             results.push_back( std::move( result ) );
         }
 
-        return broadcastWorldState();
+        return broadcastFinalState ? broadcastWorldState() : true;
     }
 
     const Battle::TraceObserver & HostGameSession::battleObserver() const

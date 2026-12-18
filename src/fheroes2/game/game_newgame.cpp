@@ -474,6 +474,17 @@ fheroes2::GameMode Game::NewGame( const bool isProbablyDemoVersion )
     fheroes2::Button buttonHotSeat( buttonStandardGame.area().x, buttonStandardGame.area().y, menuButtonsIcnIndex, 12, 13 );
     buttonHotSeat.disable();
 
+    const bool isEvilInterface = Settings::Get().isEvilInterfaceEnabled();
+    fheroes2::Sprite networkReleased;
+    fheroes2::Sprite networkPressed;
+    fheroes2::makeButtonSprites( networkReleased, networkPressed, fheroes2::getSupportedText( gettext_noop( "NETWORK" ), fheroes2::FontType::buttonReleasedWhite() ),
+                                 { buttonStandardGame.area().width, buttonStandardGame.area().height }, isEvilInterface,
+                                 isEvilInterface ? ICN::STONEBAK_EVIL : ICN::STONEBAK );
+    fheroes2::ButtonSprite buttonNetwork;
+    buttonNetwork.setSprite( networkReleased, networkPressed );
+    buttonNetwork.setPosition( buttonStandardGame.area().x, mainModeButtons.button( 1 ).area().y );
+    buttonNetwork.disable();
+
     fheroes2::ButtonGroup playerCountButtons;
 
     for ( int32_t i = 0; i < 5; ++i ) {
@@ -543,8 +554,11 @@ fheroes2::GameMode Game::NewGame( const bool isProbablyDemoVersion )
                 mainModeButtons.disable();
                 emptyDialog.restore();
                 buttonHotSeat.enable();
+                buttonNetwork.enable();
                 buttonHotSeat.draw();
                 buttonHotSeat.drawShadow( display );
+                buttonNetwork.draw();
+                buttonNetwork.drawShadow( display );
                 display.render( emptyDialog.rect() );
             }
 
@@ -618,8 +632,10 @@ fheroes2::GameMode Game::NewGame( const bool isProbablyDemoVersion )
         }
         else {
             buttonHotSeat.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonHotSeat.area() ) );
+            buttonNetwork.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonNetwork.area() ) );
             if ( le.MouseClickLeft( buttonHotSeat.area() ) || HotKeyPressEvent( HotKeyEvent::MAIN_MENU_HOTSEAT ) ) {
                 buttonHotSeat.disable();
+                buttonNetwork.disable();
                 emptyDialog.restore();
                 playerCountButtons.enable();
                 playerCountButtons.draw();
@@ -628,10 +644,17 @@ fheroes2::GameMode Game::NewGame( const bool isProbablyDemoVersion )
                 continue;
             }
 
+            if ( le.MouseClickLeft( buttonNetwork.area() ) ) {
+                return fheroes2::GameMode::NETWORK_MENU;
+            }
+
             if ( le.isMouseRightButtonPressedInArea( buttonHotSeat.area() ) ) {
                 fheroes2::showStandardTextMessage(
                     _( "Hot Seat" ), _( "Play a Hot Seat game, where 2 to 6 players play on the same device, switching into the 'Hot Seat' when it is their turn." ),
                     Dialog::ZERO );
+            }
+            else if ( le.isMouseRightButtonPressedInArea( buttonNetwork.area() ) ) {
+                fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Host or join a networked game over the network transport." ), Dialog::ZERO );
             }
         }
         buttonCancel.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonCancel.area() ) );

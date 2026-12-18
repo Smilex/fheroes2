@@ -948,3 +948,36 @@ no source edits before Step 0 map; no commits on master.
   spectator clients.
 - Verification: default Make build 56 passed, 0 failed; GNS-enabled CMake build
   58 passed, 0 failed.
+
+## Multiplayer menu, lobby UI and network turn loop
+
+- Added a `NETWORK` entry to the Multi-Player new-game menu and a
+  `GameMode::NETWORK_MENU` flow with host/join selection, player-name and
+  endpoint input, two-player map selection, spectator role selection and
+  host/client lobby screens showing map, roster/assigned color, join status,
+  rejection reasons and the start gate.
+- Host lobby displays local host, joined players, assigned colors and joined
+  spectators; client lobby displays local player/slot state and only enables OK
+  after the initial world-state snapshot arrives. Spectator clients can watch
+  map updates without submitting orders.
+- Added `game_network.h/.cpp` to own the active host/client lobby and session
+  across menu-to-game transitions.
+- Wired network games into `Interface::AdventureMap::StartGame()`:
+  - host resolves its local orders and waits for remote orders over
+    `HostGameSession`, resolves all human orders without intermediate world
+    broadcasts, then runs AI turns and broadcasts one synchronized snapshot per
+    day before human order collection,
+  - clients wait for each day snapshot, collect deferred orders locally against
+    the synchronized state, restore the snapshot to discard preview mutations,
+    submit orders and apply the next host snapshot,
+  - spectators follow host snapshots without order collection,
+  - disconnects and window-close events abort back to the menu instead of
+    hanging.
+- Added optional `broadcastFinalState` control to
+  `HostGameSession::resolveTurn()` so the host can defer world-state broadcast
+  until after AI turns; `state.network.game_flow` now verifies resolution
+  results are delivered without an intermediate world update and that explicit
+  synchronization delivers exactly one update.
+- Verification: default Make build 56 passed, 0 failed; GNS-enabled CMake build
+  58 passed, 0 failed. GUI lobby/game screens were not interactively verified
+  because synthetic input injection is unavailable in this environment.
