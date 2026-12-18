@@ -1085,3 +1085,19 @@ no source edits before Step 0 map; no commits on master.
   both entered Day 1 game screens with no mouse or keyboard interaction.
 - Verification: default Make build 57 passed, 0 failed; GNS-enabled CMake build
   59 passed, 0 failed.
+
+## Network bot / AI turn verification
+
+- Verified AI-controlled player slots in a live networked two-human game on
+  `4_dimensions.fh2m` with CLI auto-start host and client:
+  - host AI turns executed with AI debug logging enabled; bots moved heroes,
+    captured a Mine and Sawmill, picked up an Artifact, and evaluated/traded
+    marketplace resources,
+  - host and client both advanced to Day 2 after human order resolution and
+    bot turns, with the bot-modified world state synchronized to the client,
+  - the earlier multi-human AI alliance assertion fix (`Game::TYPE_MULTI`
+    including `TYPE_NETWORK`) was exercised by the live two-human + two-AI map.
+- Added a headless-mode guard to `Interface::StatusPanel::drawAITurnProgress()`
+  so AI turns do not touch UI rendering when running in headless mode.
+- Verification after the pass: default Make build 57 passed, 0 failed;
+  GNS-enabled CMake build 59 passed, 0 failed.
