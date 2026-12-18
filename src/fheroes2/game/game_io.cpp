@@ -647,7 +647,35 @@ bool Game::RunStateHashSelfTest( const std::string & mapPath )
 
     std::cout << "resolution decision order: " << ( decisionOrderOk ? "PASS" : "FAIL" ) << '\n';
 
-    return roundTripOk && repeatRunOk && collectionNoMutation && actionOrderOk && orderSerializationOk && decisionOrderOk;
+    bool marketplaceDecisionOk = false;
+    if ( collectionNoMutation ) {
+        Kingdom & marketplaceKingdom = currentWorld.GetKingdom( collectedHeroColor );
+        marketplaceKingdom.AddFundsResource( Funds( Resource::WOOD, 10 ) );
+
+        const int32_t woodBefore = marketplaceKingdom.GetFunds().wood;
+        const int32_t goldBefore = marketplaceKingdom.GetFunds().gold;
+
+        TurnResolutionResult marketplaceResult;
+        std::vector<DecisionOrder> providedTrades;
+        DecisionOrder trade;
+        trade.type = DecisionType::MarketplaceTrade;
+        trade.objectIndex = Resource::WOOD;
+        trade.secondaryIndex = Resource::GOLD;
+        trade.count = 1;
+        trade.count2 = 7;
+        providedTrades.push_back( trade );
+
+        const ResolutionDecisionScope tradeScope( marketplaceResult, &providedTrades );
+        Dialog::Marketplace( marketplaceKingdom, false );
+
+        marketplaceDecisionOk = ( static_cast<int32_t>( marketplaceKingdom.GetFunds().wood ) == woodBefore - 1 )
+                                && ( static_cast<int32_t>( marketplaceKingdom.GetFunds().gold ) == goldBefore + 7 )
+                                && ( marketplaceResult.decisions.size() == 1 ) && ( marketplaceResult.decisions[0].type == DecisionType::MarketplaceTrade );
+    }
+
+    std::cout << "resolution marketplace decision: " << ( marketplaceDecisionOk ? "PASS" : "FAIL" ) << '\n';
+
+    return roundTripOk && repeatRunOk && collectionNoMutation && actionOrderOk && orderSerializationOk && decisionOrderOk && marketplaceDecisionOk;
 }
 
 std::string Game::GetSaveFileBaseName()

@@ -400,3 +400,19 @@ no source edits before Step 0 map; no commits on master.
 - Still TODO: remaining resolution decisions (`Heroes::MeetingDialog`, artifact
   selection in movement actions, battle UI), sequential-mode dialog actions,
   and full battle command ordering.
+
+## Order model phase 4 follow-up — marketplace/meeting decisions
+
+- `DecisionOrder` now supports `MarketplaceTrade`; `Dialog::Marketplace` in
+  automated/headless resolution consumes a provided trade sequence and returns
+  without UI, while interactive resolution records each trade decision.
+- `Heroes::MeetingDialog` returns immediately in automated/headless resolution
+  (no trade UI); interactive meeting trades are still direct UI mutations.
+- Headless verification: `resolution marketplace decision: PASS` plus all
+  previous checks passing.
+- GUI launch automation finding: screen capture works after permission grant
+  (`screencapture` can capture the fheroes2 window), but synthetic keyboard/
+  mouse injection does not: `CGPreflightPostEventAccess() == false` and
+  `AXIsProcessTrusted() == false`. Launching via `open -n ./fheroes2` puts the
+  game in front, and it reaches the main menu after intro videos, but OS input
+  events are still ignored without Accessibility permission.

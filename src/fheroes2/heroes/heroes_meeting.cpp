@@ -38,6 +38,7 @@
 #include "cursor.h"
 #include "dialog.h"
 #include "game.h"
+#include "game_turn_orders.h"
 #include "game_assets.h"
 #include "game_hotkeys.h"
 #include "heroes.h" // IWYU pragma: associated
@@ -302,6 +303,10 @@ private:
 
 void Heroes::MeetingDialog( Heroes & otherHero )
 {
+    if ( isResolutionDecisionAutomationActive() ) {
+        return;
+    }
+
     fheroes2::Display & display = fheroes2::Display::instance();
 
     // Set the cursor image. This dialog is called after hero's move and does not require a cursor restorer:

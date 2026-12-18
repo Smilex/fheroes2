@@ -385,6 +385,23 @@ namespace
 
 void Dialog::Marketplace( Kingdom & kingdom, bool fromTradingPost )
 {
+    if ( isResolutionDecisionAutomationActive() ) {
+        std::vector<DecisionOrder> trades;
+        if ( consumeResolutionDecisionSequence( DecisionType::MarketplaceTrade, trades ) ) {
+            for ( const DecisionOrder & trade : trades ) {
+                const Funds payment( trade.objectIndex, trade.count );
+                if ( !kingdom.AllowPayment( payment ) ) {
+                    continue;
+                }
+
+                kingdom.OddFundsResource( payment );
+                kingdom.AddFundsResource( Funds( trade.secondaryIndex, trade.count2 ) );
+            }
+        }
+
+        return;
+    }
+
     fheroes2::Display & display = fheroes2::Display::instance();
 
     const bool isEvilInterface = Settings::Get().isEvilInterfaceEnabled();

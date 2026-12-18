@@ -165,6 +165,30 @@ bool consumeResolutionDecision( const DecisionType type, DecisionOrder & decisio
     return false;
 }
 
+bool consumeResolutionDecisionSequence( const DecisionType type, std::vector<DecisionOrder> & decisions )
+{
+    decisions.clear();
+
+    if ( providedResolutionDecisions == nullptr ) {
+        return false;
+    }
+
+    while ( providedDecisionIndex < providedResolutionDecisions->size() ) {
+        const DecisionOrder & provided = ( *providedResolutionDecisions )[providedDecisionIndex];
+        if ( provided.type != type ) {
+            break;
+        }
+
+        ++providedDecisionIndex;
+        decisions.push_back( provided );
+        if ( activeResolutionResult != nullptr ) {
+            activeResolutionResult->decisions.push_back( provided );
+        }
+    }
+
+    return !decisions.empty();
+}
+
 void recordResolutionDecision( const DecisionOrder & decision )
 {
     if ( activeResolutionResult != nullptr ) {
@@ -385,17 +409,28 @@ void recordHeroBuySpellBookOrder( const Heroes & hero, const Castle & castle )
 
 void recordMarketplaceTradeOrder( const Kingdom & kingdom, const int resourceFrom, const int resourceTo, const uint32_t countSell, const uint32_t countBuy )
 {
-    if ( activeOrders == nullptr || kingdom.GetColor() != activeOrders->color ) {
+    if ( activeOrders != nullptr ) {
+        if ( kingdom.GetColor() != activeOrders->color ) {
+            return;
+        }
+
+        PlayerOrder order;
+        order.type = OrderType::MarketplaceTrade;
+        order.objectIndex = resourceFrom;
+        order.secondaryIndex = resourceTo;
+        order.count = countSell;
+        order.count2 = countBuy;
+        appendRecordedOrder( std::move( order ) );
         return;
     }
 
-    PlayerOrder order;
-    order.type = OrderType::MarketplaceTrade;
-    order.objectIndex = resourceFrom;
-    order.secondaryIndex = resourceTo;
-    order.count = countSell;
-    order.count2 = countBuy;
-    appendRecordedOrder( std::move( order ) );
+    DecisionOrder decision;
+    decision.type = DecisionType::MarketplaceTrade;
+    decision.objectIndex = resourceFrom;
+    decision.secondaryIndex = resourceTo;
+    decision.count = countSell;
+    decision.count2 = countBuy;
+    recordResolutionDecision( decision );
 }
 
 void recordHeroDismissOrder( const Heroes & hero, const int reason )

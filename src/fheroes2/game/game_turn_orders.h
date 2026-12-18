@@ -117,7 +117,8 @@ enum class DecisionType : uint8_t
     ButtonChoice,
     IntegerChoice,
     MonsterJoin,
-    RecruitMonster
+    RecruitMonster,
+    MarketplaceTrade
 };
 
 struct DecisionOrder
@@ -125,7 +126,9 @@ struct DecisionOrder
     DecisionType type{ DecisionType::ButtonChoice };
     int32_t value{ 0 };
     int32_t objectIndex{ -1 };
+    int32_t secondaryIndex{ -1 };
     uint32_t count{ 0 };
+    uint32_t count2{ 0 };
     bool accepted{ false };
 };
 
@@ -158,6 +161,7 @@ std::optional<int> tryResolveDialogButtons( const int buttons );
 void recordDialogButtonDecision( const int buttons, const int result );
 
 bool consumeResolutionDecision( const DecisionType type, DecisionOrder & decision );
+bool consumeResolutionDecisionSequence( const DecisionType type, std::vector<DecisionOrder> & decisions );
 void recordResolutionDecision( const DecisionOrder & decision );
 bool isResolutionDecisionAutomationActive();
 
