@@ -1,6 +1,6 @@
 /***************************************************************************
  *   fheroes2: https://github.com/ihhub/fheroes2                           *
- *   Copyright (C) 2019 - 2025                                             *
+ *   Copyright (C) 2019 - 2026                                             *
  *                                                                         *
  *   Free Heroes2 Engine: http://sourceforge.net/projects/fheroes2         *
  *   Copyright (C) 2010 by Andrey Afletdinov <fheroes2@gmail.com>          *
@@ -104,6 +104,11 @@ namespace Battle
         Arena & operator=( Arena && ) = delete;
 
         void Turns();
+        void replayTrace( const Trace & trace );
+        void setTrace( Trace * trace )
+        {
+            _trace = trace;
+        }
         bool BattleValid() const;
 
         bool AutoCombatInProgress() const;
@@ -275,6 +280,7 @@ namespace Battle
 
     private:
         void UnitTurn( const Units & orderHistory );
+        void updateBattleResult();
 
         void TowerAction( const Tower & );
         void CatapultAction();
@@ -329,6 +335,8 @@ namespace Battle
         // Creates and returns a mirror image of a given unit. The returned mirror image will have an invalid
         // position, which should be updated separately.
         Unit * CreateMirrorImage( Unit & unit );
+
+        Trace * _trace{ nullptr };
 
         std::unique_ptr<Force> _attackingArmy;
         std::unique_ptr<Force> _defendingArmy;

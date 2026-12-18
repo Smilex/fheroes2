@@ -569,3 +569,22 @@ no source edits before Step 0 map; no commits on master.
 - Extended meeting negative tests with invalid/truncated/trailing sync payloads.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 45 passed,
   0 failed, 0 filtered out.
+
+## Battle trace/replay foundation for spectators
+
+- Added deterministic battle command tracing (`Battle::Trace` /
+  `Battle::TraceEntry`) with a versioned starting battle seed, each applied
+  `Battle::Command`, turn number, active unit UID, last-active army color, and
+  PCG32 state/stream snapshot before command application. This is groundwork
+  for replaying a battle for other players in real time.
+- Exposed read/write access to the PCG32 internal state so a replay can
+  reproduce damage/luck/other random outcomes exactly.
+- Extended `Battle::Loader(..., Trace * trace)` to record commands and added
+  `Battle::Replay(...)` plus `Arena::replayTrace()` to execute a recorded trace
+  on a fresh battle arena. Replay handles turn boundaries, active-unit context,
+  and morale prerequisites for recorded morale commands.
+- Added `state.battle.trace_replay`: runs an AI-vs-AI battle with tracing,
+  replays the trace on fresh armies, and verifies identical battle result,
+  experience/necromancy results, and surviving army compositions.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 46 passed,
+  0 failed, 0 filtered out.

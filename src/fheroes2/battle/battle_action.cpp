@@ -1,6 +1,6 @@
 /***************************************************************************
  *   fheroes2: https://github.com/ihhub/fheroes2                           *
- *   Copyright (C) 2019 - 2025                                             *
+ *   Copyright (C) 2019 - 2026                                             *
  *                                                                         *
  *   Free Heroes2 Engine: http://sourceforge.net/projects/fheroes2         *
  *   Copyright (C) 2010 by Andrey Afletdinov <fheroes2@gmail.com>          *
@@ -366,6 +366,11 @@ void Battle::Arena::moveUnit( Unit * unit, const int32_t dst )
 
 void Battle::Arena::ApplyAction( Command & cmd )
 {
+    if ( _trace != nullptr ) {
+        _trace->entries.emplace_back( cmd, _turnNumber, _currentUnit ? _currentUnit->GetUID() : 0, _lastActiveUnitArmyColor, _randomGenerator.getState(),
+                                      _randomGenerator.getStream() );
+    }
+
     switch ( cmd.GetType() ) {
     case CommandType::SPELLCAST:
         ApplyActionSpellCast( cmd );

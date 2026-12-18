@@ -33,6 +33,8 @@
 #include <vector>
 
 #include "army.h"
+#include "battle.h"
+#include "battle_command.h"
 #include "army_troop.h"
 #include "artifact.h"
 #include "castle.h"
@@ -1636,6 +1638,78 @@ namespace
                && Game::HashWorldState() == castlePostHash;
     }
 
+    bool testBattleTraceReplay( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            return false;
+        }
+
+        const PlayerColor attackerColor = humanColors[0];
+        const PlayerColor defenderColor = humanColors[1];
+        Players::SetPlayerControl( attackerColor, CONTROL_AI );
+        Players::SetPlayerControl( defenderColor, CONTROL_AI );
+
+        const auto makeArmies = [attackerColor, defenderColor]( Army & attacker, Army & defender ) {
+            attacker.SetColor( attackerColor );
+            attacker.JoinTroop( Monster( Monster::PEASANT ), 40, false );
+            attacker.JoinTroop( Monster( Monster::ARCHER ), 15, false );
+
+            defender.SetColor( defenderColor );
+            defender.JoinTroop( Monster( Monster::PEASANT ), 30, false );
+            defender.JoinTroop( Monster( Monster::ARCHER ), 10, false );
+        };
+
+        Army attacker;
+        Army defender;
+        makeArmies( attacker, defender );
+
+        Battle::Trace trace;
+        const Battle::Result result = Battle::Loader( attacker, defender, battleTile, &trace );
+        if ( trace.battleSeed == 0 || trace.entries.empty() ) {
+            return false;
+        }
+
+        Army replayAttacker;
+        Army replayDefender;
+        makeArmies( replayAttacker, replayDefender );
+
+        const Battle::Result replayResult = Battle::Replay( replayAttacker, replayDefender, battleTile, trace, false );
+        if ( result.attacker != replayResult.attacker || result.defender != replayResult.defender
+             || result.attackerExperience != replayResult.attackerExperience || result.defenderExperience != replayResult.defenderExperience
+             || result.numOfDeadUnitsForNecromancy != replayResult.numOfDeadUnitsForNecromancy ) {
+            return false;
+        }
+
+        for ( size_t i = 0; i < Army::maximumTroopCount; ++i ) {
+            const Troop * attackerTroop = attacker.GetTroop( i );
+            const Troop * replayAttackerTroop = replayAttacker.GetTroop( i );
+            const Troop * defenderTroop = defender.GetTroop( i );
+            const Troop * replayDefenderTroop = replayDefender.GetTroop( i );
+            if ( attackerTroop == nullptr || replayAttackerTroop == nullptr || defenderTroop == nullptr || replayDefenderTroop == nullptr ) {
+                return false;
+            }
+            if ( attackerTroop->isValid() != replayAttackerTroop->isValid() || defenderTroop->isValid() != replayDefenderTroop->isValid() ) {
+                return false;
+            }
+            if ( attackerTroop->isValid()
+                 && ( attackerTroop->GetID() != replayAttackerTroop->GetID() || attackerTroop->GetCount() != replayAttackerTroop->GetCount() ) ) {
+                return false;
+            }
+            if ( defenderTroop->isValid()
+                 && ( defenderTroop->GetID() != replayDefenderTroop->GetID() || defenderTroop->GetCount() != replayDefenderTroop->GetCount() ) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -2816,6 +2890,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.orders.failure_paths", [&mapPath]() { return testOrderFailurePaths( mapPath ); } },
         { "state.orders.sequence_and_replacement", [&mapPath]() { return testOrderSequenceAndReplacement( mapPath ); } },
         { "state.orders.replay_determinism", [&mapPath]() { return testOrderReplayDeterminism( mapPath ); } },
+        { "state.battle.trace_replay", [&mapPath]() { return testBattleTraceReplay( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },

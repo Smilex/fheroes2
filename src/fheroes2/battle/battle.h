@@ -1,6 +1,6 @@
 /***************************************************************************
  *   fheroes2: https://github.com/ihhub/fheroes2                           *
- *   Copyright (C) 2019 - 2025                                             *
+ *   Copyright (C) 2019 - 2026                                             *
  *                                                                         *
  *   Free Heroes2 Engine: http://sourceforge.net/projects/fheroes2         *
  *   Copyright (C) 2010 by Andrey Afletdinov <fheroes2@gmail.com>          *
@@ -31,6 +31,7 @@ class Army;
 namespace Battle
 {
     class Unit;
+    struct Trace;
 
     enum
     {
@@ -65,7 +66,8 @@ namespace Battle
         }
     };
 
-    Result Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex );
+    Result Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace = nullptr );
+    Result Replay( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const Trace & trace, const bool showInterface = false );
 
     struct TargetInfo
     {

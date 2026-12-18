@@ -77,6 +77,16 @@ namespace Rand
             return rotateRight( xorShifted, rotations );
         }
 
+        constexpr uint64_t getState() const
+        {
+            return _state;
+        }
+
+        constexpr void setState( const uint64_t state )
+        {
+            _state = state;
+        }
+
         constexpr uint64_t getStream() const
         {
             return _increment;

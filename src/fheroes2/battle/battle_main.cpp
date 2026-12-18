@@ -288,7 +288,7 @@ namespace
     }
 }
 
-Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex )
+Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace )
 {
     Result result;
 
@@ -384,9 +384,20 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
 
     const uint32_t battleSeed = computeBattleSeed( tileIndex, world.GetMapSeed(), attackingArmy, defendingArmy );
 
+    if ( trace != nullptr ) {
+        trace->battleSeed = battleSeed;
+    }
+
     while ( true ) {
+        if ( trace != nullptr ) {
+            trace->clear();
+        }
+
         Rand::PCG32 randomGenerator( battleSeed );
         Arena arena( attackingArmy, defendingArmy, tileIndex, showBattle, randomGenerator );
+        if ( trace != nullptr ) {
+            arena.setTrace( trace );
+        }
 
         DEBUG_LOG( DBG_BATTLE, DBG_INFO, "attacking army: " << attackingArmy.String() )
         DEBUG_LOG( DBG_BATTLE, DBG_INFO, "defending army: " << defendingArmy.String() )
@@ -482,6 +493,29 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
 
     DEBUG_LOG( DBG_BATTLE, DBG_INFO,
                "attacker: " << ( result.attacker & RESULT_WINS ? "wins" : "loss" ) << ", defender: " << ( result.defender & RESULT_WINS ? "wins" : "loss" ) )
+
+    return result;
+}
+
+Battle::Result Battle::Replay( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const Trace & trace, const bool showInterface )
+{
+    Result result;
+
+    if ( !attackingArmy.isValid() || !defendingArmy.isValid() ) {
+        return result;
+    }
+
+    Rand::PCG32 randomGenerator( trace.battleSeed );
+    Arena arena( attackingArmy, defendingArmy, tileIndex, showInterface, randomGenerator );
+
+    arena.replayTrace( trace );
+    result = arena.GetResult();
+
+    arena.getAttackingForce().syncOriginalArmy();
+    arena.getDefendingForce().syncOriginalArmy();
+
+    attackingArmy.resetInvalidMonsters();
+    defendingArmy.resetInvalidMonsters();
 
     return result;
 }

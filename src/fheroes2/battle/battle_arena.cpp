@@ -642,6 +642,86 @@ void Battle::Arena::Turns()
         }
     }
 
+    updateBattleResult();
+}
+
+void Battle::Arena::replayTrace( const Trace & trace )
+{
+    Units orderHistory;
+    if ( _orderOfUnits ) {
+        orderHistory.reserve( 25 );
+    }
+
+    for ( const TraceEntry & entry : trace.entries ) {
+        while ( _turnNumber < entry.turnNumber ) {
+            ++_turnNumber;
+
+            if ( _interface ) {
+                _interface->RedrawActionNewTurn();
+            }
+
+            _attackingArmy->NewTurn();
+            _defendingArmy->NewTurn();
+
+            orderHistory.clear();
+
+            if ( _orderOfUnits ) {
+                UpdateOrderOfUnits( *_attackingArmy, *_defendingArmy, nullptr, GetOppositeColor( _lastActiveUnitArmyColor ), orderHistory, *_orderOfUnits );
+            }
+        }
+
+        _turnNumber = entry.turnNumber;
+        _lastActiveUnitArmyColor = entry.lastActiveUnitArmyColor;
+        _currentUnit = ( entry.currentUnitUid != 0 ) ? GetTroopUID( entry.currentUnitUid ) : nullptr;
+
+        if ( _orderOfUnits ) {
+            if ( _currentUnit != nullptr ) {
+                orderHistory.push_back( _currentUnit );
+            }
+            UpdateOrderOfUnits( *_attackingArmy, *_defendingArmy, _currentUnit,
+                                GetOppositeColor( _currentUnit ? _currentUnit->GetArmyColor() : _lastActiveUnitArmyColor ), orderHistory, *_orderOfUnits );
+        }
+
+        _randomGenerator.setState( entry.randomState );
+        _randomGenerator.setStream( entry.randomStream );
+
+        Command command = entry.command;
+
+        // MORALE commands are normally generated after random morale has been set on the unit.
+        // Restore that prerequisite state while replaying the recorded command.
+        if ( command.GetType() == CommandType::MORALE ) {
+            Command probe = command;
+            const uint32_t uid = static_cast<uint32_t>( probe.GetNextValue() );
+            const bool morale = probe.GetNextValue() != 0;
+
+            if ( Unit * unit = GetTroopUID( uid ); unit != nullptr ) {
+                if ( morale ) {
+                    unit->SetModes( MORALE_GOOD );
+                }
+                else {
+                    unit->SetModes( MORALE_BAD );
+                }
+            }
+        }
+
+        ApplyAction( command );
+        board.removeDeadUnits();
+
+        if ( _orderOfUnits ) {
+            UpdateOrderOfUnits( *_attackingArmy, *_defendingArmy, _currentUnit,
+                                GetOppositeColor( _currentUnit ? _currentUnit->GetArmyColor() : _lastActiveUnitArmyColor ), orderHistory, *_orderOfUnits );
+        }
+
+        if ( !BattleValid() ) {
+            break;
+        }
+    }
+
+    updateBattleResult();
+}
+
+void Battle::Arena::updateBattleResult()
+{
     // Check if the battle is over
     if ( !_attackingArmy->isValid() || ( _battleResult.attacker & ( RESULT_RETREAT | RESULT_SURRENDER ) ) ) {
         _battleResult.attacker |= RESULT_LOSS;

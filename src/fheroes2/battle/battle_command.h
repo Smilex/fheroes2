@@ -1,6 +1,6 @@
 /***************************************************************************
  *   fheroes2: https://github.com/ihhub/fheroes2                           *
- *   Copyright (C) 2019 - 2025                                             *
+ *   Copyright (C) 2019 - 2026                                             *
  *                                                                         *
  *   Free Heroes2 Engine: http://sourceforge.net/projects/fheroes2         *
  *   Copyright (C) 2012 by Andrey Afletdinov <fheroes2@gmail.com>          *
@@ -31,6 +31,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "color.h"
 #include "spell.h"
 
 namespace Battle
@@ -141,6 +142,38 @@ namespace Battle
         Command & operator>>( int & val );
 
         CommandType _type;
+    };
+
+    struct TraceEntry
+    {
+        Command command;
+
+        uint32_t turnNumber{ 0 };
+        uint32_t currentUnitUid{ 0 };
+        PlayerColor lastActiveUnitArmyColor{ PlayerColor::NONE };
+        uint64_t randomState{ 0 };
+        uint64_t randomStream{ 0 };
+
+        TraceEntry( const Command & command_, const uint32_t turnNumber_, const uint32_t currentUnitUid_, const PlayerColor lastActiveUnitArmyColor_,
+                    const uint64_t randomState_, const uint64_t randomStream_ )
+            : command( command_ )
+            , turnNumber( turnNumber_ )
+            , currentUnitUid( currentUnitUid_ )
+            , lastActiveUnitArmyColor( lastActiveUnitArmyColor_ )
+            , randomState( randomState_ )
+            , randomStream( randomStream_ )
+        {}
+    };
+
+    struct Trace
+    {
+        uint64_t battleSeed{ 0 };
+        std::vector<TraceEntry> entries;
+
+        void clear()
+        {
+            entries.clear();
+        }
     };
 }
 
