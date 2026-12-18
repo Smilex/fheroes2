@@ -29,6 +29,7 @@
 #include <functional>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -47,6 +48,7 @@
 #include "game_messages.h"
 #include "game_over.h"
 #include "game_turn_orders.h"
+#include "gns_transport.h"
 #include "ground.h"
 #include "heroes.h"
 #include "kingdom.h"
@@ -2879,6 +2881,122 @@ return false;
         return true;
     }
 
+#ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
+    bool testNetworkGnsSmoke( const std::string & mapPath )
+    {
+        (void)mapPath;
+
+        auto host = Network::createGameNetworkingSocketsTransport();
+        auto client = Network::createGameNetworkingSocketsTransport();
+        if ( !host || !client ) {
+            return false;
+        }
+
+        const Network::Endpoint endpoint{ "127.0.0.1", 24567 };
+        if ( !host->listen( endpoint ) || !client->connect( endpoint ) ) {
+            return false;
+        }
+
+        std::vector<Network::Event> hostEvents;
+        std::vector<Network::Event> clientEvents;
+        bool hostConnected = false;
+        bool clientConnected = false;
+
+        for ( int i = 0; i < 300; ++i ) {
+            host->poll();
+            client->poll();
+
+            std::vector<Network::Event> events = host->takeEvents();
+            hostEvents.insert( hostEvents.end(), events.begin(), events.end() );
+            events = client->takeEvents();
+            clientEvents.insert( clientEvents.end(), events.begin(), events.end() );
+
+            for ( const Network::Event & event : hostEvents ) {
+                if ( event.type == Network::Event::Type::Connected ) {
+                    hostConnected = true;
+                }
+            }
+            for ( const Network::Event & event : clientEvents ) {
+                if ( event.type == Network::Event::Type::Connected ) {
+                    clientConnected = true;
+                }
+            }
+
+            if ( hostConnected && clientConnected && !host->peers().empty() && !client->peers().empty() ) {
+                break;
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+
+        if ( !hostConnected || !clientConnected || host->peers().empty() || client->peers().empty() ) {
+            host->shutdown();
+            client->shutdown();
+            return false;
+        }
+
+        const Network::PeerId hostSidePeer = host->peers().front();
+        const Network::PeerId clientSidePeer = client->peers().front();
+
+        if ( !host->send( hostSidePeer, Network::Channel::Orders, Network::SendMode::ReliableOrdered, { 1, 2, 3 } )
+             || !client->send( clientSidePeer, Network::Channel::Battle, Network::SendMode::Unreliable, { 4, 5 } ) ) {
+            host->shutdown();
+            client->shutdown();
+            return false;
+        }
+
+        bool hostReceived = false;
+        bool clientReceived = false;
+
+        for ( int i = 0; i < 300; ++i ) {
+            host->poll();
+            client->poll();
+
+            std::vector<Network::Event> events = host->takeEvents();
+            hostEvents.insert( hostEvents.end(), events.begin(), events.end() );
+            events = client->takeEvents();
+            clientEvents.insert( clientEvents.end(), events.begin(), events.end() );
+
+            for ( const Network::Event & event : hostEvents ) {
+                if ( event.type == Network::Event::Type::MessageReceived && event.message.channel == Network::Channel::Battle
+                     && event.message.mode == Network::SendMode::Unreliable && event.message.payload == std::vector<uint8_t>{ 4, 5 } ) {
+                    hostReceived = true;
+                }
+            }
+            for ( const Network::Event & event : clientEvents ) {
+                if ( event.type == Network::Event::Type::MessageReceived && event.message.channel == Network::Channel::Orders
+                     && event.message.mode == Network::SendMode::ReliableOrdered && event.message.payload == std::vector<uint8_t>{ 1, 2, 3 } ) {
+                    clientReceived = true;
+                }
+            }
+
+            if ( hostReceived && clientReceived ) {
+                break;
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+
+        client->shutdown();
+        bool hostDisconnected = false;
+        for ( int i = 0; i < 200; ++i ) {
+            host->poll();
+            std::vector<Network::Event> events = host->takeEvents();
+            hostEvents.insert( hostEvents.end(), events.begin(), events.end() );
+            for ( const Network::Event & event : hostEvents ) {
+                if ( event.type == Network::Event::Type::Disconnected ) {
+                    hostDisconnected = true;
+                }
+            }
+            if ( hostDisconnected ) {
+                break;
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+
+        host->shutdown();
+        return hostReceived && clientReceived && hostDisconnected;
+    }
+#endif
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -4068,6 +4186,9 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
+#ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
+        { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },
+#endif
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },

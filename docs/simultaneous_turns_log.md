@@ -794,3 +794,39 @@ no source edits before Step 0 map; no commits on master.
   `ResolutionResult`, and `BattleEvent` over a loopback host/client session.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 54 passed,
   0 failed, 0 filtered out.
+
+## Optional GameNetworkingSockets transport adapter
+
+- Added `network/gns_transport.h/.cpp` implementing `Network::Transport` over
+  Valve GameNetworkingSockets behind compile guard
+  `FHEROES2_WITH_GAMENETWORKINGSOCKETS`:
+  - process-wide GNS init/shutdown refcounting with global connection-state
+    callback dispatch to the owning transport via connection/listen-socket
+    registries,
+  - listen/connect over `ISteamNetworkingSockets` with poll-group message
+    reception,
+  - peer IDs directly map to GNS connection handles,
+  - reliable/unreliable send modes map to GNS send flags; channel and exact
+    send-mode metadata are preserved by a two-byte transport prefix inside the
+    message and stripped on receive,
+  - connected/disconnected events and per-transport ordered event queues
+    protected against GNS callback/service-thread access,
+  - clean shutdown unregisters sockets/connections and releases GNS.
+- Added optional CMake integration:
+  - root option `ENABLE_NETWORKING` (default OFF),
+  - `find_package(GameNetworkingSockets CONFIG REQUIRED)` and automatic
+    static/shared target selection in `src/fheroes2/CMakeLists.txt`,
+  - defines `FHEROES2_WITH_GAMENETWORKINGSOCKETS` and links the GNS target.
+  - Default Make and CMake builds compile the guarded stub and do not depend on
+    GNS.
+- Added guarded `state.network.gns_smoke` test: real listen/connect handshake,
+  bidirectional reliable/unreliable message exchange with channel/mode/payload
+  verification, and disconnect detection.
+- Local validation (outside the repo build):
+  - built GameNetworkingSockets 1.6.0 static library from source with
+    `ENABLE_ICE=OFF`, OpenSSL 3 and Protobuf from Homebrew,
+  - configured fheroes2 CMake with `-DENABLE_NETWORKING=ON` against the local
+    GNS install,
+  - ran `state.network.gns_smoke`: PASS; full CMake test suite with GNS: 55
+    passed,
+  - default Make build still passes 54 tests without GNS.

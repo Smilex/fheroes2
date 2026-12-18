@@ -113,3 +113,23 @@ target_link_libraries(
 	engine
 	${USE_SDL_VERSION}::${USE_SDL_VERSION}main
 	)
+
+if(ENABLE_NETWORKING)
+	find_package(GameNetworkingSockets CONFIG REQUIRED)
+
+	set(FHEROES2_GNS_TARGET "")
+	foreach(candidate_target GameNetworkingSockets::static GameNetworkingSockets::GameNetworkingSockets_s GameNetworkingSockets::shared
+		GameNetworkingSockets::GameNetworkingSockets)
+		if(TARGET ${candidate_target})
+			set(FHEROES2_GNS_TARGET ${candidate_target})
+			break()
+		endif()
+	endforeach()
+
+	if(FHEROES2_GNS_TARGET STREQUAL "")
+		message(FATAL_ERROR "GameNetworkingSockets package did not provide a usable library target")
+	endif()
+
+	target_compile_definitions(fheroes2 PRIVATE FHEROES2_WITH_GAMENETWORKINGSOCKETS)
+	target_link_libraries(fheroes2 ${FHEROES2_GNS_TARGET})
+endif()
