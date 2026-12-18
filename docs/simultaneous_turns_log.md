@@ -644,3 +644,34 @@ no source edits before Step 0 map; no commits on master.
   command trace, outcome and snapshot replay.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 48 passed,
   0 failed, 0 filtered out.
+
+## Live battle spectator stream
+
+- Added `Battle::TraceObserver` callbacks (`onSetup`, `onEntry`) and extended
+  `Battle::Loader(..., Trace *, TraceObserver *)` to emit the battle setup
+  snapshot before any command and every `TraceEntry` as soon as it is recorded.
+- Added `Battle::TraceObserverScope` / `activeBattleTraceObserver()` so
+  `Game::BattleLoader()` forwards live setup/entry events to a registered local
+  observer during turn resolution.
+- Added incremental `Arena` replay methods (`prepareReplay`,
+  `applyTraceEntry`, `finalizeReplay`) while keeping `replayTrace()` as the
+  batch wrapper.
+- Added `Battle::SpectatorSession`:
+  - starts from a setup snapshot or a setup plus a prefix of recorded entries
+    for late joiners,
+  - accepts entries individually or in batches and advances a spectator Arena
+    incrementally,
+  - tracks start/finished state and exposes the final `Battle::Result`,
+  - rejects feeds after the battle finishes or before start.
+- Resolution battle test now verifies live observer setup/entry callbacks.
+- Added `state.battle.spectator_stream` covering:
+  - observer setup-before-entry ordering and callback/trace agreement,
+  - incremental batch feeding through a spectator session with matching result,
+  - late-join prefix fast-forward plus remaining batches,
+  - rejection of post-finished feeds and invalid setup traces.
+- Architecture note: `Battle::Arena` uses a process-global active-arena pointer
+  for battle action helpers, so two Arenas cannot be live in the same process at
+  once. Live spectator sessions therefore run in the spectator's process while
+  a separately running host process executes the battlefield being watched.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 49 passed,
+  0 failed, 0 filtered out.

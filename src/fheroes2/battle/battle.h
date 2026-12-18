@@ -24,14 +24,16 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <vector>
+
+#include "battle_command.h"
 
 class Army;
 
 namespace Battle
 {
     class Unit;
-    struct Trace;
 
     enum
     {
@@ -66,12 +68,37 @@ namespace Battle
         }
     };
 
-    Result Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace = nullptr );
+    Result Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace = nullptr, const TraceObserver * observer = nullptr );
     // Replays a recorded trace. When 'showInterface' is true, Arena renders the
     // battle with the normal battle UI in spectator mode: no HumanTurn or local
     // command input is processed, and UI-only commands are skipped.
     Result Replay( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const Trace & trace, const bool showInterface = false );
     Result Replay( const Trace & trace, const bool showInterface = false );
+
+    // Incremental battle playback session for live spectators. Start with a
+    // setup snapshot (and optional past entries for late join), then feed each
+    // newly emitted TraceEntry as it arrives.
+    class SpectatorSession
+    {
+    public:
+        explicit SpectatorSession( const bool showInterface = false );
+        ~SpectatorSession();
+
+        SpectatorSession( const SpectatorSession & ) = delete;
+        SpectatorSession & operator=( const SpectatorSession & ) = delete;
+
+        bool start( const Trace & trace );
+        bool feed( const TraceEntry & entry );
+        bool feed( const std::vector<TraceEntry> & entries );
+
+        bool isStarted() const;
+        bool isFinished() const;
+        const Result & getResult() const;
+
+    private:
+        struct Impl;
+        std::unique_ptr<Impl> _impl;
+    };
 
     struct TargetInfo
     {

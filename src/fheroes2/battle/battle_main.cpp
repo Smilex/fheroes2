@@ -314,6 +314,59 @@ namespace
         return !stream.fail() && stream.getRaw( 0 ).empty();
     }
 
+    struct LoadedBattleSetup
+    {
+        std::unique_ptr<Heroes> attackerHero;
+        std::unique_ptr<Heroes> defenderHero;
+        std::unique_ptr<Castle> castle;
+        std::unique_ptr<Army> attackerArmyStorage;
+        std::unique_ptr<Army> defenderArmyStorage;
+        Army * attackingArmy{ nullptr };
+        Army * defendingArmy{ nullptr };
+
+        bool load( const Battle::Setup & setup )
+        {
+            if ( setup.tileIndex < 0 ) {
+                return false;
+            }
+
+            if ( !setup.castle.empty() ) {
+                castle = std::make_unique<Castle>();
+                if ( !deserializeBattleObject( setup.castle, *castle ) ) {
+                    return false;
+                }
+            }
+
+            const auto resolveArmy = [&]( const Battle::CommanderKind kind, const std::vector<uint8_t> & heroBytes, const std::vector<uint8_t> & armyBytes,
+                                          bool useCastleArmy, std::unique_ptr<Heroes> & heroStorage, std::unique_ptr<Army> & armyStorage ) -> Army * {
+                if ( kind == Battle::CommanderKind::Hero ) {
+                    heroStorage = std::make_unique<Heroes>();
+                    if ( !deserializeBattleObject( heroBytes, *heroStorage ) ) {
+                        return nullptr;
+                    }
+                    return &heroStorage->GetArmy();
+                }
+
+                if ( kind == Battle::CommanderKind::Captain ) {
+                    if ( !useCastleArmy || castle == nullptr ) {
+                        return nullptr;
+                    }
+                    return &castle->GetArmy();
+                }
+
+                armyStorage = std::make_unique<Army>();
+                if ( !deserializeBattleObject( armyBytes, *armyStorage ) ) {
+                    return nullptr;
+                }
+                return armyStorage.get();
+            };
+
+            attackingArmy = resolveArmy( setup.attackerCommander, setup.attackerHero, setup.attackerArmy, false, attackerHero, attackerArmyStorage );
+            defendingArmy = resolveArmy( setup.defenderCommander, setup.defenderHero, setup.defenderArmy, true, defenderHero, defenderArmyStorage );
+            return attackingArmy != nullptr && defendingArmy != nullptr && attackingArmy->isValid() && defendingArmy->isValid();
+        }
+    };
+
     Battle::CommanderKind getCommanderKind( const HeroBase * commander )
     {
         if ( commander == nullptr ) {
@@ -374,7 +427,7 @@ namespace
     }
 }
 
-Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace )
+Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace, const TraceObserver * observer )
 {
     Result result;
 
@@ -472,7 +525,6 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
 
     if ( trace != nullptr ) {
         trace->battleSeed = battleSeed;
-        trace->setup = captureBattleSetup( attackingArmy, defendingArmy, tileIndex );
     }
 
     while ( true ) {
@@ -480,10 +532,23 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
             trace->clear();
         }
 
+        if ( trace != nullptr || observer != nullptr ) {
+            const Setup setup = captureBattleSetup( attackingArmy, defendingArmy, tileIndex );
+            if ( trace != nullptr ) {
+                trace->setup = setup;
+            }
+            if ( observer != nullptr && observer->onSetup ) {
+                observer->onSetup( battleSeed, setup );
+            }
+        }
+
         Rand::PCG32 randomGenerator( battleSeed );
         Arena arena( attackingArmy, defendingArmy, tileIndex, showBattle, randomGenerator );
         if ( trace != nullptr ) {
             arena.setTrace( trace );
+        }
+        if ( observer != nullptr ) {
+            arena.setTraceObserver( observer );
         }
 
         DEBUG_LOG( DBG_BATTLE, DBG_INFO, "attacking army: " << attackingArmy.String() )
@@ -612,56 +677,13 @@ Battle::Result Battle::Replay( const Trace & trace, const bool showInterface )
 {
     Result result;
 
-    const Setup & setup = trace.setup;
-    if ( setup.tileIndex < 0 ) {
-        return result;
-    }
-
-    std::unique_ptr<Heroes> attackerHero;
-    std::unique_ptr<Heroes> defenderHero;
-    std::unique_ptr<Castle> castle;
-    std::unique_ptr<Army> attackerArmyStorage;
-    std::unique_ptr<Army> defenderArmyStorage;
-
-    if ( !setup.castle.empty() ) {
-        castle = std::make_unique<Castle>();
-        if ( !deserializeBattleObject( setup.castle, *castle ) ) {
-            return result;
-        }
-    }
-
-    const auto resolveArmy = [&]( const CommanderKind kind, const std::vector<uint8_t> & heroBytes, const std::vector<uint8_t> & armyBytes,
-                                  bool useCastleArmy, std::unique_ptr<Heroes> & heroStorage, std::unique_ptr<Army> & armyStorage ) -> Army * {
-        if ( kind == CommanderKind::Hero ) {
-            heroStorage = std::make_unique<Heroes>();
-            if ( !deserializeBattleObject( heroBytes, *heroStorage ) ) {
-                return nullptr;
-            }
-            return &heroStorage->GetArmy();
-        }
-
-        if ( kind == CommanderKind::Captain ) {
-            if ( !useCastleArmy || castle == nullptr ) {
-                return nullptr;
-            }
-            return &castle->GetArmy();
-        }
-
-        armyStorage = std::make_unique<Army>();
-        if ( !deserializeBattleObject( armyBytes, *armyStorage ) ) {
-            return nullptr;
-        }
-        return armyStorage.get();
-    };
-
-    Army * attackingArmy = resolveArmy( setup.attackerCommander, setup.attackerHero, setup.attackerArmy, false, attackerHero, attackerArmyStorage );
-    Army * defendingArmy = resolveArmy( setup.defenderCommander, setup.defenderHero, setup.defenderArmy, true, defenderHero, defenderArmyStorage );
-    if ( attackingArmy == nullptr || defendingArmy == nullptr || !attackingArmy->isValid() || !defendingArmy->isValid() ) {
+    LoadedBattleSetup loaded;
+    if ( !loaded.load( trace.setup ) ) {
         return result;
     }
 
     Rand::PCG32 randomGenerator( trace.battleSeed );
-    Arena arena( *attackingArmy, *defendingArmy, setup.tileIndex, showInterface, randomGenerator, castle.get() );
+    Arena arena( *loaded.attackingArmy, *loaded.defendingArmy, trace.setup.tileIndex, showInterface, randomGenerator, loaded.castle.get() );
     arena.setSpectatorMode( showInterface );
 
     arena.replayTrace( trace );
@@ -670,10 +692,103 @@ Battle::Result Battle::Replay( const Trace & trace, const bool showInterface )
     arena.getAttackingForce().syncOriginalArmy();
     arena.getDefendingForce().syncOriginalArmy();
 
-    attackingArmy->resetInvalidMonsters();
-    defendingArmy->resetInvalidMonsters();
+    loaded.attackingArmy->resetInvalidMonsters();
+    loaded.defendingArmy->resetInvalidMonsters();
 
     return result;
+}
+
+struct Battle::SpectatorSession::Impl
+{
+    explicit Impl( const bool showInterface_ )
+        : showInterface( showInterface_ )
+    {}
+
+    bool showInterface{ false };
+    bool started{ false };
+    bool finished{ false };
+    LoadedBattleSetup loaded;
+    std::unique_ptr<Rand::PCG32> randomGenerator;
+    std::unique_ptr<Arena> arena;
+};
+
+Battle::SpectatorSession::SpectatorSession( const bool showInterface )
+    : _impl( std::make_unique<Impl>( showInterface ) )
+{}
+
+Battle::SpectatorSession::~SpectatorSession() = default;
+
+bool Battle::SpectatorSession::start( const Trace & trace )
+{
+    if ( _impl->started || !_impl->loaded.load( trace.setup ) ) {
+        return false;
+    }
+
+    _impl->randomGenerator = std::make_unique<Rand::PCG32>( trace.battleSeed );
+    _impl->arena = std::make_unique<Arena>( *_impl->loaded.attackingArmy, *_impl->loaded.defendingArmy, trace.setup.tileIndex, _impl->showInterface,
+                                            *_impl->randomGenerator, _impl->loaded.castle.get() );
+    _impl->arena->setSpectatorMode( _impl->showInterface );
+    _impl->arena->prepareReplay();
+    _impl->started = true;
+    _impl->finished = false;
+
+    for ( const TraceEntry & entry : trace.entries ) {
+        if ( !feed( entry ) ) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool Battle::SpectatorSession::feed( const TraceEntry & entry )
+{
+    if ( !_impl->started || _impl->finished ) {
+        return false;
+    }
+
+    _impl->arena->applyTraceEntry( entry );
+    _impl->arena->finalizeReplay();
+
+    if ( !_impl->arena->BattleValid() ) {
+        _impl->finished = true;
+    }
+
+    return true;
+}
+
+bool Battle::SpectatorSession::feed( const std::vector<TraceEntry> & entries )
+{
+    if ( !_impl->started || _impl->finished ) {
+        return false;
+    }
+
+    for ( const TraceEntry & entry : entries ) {
+        if ( !feed( entry ) ) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool Battle::SpectatorSession::isStarted() const
+{
+    return _impl->started;
+}
+
+bool Battle::SpectatorSession::isFinished() const
+{
+    return _impl->finished;
+}
+
+const Battle::Result & Battle::SpectatorSession::getResult() const
+{
+    static const Result emptyResult;
+    if ( !_impl->arena ) {
+        return emptyResult;
+    }
+    return _impl->arena->GetResult();
 }
 
 uint32_t Battle::Result::getAttackerResult() const

@@ -105,10 +105,17 @@ namespace Battle
         Arena & operator=( Arena && ) = delete;
 
         void Turns();
+        void prepareReplay();
+        void applyTraceEntry( const TraceEntry & entry );
+        void finalizeReplay();
         void replayTrace( const Trace & trace );
         void setTrace( Trace * trace )
         {
             _trace = trace;
+        }
+        void setTraceObserver( const TraceObserver * observer )
+        {
+            _traceObserver = observer;
         }
         void setSpectatorMode( const bool enable )
         {
@@ -346,6 +353,8 @@ namespace Battle
         Unit * CreateMirrorImage( Unit & unit );
 
         Trace * _trace{ nullptr };
+        const TraceObserver * _traceObserver{ nullptr };
+        std::unique_ptr<Units> _replayOrderHistory;
         bool _isSpectatorMode{ false };
 
         std::unique_ptr<Force> _attackingArmy;

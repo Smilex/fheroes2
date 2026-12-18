@@ -72,6 +72,7 @@ namespace
     size_t providedDecisionIndex = 0;
     const PlayerOrder * activeResolutionOrder = nullptr;
     PlayerColor activeResolutionOrderColor = PlayerColor::NONE;
+    const Battle::TraceObserver * activeBattleObserver = nullptr;
 
     bool isButtonChoice( const int buttons )
     {
@@ -285,6 +286,22 @@ ResolutionDecisionScope::~ResolutionDecisionScope()
     activeResolutionResult = nullptr;
     providedResolutionDecisions = nullptr;
     providedDecisionIndex = 0;
+}
+
+BattleTraceObserverScope::BattleTraceObserverScope( const Battle::TraceObserver * observer )
+    : _previousObserver( activeBattleObserver )
+{
+    activeBattleObserver = observer;
+}
+
+BattleTraceObserverScope::~BattleTraceObserverScope()
+{
+    activeBattleObserver = _previousObserver;
+}
+
+const Battle::TraceObserver * activeBattleTraceObserver()
+{
+    return activeBattleObserver;
 }
 
 ResolutionOrderScope::ResolutionOrderScope( const PlayerOrder & order, const PlayerColor color )

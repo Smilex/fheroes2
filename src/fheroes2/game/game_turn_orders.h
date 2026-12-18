@@ -169,6 +169,23 @@ struct TurnResolutionResult
     bool isPathBlocked( const int32_t heroId ) const;
 };
 
+// Forwards live battle setup/entry events to a registered local observer
+// (for example a spectator broadcaster) during turn resolution.
+class BattleTraceObserverScope final
+{
+public:
+    explicit BattleTraceObserverScope( const Battle::TraceObserver * observer );
+    ~BattleTraceObserverScope();
+
+    BattleTraceObserverScope( const BattleTraceObserverScope & ) = delete;
+    BattleTraceObserverScope & operator=( const BattleTraceObserverScope & ) = delete;
+
+private:
+    const Battle::TraceObserver * _previousObserver{ nullptr };
+};
+
+const Battle::TraceObserver * activeBattleTraceObserver();
+
 class ResolutionOrderScope final
 {
 public:

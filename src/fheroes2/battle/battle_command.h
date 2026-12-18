@@ -203,6 +203,15 @@ namespace Battle
         }
     };
 
+    struct TraceObserver
+    {
+        // Called once per battle attempt before any command entries are
+        // emitted. Spectators can start a session from this snapshot.
+        std::function<void( uint64_t battleSeed, const Setup & setup )> onSetup;
+        // Called for each applied command entry as soon as it is recorded.
+        std::function<void( const TraceEntry & entry )> onEntry;
+    };
+
     constexpr uint8_t battleTraceFormatVersion = 1;
 
     std::vector<uint8_t> serializeBattleTrace( const Trace & trace );

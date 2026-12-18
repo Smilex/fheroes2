@@ -366,9 +366,15 @@ void Battle::Arena::moveUnit( Unit * unit, const int32_t dst )
 
 void Battle::Arena::ApplyAction( Command & cmd )
 {
-    if ( _trace != nullptr ) {
-        _trace->entries.emplace_back( cmd, _turnNumber, _currentUnit ? _currentUnit->GetUID() : 0, _lastActiveUnitArmyColor, _randomGenerator.getState(),
-                                      _randomGenerator.getStream() );
+    if ( _trace != nullptr || _traceObserver != nullptr ) {
+        TraceEntry entry( cmd, _turnNumber, _currentUnit ? _currentUnit->GetUID() : 0, _lastActiveUnitArmyColor, _randomGenerator.getState(),
+                          _randomGenerator.getStream() );
+        if ( _trace != nullptr ) {
+            _trace->entries.push_back( entry );
+        }
+        if ( _traceObserver != nullptr && _traceObserver->onEntry ) {
+            _traceObserver->onEntry( entry );
+        }
     }
 
     switch ( cmd.GetType() ) {

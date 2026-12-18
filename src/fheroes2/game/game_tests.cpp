@@ -1827,14 +1827,24 @@ namespace
         Players::SetPlayerControl( playerColor, CONTROL_AI );
 
         Army monsterArmy( monsterTile );
+        Battle::TraceObserver observer;
+        bool observerSetup = false;
+        size_t observerEntries = 0;
+        observer.onSetup = [&observerSetup]( const uint64_t, const Battle::Setup & ) { observerSetup = true; };
+        observer.onEntry = [&observerEntries]( const Battle::TraceEntry & ) { ++observerEntries; };
+
         TurnResolutionResult result;
         {
             const ResolutionDecisionScope decisionScope( result, nullptr );
             const ResolutionOrderScope orderScope( order, playerColor );
+            const BattleTraceObserverScope observerScope( &observer );
             const Battle::Result battleResult = Game::BattleLoader( hero->GetArmy(), monsterArmy, targetTile );
             if ( battleResult.attacker == 0 && battleResult.defender == 0 ) {
                 return false;
             }
+        }
+        if ( !observerSetup ) {
+            return false;
         }
 
         if ( result.battles.size() != 1 ) {
@@ -1843,7 +1853,7 @@ namespace
 
         const ResolvedBattle & battle = result.battles[0];
         if ( battle.playerColor != playerColor || battle.initiatingOrderType != OrderType::DefaultHeroAction || battle.initiatingHeroId != heroId
-             || battle.trace.setup.tileIndex != targetTile || battle.trace.entries.empty()
+             || battle.trace.setup.tileIndex != targetTile || battle.trace.entries.empty() || observerEntries != battle.trace.entries.size()
              || battle.trace.setup.attackerCommander != Battle::CommanderKind::Hero
              || ( battle.result.attacker == 0 && battle.result.defender == 0 ) ) {
             return false;
@@ -1858,6 +1868,150 @@ namespace
         const Battle::Result replayResult = Battle::Replay( decoded, false );
         return battle.result.attacker == replayResult.attacker && battle.result.defender == replayResult.defender
                && battle.result.attackerExperience == replayResult.attackerExperience && battle.result.defenderExperience == replayResult.defenderExperience;
+    }
+
+    bool testBattleSpectatorStream( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            return false;
+        }
+
+        const PlayerColor attackerColor = humanColors[0];
+        const PlayerColor defenderColor = humanColors[1];
+        Players::SetPlayerControl( attackerColor, CONTROL_AI );
+        Players::SetPlayerControl( defenderColor, CONTROL_AI );
+
+        Army attacker;
+        attacker.SetColor( attackerColor );
+        attacker.JoinTroop( Monster( Monster::PEASANT ), 40, false );
+        attacker.JoinTroop( Monster( Monster::ARCHER ), 15, false );
+
+        Army defender;
+        defender.SetColor( defenderColor );
+        defender.JoinTroop( Monster( Monster::PEASANT ), 30, false );
+        defender.JoinTroop( Monster( Monster::ARCHER ), 10, false );
+
+        bool setupReceived = false;
+        bool setupBeforeEntries = true;
+        bool setupCalledTwice = false;
+        uint64_t observedSeed = 0;
+        Battle::Setup observedSetup;
+        std::vector<Battle::TraceEntry> observedEntries;
+
+        Battle::TraceObserver observer;
+        observer.onSetup = [&]( const uint64_t seed, const Battle::Setup & setup ) {
+            if ( setupReceived ) {
+                setupCalledTwice = true;
+            }
+            observedSeed = seed;
+            observedSetup = setup;
+            setupReceived = true;
+        };
+        observer.onEntry = [&]( const Battle::TraceEntry & entry ) {
+            if ( !setupReceived ) {
+                setupBeforeEntries = false;
+            }
+            observedEntries.push_back( entry );
+        };
+
+        Battle::Trace recorded;
+        const Battle::Result result = Battle::Loader( attacker, defender, battleTile, &recorded, &observer );
+
+        if ( !setupReceived || !setupBeforeEntries || setupCalledTwice || recorded.entries.empty() || observedSeed != recorded.battleSeed
+             || observedEntries.size() != recorded.entries.size() || observedSetup.tileIndex != recorded.setup.tileIndex
+             || observedSetup.attackerArmy != recorded.setup.attackerArmy || observedSetup.defenderArmy != recorded.setup.defenderArmy ) {
+            return false;
+        }
+
+        // Feed a live stream incrementally through a spectator session.
+        Battle::Trace setupOnly;
+        setupOnly.battleSeed = observedSeed;
+        setupOnly.setup = observedSetup;
+
+        Battle::Result liveResult;
+        {
+            Battle::SpectatorSession liveSession( false );
+            if ( !liveSession.start( setupOnly ) || !liveSession.isStarted() || liveSession.isFinished() ) {
+                return false;
+            }
+
+            std::vector<Battle::TraceEntry> batch;
+            for ( const Battle::TraceEntry & entry : observedEntries ) {
+                batch.push_back( entry );
+                if ( batch.size() == 3 ) {
+                    if ( !liveSession.feed( batch ) ) {
+                        return false;
+                    }
+                    batch.clear();
+                }
+            }
+            if ( !batch.empty() && !liveSession.feed( batch ) ) {
+                return false;
+            }
+
+            if ( !liveSession.isFinished() ) {
+                return false;
+            }
+
+            liveResult = liveSession.getResult();
+        }
+        if ( result.attacker != liveResult.attacker || result.defender != liveResult.defender
+             || result.attackerExperience != liveResult.attackerExperience || result.defenderExperience != liveResult.defenderExperience ) {
+            return false;
+        }
+
+        // Late join: start from setup plus a prefix of already recorded entries,
+        // then receive the remainder in batches.
+        const size_t splitIndex = recorded.entries.size() / 2;
+        Battle::Trace prefix;
+        prefix.battleSeed = recorded.battleSeed;
+        prefix.setup = recorded.setup;
+        prefix.entries.assign( recorded.entries.begin(), recorded.entries.begin() + static_cast<std::ptrdiff_t>( splitIndex ) );
+
+        Battle::Result lateResult;
+        {
+            Battle::SpectatorSession lateSession( false );
+            if ( !lateSession.start( prefix ) || !lateSession.isStarted() ) {
+                return false;
+            }
+
+            std::vector<Battle::TraceEntry> lateBatch;
+            for ( size_t i = splitIndex; i < recorded.entries.size(); ++i ) {
+                lateBatch.push_back( recorded.entries[i] );
+                if ( lateBatch.size() == 2 ) {
+                    if ( !lateSession.feed( lateBatch ) ) {
+                        return false;
+                    }
+                    lateBatch.clear();
+                }
+            }
+            if ( !lateBatch.empty() && !lateSession.feed( lateBatch ) ) {
+                return false;
+            }
+
+            if ( !lateSession.isFinished() ) {
+                return false;
+            }
+
+            lateResult = lateSession.getResult();
+
+            if ( !recorded.entries.empty() && lateSession.feed( recorded.entries.back() ) ) {
+                return false;
+            }
+        }
+        if ( result.attacker != lateResult.attacker || result.defender != lateResult.defender
+             || result.attackerExperience != lateResult.attackerExperience || result.defenderExperience != lateResult.defenderExperience ) {
+            return false;
+        }
+
+        Battle::SpectatorSession invalidSession( false );
+        return !invalidSession.start( Battle::Trace() );
     }
 
     bool testMarketplaceTradeHelper( const std::string & mapPath )
@@ -3043,6 +3197,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.trace_replay", [&mapPath]() { return testBattleTraceReplay( mapPath ); } },
         { "state.battle.hero_trace_replay", [&mapPath]() { return testBattleHeroTraceReplay( mapPath ); } },
         { "state.battle.resolution_order", [&mapPath]() { return testBattleResolutionOrder( mapPath ); } },
+        { "state.battle.spectator_stream", [&mapPath]() { return testBattleSpectatorStream( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },
