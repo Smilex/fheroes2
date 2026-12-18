@@ -1974,6 +1974,8 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
     };
 
     for ( const PlayerOrder & order : orders.orders ) {
+        const ResolutionOrderScope orderScope( order, orders.color );
+
         if ( order.type != OrderType::MoveHero && order.type != OrderType::DefaultHeroAction && order.type != OrderType::DigArtifact
              && order.type != OrderType::CastSpell && order.type != OrderType::ToggleSleep ) {
             const fheroes2::GameMode managementResult = applyManagementOrder( order, orders.color );
@@ -2180,6 +2182,8 @@ fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResol
     GameOver::Result & gameResult = GameOver::Result::Get();
 
     for ( const PlayerOrder & order : orders.orders ) {
+        const ResolutionOrderScope orderScope( order, orders.color );
+
         if ( order.type != OrderType::MoveHero && order.type != OrderType::DefaultHeroAction && order.type != OrderType::DigArtifact
              && order.type != OrderType::CastSpell && order.type != OrderType::ToggleSleep ) {
             const fheroes2::GameMode managementResult = applyManagementOrder( order, orders.color );

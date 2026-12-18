@@ -51,6 +51,7 @@
 #include "maps.h"
 #include "maps_fileinfo.h"
 #include "maps_tiles.h"
+#include "maps_tiles_helper.h"
 #include "monster.h"
 #include "mp2.h"
 #include "players.h"
@@ -1789,6 +1790,76 @@ namespace
                && result.numOfDeadUnitsForNecromancy == replayResult.numOfDeadUnitsForNecromancy;
     }
 
+    bool testBattleResolutionOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        if ( runStart < 0 ) {
+            return false;
+        }
+
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( hero == nullptr ) {
+            return false;
+        }
+
+        hero->GetArmy().Clean();
+        hero->GetArmy().JoinTroop( Monster( Monster::PEASANT ), 5, false );
+
+        const int32_t targetTile = runStart + 1;
+        Maps::Tile & monsterTile = currentWorld.getTile( targetTile );
+        Maps::setMonsterOnTile( monsterTile, Monster( Monster::PEASANT ), 2 );
+        Maps::setMonsterOnTileJoinCondition( monsterTile, Monster::JOIN_CONDITION_SKIP );
+
+        const int32_t heroId = hero->GetID();
+        const PlayerColor playerColor = hero->GetColor();
+
+        PlayerOrder order;
+        order.type = OrderType::DefaultHeroAction;
+        order.heroId = heroId;
+        order.tileIndex = targetTile;
+
+        Players::SetPlayerControl( playerColor, CONTROL_AI );
+
+        Army monsterArmy( monsterTile );
+        TurnResolutionResult result;
+        {
+            const ResolutionDecisionScope decisionScope( result, nullptr );
+            const ResolutionOrderScope orderScope( order, playerColor );
+            const Battle::Result battleResult = Game::BattleLoader( hero->GetArmy(), monsterArmy, targetTile );
+            if ( battleResult.attacker == 0 && battleResult.defender == 0 ) {
+                return false;
+            }
+        }
+
+        if ( result.battles.size() != 1 ) {
+            return false;
+        }
+
+        const ResolvedBattle & battle = result.battles[0];
+        if ( battle.playerColor != playerColor || battle.initiatingOrderType != OrderType::DefaultHeroAction || battle.initiatingHeroId != heroId
+             || battle.trace.setup.tileIndex != targetTile || battle.trace.entries.empty()
+             || battle.trace.setup.attackerCommander != Battle::CommanderKind::Hero
+             || ( battle.result.attacker == 0 && battle.result.defender == 0 ) ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> bytes = Battle::serializeBattleTrace( battle.trace );
+        Battle::Trace decoded;
+        if ( bytes.empty() || !Battle::deserializeBattleTrace( bytes, decoded ) ) {
+            return false;
+        }
+
+        const Battle::Result replayResult = Battle::Replay( decoded, false );
+        return battle.result.attacker == replayResult.attacker && battle.result.defender == replayResult.defender
+               && battle.result.attackerExperience == replayResult.attackerExperience && battle.result.defenderExperience == replayResult.defenderExperience;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -2971,6 +3042,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.orders.replay_determinism", [&mapPath]() { return testOrderReplayDeterminism( mapPath ); } },
         { "state.battle.trace_replay", [&mapPath]() { return testBattleTraceReplay( mapPath ); } },
         { "state.battle.hero_trace_replay", [&mapPath]() { return testBattleHeroTraceReplay( mapPath ); } },
+        { "state.battle.resolution_order", [&mapPath]() { return testBattleResolutionOrder( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },

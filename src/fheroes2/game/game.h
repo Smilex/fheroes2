@@ -34,8 +34,14 @@ class Players;
 struct DecisionOrder;
 struct TurnOrders;
 struct TurnResolutionResult;
+class Army;
 class Heroes;
 class Castle;
+
+namespace Battle
+{
+    struct Result;
+}
 
 namespace Game
 {
@@ -70,6 +76,11 @@ namespace Game
     // same gameplay movement/action calls without display/UI interaction.
     fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive = true,
                                           const std::vector<DecisionOrder> * providedDecisions = nullptr );
+
+    // Battle entry point used during turn resolution. Records the battle setup,
+    // command trace and outcome into the active TurnResolutionResult before
+    // returning the normal Battle::Result.
+    Battle::Result BattleLoader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex );
 
     fheroes2::GameMode MainMenu( const bool isFirstGameRun );
     fheroes2::GameMode NewGame( const bool isProbablyDemoVersion );

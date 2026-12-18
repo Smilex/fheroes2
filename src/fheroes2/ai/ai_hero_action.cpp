@@ -466,7 +466,7 @@ namespace
 
             castle->ActionPreBattle();
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dstIndex );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dstIndex );
 
             // Human controlled castle or hero in this castle was in the battle. Update icons.
             Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_ICONS );
@@ -559,7 +559,7 @@ namespace
             Interface::AdventureMap::Get().redraw( Interface::REDRAW_GAMEAREA );
         }
 
-        const Battle::Result res = Battle::Loader( hero.GetArmy(), otherHero->GetArmy(), dstIndex );
+        const Battle::Result res = Game::BattleLoader( hero.GetArmy(), otherHero->GetArmy(), dstIndex );
 
         // Human controlled hero could be in the battle. Update icons.
         Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES );
@@ -652,7 +652,7 @@ namespace
 
             Army army( tile );
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
 
             if ( res.isAttackerWin() ) {
                 hero.IncreaseExperience( res.getAttackerExperience() );
@@ -852,7 +852,7 @@ namespace
             if ( isCaptureObjectProtected( tile ) ) {
                 Army army( tile );
 
-                const Battle::Result result = Battle::Loader( hero.GetArmy(), army, dstIndex );
+                const Battle::Result result = Game::BattleLoader( hero.GetArmy(), army, dstIndex );
 
                 if ( result.isAttackerWin() ) {
                     hero.IncreaseExperience( result.getAttackerExperience() );
@@ -1400,7 +1400,7 @@ namespace
         if ( gold ) {
             Army army( tile );
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
             if ( res.isAttackerWin() ) {
                 hero.IncreaseExperience( res.getAttackerExperience() );
                 complete = true;
@@ -1451,7 +1451,7 @@ namespace
             // battle
             Army army( tile );
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
 
             if ( res.isAttackerWin() ) {
                 hero.IncreaseExperience( res.getAttackerExperience() );
@@ -1530,7 +1530,7 @@ namespace
         if ( doesTileContainValuableItems( tile ) ) {
             Army army( tile );
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
             if ( res.isAttackerWin() ) {
                 hero.IncreaseExperience( res.getAttackerExperience() );
                 // Daemon Cave always gives 2500 Gold after a battle
@@ -1640,7 +1640,7 @@ namespace
         if ( getColorFromTile( tile ) == PlayerColor::NONE ) {
             Army army( tile );
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, tileIndex );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, tileIndex );
             if ( res.isAttackerWin() ) {
                 hero.IncreaseExperience( res.getAttackerExperience() );
 
@@ -1695,7 +1695,7 @@ namespace
 
         Army army( tile );
 
-        const Battle::Result result = Battle::Loader( hero.GetArmy(), army, dstIndex );
+        const Battle::Result result = Game::BattleLoader( hero.GetArmy(), army, dstIndex );
 
         if ( result.isAttackerWin() ) {
             hero.IncreaseExperience( result.getAttackerExperience() );
@@ -1785,7 +1785,7 @@ namespace
         else if ( condition >= Maps::ArtifactCaptureCondition::FIGHT_50_ROGUES && condition <= Maps::ArtifactCaptureCondition::FIGHT_1_BONE_DRAGON ) {
             Army army( tile );
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
             if ( res.isAttackerWin() ) {
                 hero.IncreaseExperience( res.getAttackerExperience() );
                 result = true;

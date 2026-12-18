@@ -27,6 +27,8 @@
 #include <optional>
 #include <vector>
 
+#include "battle.h"
+#include "battle_command.h"
 #include "color.h"
 #include "game_mode.h"
 #include "mp2.h"
@@ -148,13 +150,42 @@ struct DecisionOrder
     std::vector<uint8_t> payload;
 };
 
+struct ResolvedBattle
+{
+    PlayerColor playerColor{ PlayerColor::NONE };
+    OrderType initiatingOrderType{ OrderType::MoveHero };
+    int32_t initiatingHeroId{ -1 };
+
+    Battle::Trace trace;
+    Battle::Result result;
+};
+
 struct TurnResolutionResult
 {
     std::vector<int32_t> blockedHeroIds;
     std::vector<DecisionOrder> decisions;
+    std::vector<ResolvedBattle> battles;
 
     bool isPathBlocked( const int32_t heroId ) const;
 };
+
+class ResolutionOrderScope final
+{
+public:
+    explicit ResolutionOrderScope( const PlayerOrder & order, PlayerColor color );
+    ~ResolutionOrderScope();
+
+    ResolutionOrderScope( const ResolutionOrderScope & ) = delete;
+    ResolutionOrderScope & operator=( const ResolutionOrderScope & ) = delete;
+
+private:
+    const PlayerOrder * _previousOrder{ nullptr };
+    PlayerColor _previousColor{ PlayerColor::NONE };
+};
+
+// Records a completed battle into the active resolution result. No-op outside
+// a resolution scope.
+void recordResolvedBattle( const Battle::Trace & trace, const Battle::Result & result );
 
 // Resolution-time decisions are represented as explicit orders. Interactive
 // resolution records the chosen values into TurnResolutionResult::decisions;

@@ -70,6 +70,8 @@ namespace
     TurnResolutionResult * activeResolutionResult = nullptr;
     const std::vector<DecisionOrder> * providedResolutionDecisions = nullptr;
     size_t providedDecisionIndex = 0;
+    const PlayerOrder * activeResolutionOrder = nullptr;
+    PlayerColor activeResolutionOrderColor = PlayerColor::NONE;
 
     bool isButtonChoice( const int buttons )
     {
@@ -285,6 +287,20 @@ ResolutionDecisionScope::~ResolutionDecisionScope()
     providedDecisionIndex = 0;
 }
 
+ResolutionOrderScope::ResolutionOrderScope( const PlayerOrder & order, const PlayerColor color )
+    : _previousOrder( activeResolutionOrder )
+    , _previousColor( activeResolutionOrderColor )
+{
+    activeResolutionOrder = &order;
+    activeResolutionOrderColor = color;
+}
+
+ResolutionOrderScope::~ResolutionOrderScope()
+{
+    activeResolutionOrder = _previousOrder;
+    activeResolutionOrderColor = _previousColor;
+}
+
 std::optional<int> tryResolveDialogButtons( const int buttons )
 {
     if ( buttons == 0 ) {
@@ -378,6 +394,23 @@ void recordResolutionDecision( const DecisionOrder & decision )
     if ( activeResolutionResult != nullptr ) {
         activeResolutionResult->decisions.push_back( decision );
     }
+}
+
+void recordResolvedBattle( const Battle::Trace & trace, const Battle::Result & result )
+{
+    if ( activeResolutionResult == nullptr || trace.setup.tileIndex < 0 ) {
+        return;
+    }
+
+    ResolvedBattle battle;
+    battle.playerColor = activeResolutionOrderColor;
+    if ( activeResolutionOrder != nullptr ) {
+        battle.initiatingOrderType = activeResolutionOrder->type;
+        battle.initiatingHeroId = activeResolutionOrder->heroId;
+    }
+    battle.trace = trace;
+    battle.result = result;
+    activeResolutionResult->battles.push_back( std::move( battle ) );
 }
 
 bool isResolutionDecisionAutomationActive()

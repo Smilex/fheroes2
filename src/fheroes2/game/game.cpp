@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "army.h"
+#include "battle.h"
 #include "audio.h"
 #include "audio_manager.h"
 #include "campaign_savedata.h"
@@ -40,6 +41,7 @@
 #include "game_credits.h"
 #include "game_interface.h"
 #include "game_static.h"
+#include "game_turn_orders.h"
 #include "heroes.h"
 #include "m82.h"
 #include "maps.h"
@@ -511,4 +513,15 @@ void Game::PlayPickupSound()
     }
 
     AudioManager::PlaySound( wav );
+}
+
+
+Battle::Result Game::BattleLoader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex )
+{
+    Battle::Trace trace;
+    const Battle::Result result = Battle::Loader( attackingArmy, defendingArmy, tileIndex, &trace );
+    if ( trace.setup.tileIndex >= 0 ) {
+        recordResolvedBattle( trace, result );
+    }
+    return result;
 }

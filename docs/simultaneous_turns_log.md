@@ -623,3 +623,24 @@ no source edits before Step 0 map; no commits on master.
   `QUICK_COMBAT`) are skipped so they cannot tear down the spectator interface
   or alter playback state.
 - Header comment documents the spectator contract.
+
+## Battle outcomes in turn resolution records
+
+- Added `ResolvedBattle` to `TurnResolutionResult::battles` containing the
+  initiating player color, initiating order type/hero id, full `Battle::Trace`
+  setup/commands and `Battle::Result` outcome.
+- Added `ResolutionOrderScope` so both interactive and headless order
+  resolution loops set the currently resolving `PlayerOrder` and its color
+  while each order executes.
+- Added `Game::BattleLoader()` as the gameplay battle entry point: it wraps
+  `Battle::Loader` with a trace and records the resolved battle into the active
+  resolution result. All gameplay battle call sites in `heroes_action.cpp` and
+  `ai_hero_action.cpp` now go through it (battle-only debug mode still uses
+  `Battle::Loader` directly).
+- Added a headless guard to `Arena::DialogBattleSummary()` so scripted battles
+  can resolve without blocking on UI dialogs.
+- Added `state.battle.resolution_order`: executes a battle under resolution
+  scopes and verifies player/order/hero attribution, setup snapshot, recorded
+  command trace, outcome and snapshot replay.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 48 passed,
+  0 failed, 0 filtered out.

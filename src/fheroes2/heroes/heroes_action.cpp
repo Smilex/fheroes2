@@ -440,7 +440,7 @@ namespace
 
             Army army( tile );
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
             I.renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -561,7 +561,7 @@ namespace
 
             castle->ActionPreBattle();
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dstIndex );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dstIndex );
 
             castle->ActionAfterBattle( res.isAttackerWin() );
 
@@ -638,7 +638,7 @@ namespace
 
         DEBUG_LOG( DBG_GAME, DBG_INFO, hero.GetName() << " attacks " << otherHero->GetName() )
 
-        const Battle::Result res = Battle::Loader( hero.GetArmy(), otherHero->GetArmy(), dstIndex );
+        const Battle::Result res = Game::BattleLoader( hero.GetArmy(), otherHero->GetArmy(), dstIndex );
 
         // Hero' spell points and army could have changed. Update heroes icons and status area.
         Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -1181,7 +1181,7 @@ namespace
                 // battle
                 Army army( tile );
 
-                const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+                const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
 
                 // Hero' spell points and army could have changed. Update heroes icons and status area.
                 Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -1401,7 +1401,7 @@ namespace
         if ( gold ) {
             Army army( tile );
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
 
             // Hero' spell points could have changed. Update heroes icons.
             Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS );
@@ -1742,7 +1742,7 @@ namespace
             }
 
             if ( battle ) {
-                const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+                const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
 
                 // Hero' spell points and army could have changed. Update heroes icons and status area.
                 Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -2152,7 +2152,7 @@ namespace
             if ( isCaptureObjectProtected( tile ) ) {
                 Army army( tile );
 
-                const Battle::Result result = Battle::Loader( hero.GetArmy(), army, dstIndex );
+                const Battle::Result result = Game::BattleLoader( hero.GetArmy(), army, dstIndex );
 
                 // Hero' spell points and army could have changed. Update heroes icons and status area.
                 Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -2205,7 +2205,7 @@ namespace
 
             Army army( tile );
 
-            const Battle::Result result = Battle::Loader( hero.GetArmy(), army, dstIndex );
+            const Battle::Result result = Game::BattleLoader( hero.GetArmy(), army, dstIndex );
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
             Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -2489,7 +2489,7 @@ namespace
         case Outcome::Fight: {
             Army army( tile );
 
-            const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+            const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
             Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -3202,7 +3202,7 @@ namespace
                 case Outcome::BattleWithServants: {
                     Army army( tile );
 
-                    const Battle::Result res = Battle::Loader( hero.GetArmy(), army, dst_index );
+                    const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
 
                     // Hero' spell points and army could have changed. Update heroes icons and status area.
                     Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
