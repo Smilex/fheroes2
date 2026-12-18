@@ -325,7 +325,11 @@ fheroes2::GameMode Interface::AdventureMap::EventEndTurn() const
 
     const Kingdom & myKingdom = world.GetKingdom( Settings::Get().CurrentColor() );
 
-    if ( !myKingdom.HeroesMayStillMove()
+    // In simultaneous / network order collection all movement is explicitly
+    // deferred to resolution. Do not ask whether remaining movement points
+    // should be spent; pressing End Turn should submit the queued orders
+    // immediately without requiring the player to sleep heroes first.
+    if ( _ordersAreDeferred || !myKingdom.HeroesMayStillMove()
          || Dialog::YES
                 == fheroes2::showStandardTextMessage( _( "End Turn" ), _( "One or more heroes may still move, are you sure you want to end your turn?" ),
                                                       Dialog::YES | Dialog::NO ) ) {

@@ -1172,3 +1172,24 @@ no source edits before Step 0 map; no commits on master.
   revealed and both movement results synchronized.
 - Verification: default Make build 59 passed, 0 failed; GNS-enabled CMake build
   61 passed, 0 failed.
+
+## Order-collection End Turn confirmation fix
+
+- Fixed the symptom where movement appeared to work only after putting heroes
+  to sleep:
+  - In deferred simultaneous/network order collection, `EventEndTurn()` was
+    still prompting "One or more heroes may still move" when any hero had
+    unused movement points. Sleeping the heroes suppressed that prompt, so
+    pressing End Turn only advanced the turn immediately after sleeping.
+  - `EventEndTurn()` now returns `END_TURN` directly while
+    `_ordersAreDeferred` is active; queued move orders are resolved when both
+    players finish their order-collection window. Normal single-player end-turn
+    confirmation is unchanged.
+- Added `state.network.move_sync` verifying both host-local and remote client
+  `MoveHero` orders are submitted through the network session and result in
+  both heroes reaching their destinations after host resolution.
+- Interactive verification: pressing End Turn immediately after queuing moves
+  on host and client advanced both to Day 2 without a confirmation dialog and
+  without sleeping heroes.
+- Verification: default Make build 60 passed, 0 failed; GNS-enabled CMake build
+  62 passed, 0 failed.

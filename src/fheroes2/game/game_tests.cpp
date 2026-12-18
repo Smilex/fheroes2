@@ -3449,6 +3449,94 @@ return false;
         return true;
     }
 
+    bool testNetworkMoveSync( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        Heroes * hostHero = findHeroForColor( humanColors[0] );
+        Heroes * clientHero = findHeroForColor( humanColors[1] );
+        if ( runStart < 0 || hostHero == nullptr || clientHero == nullptr ) {
+            return false;
+        }
+        const int32_t hostHeroId = hostHero->GetID();
+        const int32_t clientHeroId = clientHero->GetID();
+        relocateHeroesToOpenRun( *hostHero, *clientHero, runStart );
+        const int32_t hostStart = hostHero->GetIndex();
+        const int32_t clientStart = clientHero->GetIndex();
+
+        TurnOrders hostOrders;
+        hostOrders.color = humanColors[0];
+        TurnOrders clientOrders;
+        clientOrders.color = humanColors[1];
+        int32_t hostDest = -1;
+        int32_t clientDest = -1;
+        if ( !makeOrderFromCandidates( hostOrders, *hostHero, { runStart, runStart + 1 }, hostDest )
+             || !makeOrderFromCandidates( clientOrders, *clientHero, { runStart + 4, runStart + 3 }, clientDest ) ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+        Network::HostLobby host( std::move( hostTransport ), "move-map", "HostMove", humanColors );
+        Network::ClientLobby client( std::move( clientTransport ), std::string(), "ClientMove", std::vector<PlayerColor>() );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24685 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
+            client.process();
+        }
+        if ( !client.isReadyToStart() || client.localColor() != humanColors[1] ) {
+            return false;
+        }
+
+        host.gameSession().beginTurn();
+        if ( !host.gameSession().submitLocalOrders( hostOrders ) || !client.gameSession().submitOrders( clientOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.gameSession().allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.gameSession().allOrdersReady() ) {
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.gameSession().resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+
+        Heroes * hostHeroAfter = currentWorld.GetHeroes( hostHeroId );
+        Heroes * clientHeroAfter = currentWorld.GetHeroes( clientHeroId );
+        if ( hostHeroAfter == nullptr || clientHeroAfter == nullptr || hostHeroAfter->GetIndex() == hostStart
+             || clientHeroAfter->GetIndex() == clientStart || hostHeroAfter->GetIndex() != hostDest || clientHeroAfter->GetIndex() != clientDest ) {
+            std::cerr << "move fail: host " << hostStart << "->" << ( hostHeroAfter ? hostHeroAfter->GetIndex() : -1 ) << " dest=" << hostDest
+                      << " client " << clientStart << "->" << ( clientHeroAfter ? clientHeroAfter->GetIndex() : -1 ) << " dest=" << clientDest << std::endl;
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testNetworkLobby( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -4971,6 +5059,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.cli_options", [&mapPath]() { return testNetworkCommandLineOptions( mapPath ); } },
         { "state.network.cheats", [&mapPath]() { return testNetworkCheats( mapPath ); } },
         { "state.network.cheat_persistence", [&mapPath]() { return testNetworkCheatPersistence( mapPath ); } },
+        { "state.network.move_sync", [&mapPath]() { return testNetworkMoveSync( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
