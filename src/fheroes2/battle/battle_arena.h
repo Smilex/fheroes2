@@ -94,7 +94,8 @@ namespace Battle
     class Arena
     {
     public:
-        Arena( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const bool isShowInterface, Rand::PCG32 & randomGenerator );
+        Arena( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const bool isShowInterface, Rand::PCG32 & randomGenerator,
+               Castle * battleCastle = nullptr );
         Arena( const Arena & ) = delete;
         Arena( Arena && ) = delete;
 

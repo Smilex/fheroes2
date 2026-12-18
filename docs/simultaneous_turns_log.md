@@ -588,3 +588,24 @@ no source edits before Step 0 map; no commits on master.
   experience/necromancy results, and surviving army compositions.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 46 passed,
   0 failed, 0 filtered out.
+
+## Battle replay snapshot serialization
+
+- Added versioned `Battle::Trace` serialization (version 1) including the
+  battle seed, setup snapshot, and all recorded commands with turn/unit
+  context and PCG32 state/stream snapshots. Invalid versions, malformed command
+  payloads, truncation and trailing bytes are rejected.
+- Added `Battle::Setup` snapshot capture: tile index, commander kinds,
+  serialized attacking/defending armies, hero commander snapshots and castle
+  snapshot when present.
+- Added self-contained `Battle::Replay( const Trace &, bool showInterface )`
+  which reconstructs commander/hero/castle/army state from the snapshot and
+  runs the recorded command trace without requiring original live army objects.
+- Extended `Arena` construction with an optional castle override for replay.
+- Added tests:
+  - `state.battle.trace_replay` now round-trips the serialized trace, validates
+    malformed trace inputs, and replays the decoded snapshot.
+  - `state.battle.hero_trace_replay` covers a battle with a hero commander and
+    replays it from serialized hero/army snapshot data.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 47 passed,
+  0 failed, 0 filtered out.

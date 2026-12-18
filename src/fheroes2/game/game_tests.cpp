@@ -1671,7 +1671,43 @@ namespace
 
         Battle::Trace trace;
         const Battle::Result result = Battle::Loader( attacker, defender, battleTile, &trace );
-        if ( trace.battleSeed == 0 || trace.entries.empty() ) {
+        if ( trace.battleSeed == 0 || trace.entries.empty() || trace.setup.tileIndex != battleTile || trace.setup.attackerArmy.empty()
+             || trace.setup.defenderArmy.empty() ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> traceBytes = Battle::serializeBattleTrace( trace );
+        Battle::Trace decodedTrace;
+        if ( traceBytes.empty() || !Battle::deserializeBattleTrace( traceBytes, decodedTrace )
+             || Battle::serializeBattleTrace( decodedTrace ) != traceBytes || decodedTrace.battleSeed != trace.battleSeed
+             || decodedTrace.setup.tileIndex != trace.setup.tileIndex || decodedTrace.entries.size() != trace.entries.size() ) {
+            return false;
+        }
+
+        Battle::Trace invalidTrace;
+        if ( Battle::deserializeBattleTrace( {}, invalidTrace ) ) {
+            return false;
+        }
+        std::vector<uint8_t> wrongVersion = traceBytes;
+        wrongVersion[0] = static_cast<uint8_t>( wrongVersion[0] + 1 );
+        if ( Battle::deserializeBattleTrace( wrongVersion, invalidTrace ) ) {
+            return false;
+        }
+        std::vector<uint8_t> truncatedTrace = traceBytes;
+        truncatedTrace.pop_back();
+        if ( Battle::deserializeBattleTrace( truncatedTrace, invalidTrace ) ) {
+            return false;
+        }
+        std::vector<uint8_t> trailingTrace = traceBytes;
+        trailingTrace.push_back( 0 );
+        if ( Battle::deserializeBattleTrace( trailingTrace, invalidTrace ) ) {
+            return false;
+        }
+
+        const Battle::Result decodedResult = Battle::Replay( decodedTrace, false );
+        if ( result.attacker != decodedResult.attacker || result.defender != decodedResult.defender
+             || result.attackerExperience != decodedResult.attackerExperience || result.defenderExperience != decodedResult.defenderExperience
+             || result.numOfDeadUnitsForNecromancy != decodedResult.numOfDeadUnitsForNecromancy ) {
             return false;
         }
 
@@ -1708,6 +1744,49 @@ namespace
         }
 
         return true;
+    }
+
+    bool testBattleHeroTraceReplay( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( hero == nullptr || !hero->GetArmy().isValid() ) {
+            return false;
+        }
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            return false;
+        }
+
+        Players::SetPlayerControl( humanColors[0], CONTROL_AI );
+        Players::SetPlayerControl( humanColors[1], CONTROL_AI );
+
+        Army enemyArmy;
+        enemyArmy.SetColor( humanColors[1] );
+        enemyArmy.JoinTroop( Monster( Monster::PEASANT ), 20, false );
+        enemyArmy.JoinTroop( Monster( Monster::SKELETON ), 10, false );
+
+        Battle::Trace trace;
+        const Battle::Result result = Battle::Loader( hero->GetArmy(), enemyArmy, battleTile, &trace );
+        if ( trace.entries.empty() || trace.setup.attackerCommander != Battle::CommanderKind::Hero || trace.setup.attackerHero.empty() ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> bytes = Battle::serializeBattleTrace( trace );
+        Battle::Trace decoded;
+        if ( bytes.empty() || !Battle::deserializeBattleTrace( bytes, decoded ) ) {
+            return false;
+        }
+
+        const Battle::Result replayResult = Battle::Replay( decoded, false );
+        return result.attacker == replayResult.attacker && result.defender == replayResult.defender
+               && result.attackerExperience == replayResult.attackerExperience && result.defenderExperience == replayResult.defenderExperience
+               && result.numOfDeadUnitsForNecromancy == replayResult.numOfDeadUnitsForNecromancy;
     }
 
     bool testMarketplaceTradeHelper( const std::string & mapPath )
@@ -2891,6 +2970,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.orders.sequence_and_replacement", [&mapPath]() { return testOrderSequenceAndReplacement( mapPath ); } },
         { "state.orders.replay_determinism", [&mapPath]() { return testOrderReplayDeterminism( mapPath ); } },
         { "state.battle.trace_replay", [&mapPath]() { return testBattleTraceReplay( mapPath ); } },
+        { "state.battle.hero_trace_replay", [&mapPath]() { return testBattleHeroTraceReplay( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },

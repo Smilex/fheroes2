@@ -29,6 +29,7 @@
 #include <functional>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "color.h"
@@ -125,6 +126,11 @@ namespace Battle
             }
         }
 
+        Command( const CommandType type, std::vector<int> params )
+            : std::vector<int>( std::move( params ) )
+            , _type( type )
+        {}
+
         CommandType GetType() const
         {
             return _type;
@@ -142,6 +148,26 @@ namespace Battle
         Command & operator>>( int & val );
 
         CommandType _type;
+    };
+
+    enum class CommanderKind : uint8_t
+    {
+        None,
+        Hero,
+        Captain
+    };
+
+    struct Setup
+    {
+        int32_t tileIndex{ -1 };
+        CommanderKind attackerCommander{ CommanderKind::None };
+        CommanderKind defenderCommander{ CommanderKind::None };
+
+        std::vector<uint8_t> attackerArmy;
+        std::vector<uint8_t> defenderArmy;
+        std::vector<uint8_t> attackerHero;
+        std::vector<uint8_t> defenderHero;
+        std::vector<uint8_t> castle;
     };
 
     struct TraceEntry
@@ -168,6 +194,7 @@ namespace Battle
     struct Trace
     {
         uint64_t battleSeed{ 0 };
+        Setup setup;
         std::vector<TraceEntry> entries;
 
         void clear()
@@ -175,6 +202,11 @@ namespace Battle
             entries.clear();
         }
     };
+
+    constexpr uint8_t battleTraceFormatVersion = 1;
+
+    std::vector<uint8_t> serializeBattleTrace( const Trace & trace );
+    bool deserializeBattleTrace( const std::vector<uint8_t> & buffer, Trace & trace );
 }
 
 namespace std

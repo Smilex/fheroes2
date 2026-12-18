@@ -68,6 +68,7 @@ namespace Battle
 
     Result Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace = nullptr );
     Result Replay( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const Trace & trace, const bool showInterface = false );
+    Result Replay( const Trace & trace, const bool showInterface = false );
 
     struct TargetInfo
     {

@@ -25,6 +25,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <ostream>
 #include <set>
 #include <string>
@@ -40,6 +41,7 @@
 #include "battle_army.h"
 #include "campaign_savedata.h"
 #include "captain.h"
+#include "castle.h"
 #include "dialog.h"
 #include "game.h"
 #include "heroes.h"
@@ -49,6 +51,8 @@
 #include "monster.h"
 #include "players.h"
 #include "rand.h"
+#include "save_format_version.h"
+#include "serialize.h"
 #include "resource.h"
 #include "settings.h"
 #include "skill.h"
@@ -274,6 +278,88 @@ namespace
         return nullptr;
     }
 
+    template <typename T>
+    std::vector<uint8_t> serializeBattleObject( const T & object )
+    {
+        RWStreamBuf buffer;
+        buffer.setBigendian( true );
+
+        const uint16_t previousVersion = Game::GetVersionOfCurrentSaveFile();
+        Game::SetVersionOfCurrentSaveFile( CURRENT_FORMAT_VERSION );
+        buffer << object;
+        Game::SetVersionOfCurrentSaveFile( previousVersion );
+
+        if ( buffer.fail() ) {
+            return {};
+        }
+
+        return buffer.getRaw( 0 );
+    }
+
+    template <typename T>
+    bool deserializeBattleObject( const std::vector<uint8_t> & buffer, T & object )
+    {
+        if ( buffer.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( buffer );
+        stream.setBigendian( true );
+
+        const uint16_t previousVersion = Game::GetVersionOfCurrentSaveFile();
+        Game::SetVersionOfCurrentSaveFile( CURRENT_FORMAT_VERSION );
+        stream >> object;
+        Game::SetVersionOfCurrentSaveFile( previousVersion );
+
+        return !stream.fail() && stream.getRaw( 0 ).empty();
+    }
+
+    Battle::CommanderKind getCommanderKind( const HeroBase * commander )
+    {
+        if ( commander == nullptr ) {
+            return Battle::CommanderKind::None;
+        }
+        if ( commander->isHeroes() ) {
+            return Battle::CommanderKind::Hero;
+        }
+        if ( commander->isCaptain() ) {
+            return Battle::CommanderKind::Captain;
+        }
+
+        return Battle::CommanderKind::None;
+    }
+
+    Battle::Setup captureBattleSetup( const Army & attackingArmy, const Army & defendingArmy, const int32_t tileIndex )
+    {
+        Battle::Setup setup;
+        setup.tileIndex = tileIndex;
+
+        const HeroBase * attackingCommander = attackingArmy.GetCommander();
+        const HeroBase * defendingCommander = defendingArmy.GetCommander();
+
+        setup.attackerCommander = getCommanderKind( attackingCommander );
+        setup.defenderCommander = getCommanderKind( defendingCommander );
+        setup.attackerArmy = serializeBattleObject( attackingArmy );
+        setup.defenderArmy = serializeBattleObject( defendingArmy );
+
+        if ( attackingCommander != nullptr && attackingCommander->isHeroes() ) {
+            setup.attackerHero = serializeBattleObject( static_cast<const Heroes &>( *attackingCommander ) );
+        }
+        if ( defendingCommander != nullptr && defendingCommander->isHeroes() ) {
+            setup.defenderHero = serializeBattleObject( static_cast<const Heroes &>( *defendingCommander ) );
+        }
+
+        const Castle * castle = world.getCastleEntrance( Maps::GetPoint( tileIndex ) );
+        if ( castle == nullptr && defendingCommander != nullptr ) {
+            castle = defendingCommander->inCastle();
+        }
+        if ( castle != nullptr ) {
+            setup.castle = serializeBattleObject( *castle );
+        }
+
+        return setup;
+    }
+
     void restoreFundsOfCommandersKingdom( const HeroBase * commander, const Funds & initialFunds )
     {
         Kingdom * kingdom = getKingdomOfCommander( commander );
@@ -386,6 +472,7 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
 
     if ( trace != nullptr ) {
         trace->battleSeed = battleSeed;
+        trace->setup = captureBattleSetup( attackingArmy, defendingArmy, tileIndex );
     }
 
     while ( true ) {
@@ -516,6 +603,73 @@ Battle::Result Battle::Replay( Army & attackingArmy, Army & defendingArmy, const
 
     attackingArmy.resetInvalidMonsters();
     defendingArmy.resetInvalidMonsters();
+
+    return result;
+}
+
+Battle::Result Battle::Replay( const Trace & trace, const bool showInterface )
+{
+    Result result;
+
+    const Setup & setup = trace.setup;
+    if ( setup.tileIndex < 0 ) {
+        return result;
+    }
+
+    std::unique_ptr<Heroes> attackerHero;
+    std::unique_ptr<Heroes> defenderHero;
+    std::unique_ptr<Castle> castle;
+    std::unique_ptr<Army> attackerArmyStorage;
+    std::unique_ptr<Army> defenderArmyStorage;
+
+    if ( !setup.castle.empty() ) {
+        castle = std::make_unique<Castle>();
+        if ( !deserializeBattleObject( setup.castle, *castle ) ) {
+            return result;
+        }
+    }
+
+    const auto resolveArmy = [&]( const CommanderKind kind, const std::vector<uint8_t> & heroBytes, const std::vector<uint8_t> & armyBytes,
+                                  bool useCastleArmy, std::unique_ptr<Heroes> & heroStorage, std::unique_ptr<Army> & armyStorage ) -> Army * {
+        if ( kind == CommanderKind::Hero ) {
+            heroStorage = std::make_unique<Heroes>();
+            if ( !deserializeBattleObject( heroBytes, *heroStorage ) ) {
+                return nullptr;
+            }
+            return &heroStorage->GetArmy();
+        }
+
+        if ( kind == CommanderKind::Captain ) {
+            if ( !useCastleArmy || castle == nullptr ) {
+                return nullptr;
+            }
+            return &castle->GetArmy();
+        }
+
+        armyStorage = std::make_unique<Army>();
+        if ( !deserializeBattleObject( armyBytes, *armyStorage ) ) {
+            return nullptr;
+        }
+        return armyStorage.get();
+    };
+
+    Army * attackingArmy = resolveArmy( setup.attackerCommander, setup.attackerHero, setup.attackerArmy, false, attackerHero, attackerArmyStorage );
+    Army * defendingArmy = resolveArmy( setup.defenderCommander, setup.defenderHero, setup.defenderArmy, true, defenderHero, defenderArmyStorage );
+    if ( attackingArmy == nullptr || defendingArmy == nullptr || !attackingArmy->isValid() || !defendingArmy->isValid() ) {
+        return result;
+    }
+
+    Rand::PCG32 randomGenerator( trace.battleSeed );
+    Arena arena( *attackingArmy, *defendingArmy, setup.tileIndex, showInterface, randomGenerator, castle.get() );
+
+    arena.replayTrace( trace );
+    result = arena.GetResult();
+
+    arena.getAttackingForce().syncOriginalArmy();
+    arena.getDefendingForce().syncOriginalArmy();
+
+    attackingArmy->resetInvalidMonsters();
+    defendingArmy->resetInvalidMonsters();
 
     return result;
 }
