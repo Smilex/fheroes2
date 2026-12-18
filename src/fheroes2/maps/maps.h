@@ -28,11 +28,10 @@
 #include <utility>
 #include <vector>
 
+#include "color.h"
 #include "math_base.h"
 
 class Heroes;
-
-enum class PlayerColor : uint8_t;
 
 namespace MP2
 {
@@ -108,6 +107,9 @@ namespace Maps
 
     void ClearFog( const int32_t tileIndex, const int32_t scoutingDistance, const PlayerColor playerColor );
     int32_t getFogTileCountToBeRevealed( const int32_t tileIndex, const int32_t scoutingDistance, const PlayerColor playerColor );
+
+    // Returns true if the tile itself is visible or is on the revealed edge of the fog for any of the given player colors.
+    bool isTileVisibleForColors( int32_t tileIndex, PlayerColorsSet colors );
 
     // Returns the approximate distance between two tiles with given indexes. This distance is calculated as the number of
     // tiles (truncated to the nearest smaller integer value) that would need to be traversed in a straight direction to

@@ -291,6 +291,11 @@ SimultaneousTurnSessionResult RunSimultaneousTurnSession( const std::vector<Play
 // when any part of the planned path is no longer valid.
 std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const PlayerOrder & order, bool & blocked );
 
+// Returns true if the moving hero (or the next tile of the planned path) is
+// visible for any of the given observer colors. Used to avoid playing movement
+// animation for moves hidden in fog.
+bool isHeroMoveVisibleForColors( const Heroes & hero, const PlayerOrder & order, PlayerColorsSet colors );
+
 // Active deferred-order collection context. While non-null, UI management
 // methods record orders in addition to applying temporary preview changes.
 void setActiveOrderCollection( TurnOrders * orders );

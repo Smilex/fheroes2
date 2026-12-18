@@ -1258,3 +1258,35 @@ no source edits before Step 0 map; no commits on master.
   snapshot.
 - Verification: default Make build 62 passed, 0 failed; GNS-enabled CMake build
   64 passed, 0 failed.
+
+## Fogged live movement and unseen bot fast-forward
+
+- Added `Maps::isTileVisibleForColors()` and
+  `isHeroMoveVisibleForColors()` to decide visibility from actual per-player
+  fog data instead of the global render-only fog direction state.
+- Human live moves:
+  - The host now broadcasts `LiveMoveStart` for validated moves and only runs
+    the interactive animation when the move is visible to the host's own
+    viewer colors; otherwise it resolves the order headlessly immediately.
+  - Clients apply `LiveMoveStart` per move and skip animation when the hero or
+    its next path tile is hidden in the local viewer's fog, consuming the
+    matching authoritative `WorldState` immediately via
+    `ClientGameSession::applyNextDeferredWorldState()`.
+  - Visible moves still use the existing engine movement animation path.
+- AI bot movement:
+  - `AIIsShowAnimationForHero()` / `AIIsShowAnimationForTile()` now check
+    actual fog visibility for all human/allied colors, so moves hidden from
+    every human are recognized as unseen even in network games.
+  - Hidden AI movement fast-forwards tile by tile without animation delay,
+    map animation updates, or rendering; animation starts only when the hero
+    enters visible territory.
+- Added headless tests:
+  - `state.network.hidden_live_move`: host skips its local animator for a
+    client move hidden in host fog, resolves and broadcasts promptly, while
+    the client still receives the live-move start and deferred state.
+  - `state.ai.fog_movement_visibility`: verifies bot movement visibility
+    switches from hidden to visible based on actual player fog bits.
+  - `state.network.live_move`: verifies visible host live moves still invoke
+    the local animator.
+- Verification: default Make build 64 passed, 0 failed; GNS-enabled CMake build
+  66 passed, 0 failed.

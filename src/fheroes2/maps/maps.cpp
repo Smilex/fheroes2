@@ -528,6 +528,26 @@ void Maps::ClearFog( const int32_t tileIndex, const int32_t scoutingDistance, co
     }
 }
 
+bool Maps::isTileVisibleForColors( const int32_t tileIndex, const PlayerColorsSet colors )
+{
+    if ( colors == 0 || !isValidAbsIndex( tileIndex ) ) {
+        return false;
+    }
+
+    if ( !world.getTile( tileIndex ).isFog( colors ) ) {
+        return true;
+    }
+
+    const Indexes around = getAroundIndexes( tileIndex );
+    for ( const int32_t aroundIndex : around ) {
+        if ( !world.getTile( aroundIndex ).isFog( colors ) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 int32_t Maps::getFogTileCountToBeRevealed( const int32_t tileIndex, const int32_t scoutingDistance, const PlayerColor playerColor )
 {
     if ( scoutingDistance <= 0 || !Maps::isValidAbsIndex( tileIndex ) ) {

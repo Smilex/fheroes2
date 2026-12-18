@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "ai_hero_action.h"
 #include "army.h"
 #include "battle.h"
 #include "battle_arena.h"
@@ -218,6 +219,32 @@ namespace
                 for ( int32_t offset = 0; offset < 5; ++offset ) {
                     const int32_t index = y * mapWidth + x + offset;
                     if ( !isSafeTile( index ) || currentWorld.getTile( index ).isWater() ) {
+                        runIsOpen = false;
+                        break;
+                    }
+                }
+
+                if ( runIsOpen ) {
+                    return y * mapWidth + x;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    int32_t findHiddenOpenRun( const PlayerColorsSet observerColors )
+    {
+        World & currentWorld = World::Get();
+        const int32_t mapWidth = currentWorld.w();
+        const int32_t mapHeight = currentWorld.h();
+
+        for ( int32_t y = 0; y < mapHeight; ++y ) {
+            for ( int32_t x = 0; x + 4 < mapWidth; ++x ) {
+                bool runIsOpen = true;
+                for ( int32_t offset = 0; offset < 5; ++offset ) {
+                    const int32_t index = y * mapWidth + x + offset;
+                    if ( !isSafeTile( index ) || currentWorld.getTile( index ).isWater() || Maps::isTileVisibleForColors( index, observerColors ) ) {
                         runIsOpen = false;
                         break;
                     }
@@ -3516,14 +3543,16 @@ return false;
         host.process();
 
         // Only one live action is resolved per host tick; the other waits.
-        const Network::HostGameSession::LiveMoveAnimator testAnimator = []( const PlayerColor color, const PlayerOrder & order ) {
+        int hostAnimatorCalls = 0;
+        const Network::HostGameSession::LiveMoveAnimator testAnimator = [&hostAnimatorCalls]( const PlayerColor color, const PlayerOrder & order ) {
+            ++hostAnimatorCalls;
             TurnOrders orders;
             orders.color = color;
             orders.orders.push_back( order );
             TurnResolutionResult result;
             Game::ResolveTurnOrders( orders, result, false );
         };
-        if ( !host.gameSession().processPendingLiveMove( testAnimator ) ) {
+        if ( !host.gameSession().processPendingLiveMove( testAnimator ) || hostAnimatorCalls != 1 ) {
             return false;
         }
         Heroes * hostHeroAfterFirst = currentWorld.GetHeroes( hostHeroId );
@@ -3786,6 +3815,158 @@ return false;
         client.shutdown();
         host.shutdown();
         return true;
+    }
+
+    bool testNetworkHiddenLiveMove( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const PlayerColorsSet hostVisibility = Players::GetPlayerFriends( humanColors[0] );
+        const PlayerColorsSet clientVisibility = Players::GetPlayerFriends( humanColors[1] );
+        Heroes * clientHero = findHeroForColor( humanColors[1] );
+        if ( clientHero == nullptr ) {
+            return false;
+        }
+
+        const int32_t hiddenRun = findHiddenOpenRun( hostVisibility );
+        if ( hiddenRun < 0 ) {
+            return false;
+        }
+
+        const int32_t heroId = clientHero->GetID();
+        clientHero->GetPath().Reset();
+        clientHero->SetMove( false );
+        clientHero->Move2Dest( hiddenRun + 2 );
+        currentWorld.resetPathfinder();
+        currentWorld.ClearFog( humanColors[1] );
+
+        TurnOrders clientOrders;
+        clientOrders.color = humanColors[1];
+        int32_t destination = -1;
+        if ( !makeOrderFromCandidates( clientOrders, *clientHero, { hiddenRun + 3, hiddenRun + 1 }, destination ) ) {
+            return false;
+        }
+
+        const PlayerOrder order = clientOrders.orders.front();
+        if ( isHeroMoveVisibleForColors( *clientHero, order, hostVisibility )
+             || !isHeroMoveVisibleForColors( *clientHero, order, clientVisibility ) ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+        Network::HostLobby host( std::move( hostTransport ), "hidden-live-move-map", "HostHidden", humanColors );
+        Network::ClientLobby client( std::move( clientTransport ), std::string(), "ClientHidden", std::vector<PlayerColor>() );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24688 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
+            client.process();
+        }
+        if ( !client.isReadyToStart() || client.localColor() != humanColors[1] ) {
+            return false;
+        }
+
+        host.gameSession().beginTurn();
+        if ( !client.gameSession().submitLiveMove( order ) ) {
+            return false;
+        }
+        host.process();
+
+        int hostAnimatorCalls = 0;
+        const Network::HostGameSession::LiveMoveAnimator hostAnimator = [&hostAnimatorCalls]( const PlayerColor color, const PlayerOrder & moveOrder ) {
+            ++hostAnimatorCalls;
+            TurnOrders orders;
+            orders.color = color;
+            orders.orders.push_back( moveOrder );
+            TurnResolutionResult result;
+            Game::ResolveTurnOrders( orders, result, false );
+        };
+
+        const auto startTime = std::chrono::steady_clock::now();
+        if ( !host.gameSession().processPendingLiveMove( hostAnimator ) || hostAnimatorCalls != 0 ) {
+            return false;
+        }
+        const int64_t elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now() - startTime ).count();
+        const Heroes * movedHero = currentWorld.GetHeroes( heroId );
+        if ( movedHero == nullptr || movedHero->GetIndex() != destination || elapsedMs > 2000 ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 4; ++i ) {
+            client.process();
+        }
+        TurnOrders pendingLiveMove;
+        if ( !client.gameSession().takePendingLiveMove( pendingLiveMove ) || pendingLiveMove.color != humanColors[1]
+             || pendingLiveMove.orders.size() != 1 || pendingLiveMove.orders.front().type != OrderType::MoveHero
+             || client.gameSession().worldStateUpdates() != 1 ) {
+            return false;
+        }
+        if ( !client.gameSession().applyNextDeferredWorldState() || client.gameSession().worldStateUpdates() != 2 ) {
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
+    bool testAiFogMovementVisibility( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.empty() ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        PlayerColorsSet humanAllianceColors = 0;
+        for ( const PlayerColor color : humanColors ) {
+            humanAllianceColors |= Players::GetPlayerFriends( color );
+        }
+
+        Heroes * aiHero = findHeroForColor( humanColors[0] );
+        if ( aiHero == nullptr ) {
+            return false;
+        }
+
+        const int32_t hiddenRun = findHiddenOpenRun( humanAllianceColors );
+        if ( hiddenRun < 0 ) {
+            return false;
+        }
+
+        aiHero->GetPath().Reset();
+        aiHero->SetMove( false );
+        aiHero->Move2Dest( hiddenRun + 2 );
+        currentWorld.resetPathfinder();
+
+        const int previousAiSpeed = Settings::Get().AIMoveSpeed();
+        Settings::Get().SetAIMoveSpeed( 5 );
+        const bool hiddenFromHumans = !AI::isHeroMovementVisibleToHumans( *aiHero );
+
+        for ( const PlayerColor color : humanColors ) {
+            Maps::ClearFog( aiHero->GetIndex(), 3, color );
+        }
+        const bool visibleToHumans = AI::isHeroMovementVisibleToHumans( *aiHero );
+        Settings::Get().SetAIMoveSpeed( previousAiSpeed );
+
+        return hiddenFromHumans && visibleToHumans;
     }
 
     bool testNetworkLobby( const std::string & mapPath )
@@ -5313,6 +5494,8 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.move_sync", [&mapPath]() { return testNetworkMoveSync( mapPath ); } },
         { "state.network.live_move", [&mapPath]() { return testNetworkLiveMove( mapPath ); } },
         { "state.network.fog_live_move", [&mapPath]() { return testNetworkFogLiveMove( mapPath ); } },
+        { "state.network.hidden_live_move", [&mapPath]() { return testNetworkHiddenLiveMove( mapPath ); } },
+        { "state.ai.fog_movement_visibility", [&mapPath]() { return testAiFogMovementVisibility( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS

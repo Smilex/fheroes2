@@ -934,6 +934,23 @@ std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const PlayerOrder & o
     return pathToUse;
 }
 
+bool isHeroMoveVisibleForColors( const Heroes & hero, const PlayerOrder & order, const PlayerColorsSet colors )
+{
+    if ( order.type != OrderType::MoveHero || colors == 0 ) {
+        return false;
+    }
+
+    if ( Maps::isTileVisibleForColors( hero.GetIndex(), colors ) ) {
+        return true;
+    }
+
+    if ( !order.path.empty() && Maps::isTileVisibleForColors( order.path.front().GetIndex(), colors ) ) {
+        return true;
+    }
+
+    return false;
+}
+
 OStreamBase & operator<<( OStreamBase & stream, const PlayerOrder & order )
 {
     stream << static_cast<uint8_t>( order.type ) << order.heroId << order.tileIndex << order.spellId << order.targetIndex << order.objectIndex << order.secondaryIndex

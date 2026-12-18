@@ -1045,8 +1045,8 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     break;
                 }
 
-                const Network::HostGameSession::LiveMoveAnimator networkAnimator = [this]( const PlayerColor color, const PlayerOrder & order ) {
-                    animateNetworkLiveMove( color, order );
+                const Network::HostGameSession::LiveMoveAnimator networkAnimator = [this, networkHostSession]( const PlayerColor color, const PlayerOrder & order ) {
+                    animateNetworkLiveMove( color, order, networkHostSession->localColor() );
                 };
                 LocalEvent & networkEvent = LocalEvent::Get();
                 while ( !networkHostSession->allOrdersReady() ) {
@@ -1425,7 +1425,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
     return res;
 }
 
-bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, const PlayerOrder & order )
+bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, const PlayerOrder & order, const PlayerColor viewerColor )
 {
     if ( color == PlayerColor::NONE || order.type != OrderType::MoveHero ) {
         return false;
@@ -1433,6 +1433,11 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
 
     Heroes * hero = world.GetHeroes( order.heroId );
     if ( hero == nullptr || hero->GetColor() != color || !hero->isActive() ) {
+        return false;
+    }
+
+    const PlayerColorsSet viewerColors = ( viewerColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( viewerColor );
+    if ( !isHeroMoveVisibleForColors( *hero, order, viewerColors ) ) {
         return false;
     }
 
@@ -1491,10 +1496,12 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             }
             bool animatedUpdate = false;
             TurnOrders liveMove;
+            const PlayerColor viewerColor = isSpectator ? PlayerColor::NONE : session->localColor();
             while ( session->takePendingLiveMove( liveMove ) ) {
-                animateNetworkLiveMove( liveMove.color, liveMove.orders.front() );
-                session->applyDeferredWorldStates();
-                animatedUpdate = true;
+                if ( animateNetworkLiveMove( liveMove.color, liveMove.orders.front(), viewerColor ) ) {
+                    animatedUpdate = true;
+                }
+                session->applyNextDeferredWorldState();
             }
             session->applyDeferredWorldStates();
             if ( animatedUpdate || session->worldStateUpdates() != updatesBefore ) {
@@ -1718,10 +1725,12 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 networkSession->process();
                 bool animateUpdate = false;
                 TurnOrders liveMove;
+                const PlayerColor viewerColor = networkSession->localColor();
                 while ( networkSession->takePendingLiveMove( liveMove ) ) {
-                    animateNetworkLiveMove( liveMove.color, liveMove.orders.front() );
-                    networkSession->applyDeferredWorldStates();
-                    animateUpdate = true;
+                    if ( animateNetworkLiveMove( liveMove.color, liveMove.orders.front(), viewerColor ) ) {
+                        animateUpdate = true;
+                    }
+                    networkSession->applyNextDeferredWorldState();
                 }
                 networkSession->applyDeferredWorldStates();
                 if ( animateUpdate || networkSession->worldStateUpdates() != updatesBefore ) {
@@ -1752,8 +1761,8 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 }
 
                 networkSession->process();
-                const Network::HostGameSession::LiveMoveAnimator animator = [this]( const PlayerColor color, const PlayerOrder & order ) {
-                    animateNetworkLiveMove( color, order );
+                const Network::HostGameSession::LiveMoveAnimator animator = [this, networkSession]( const PlayerColor color, const PlayerOrder & order ) {
+                    animateNetworkLiveMove( color, order, networkSession->localColor() );
                 };
                 if ( networkSession->processPendingLiveMove( animator ) ) {
                     Settings::Get().SetCurrentColor( networkSession->localColor() );

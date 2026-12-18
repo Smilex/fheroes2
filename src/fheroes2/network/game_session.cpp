@@ -373,21 +373,26 @@ namespace Network
             validMove = !pathBlocked && !pathToUse.empty() && hero->MayStillMove( false, true );
         }
 
-        if ( validMove && animator ) {
-            if ( !broadcastLiveMoveStart( action.color, action.order ) ) {
+        if ( validMove ) {
+            if ( animator && !broadcastLiveMoveStart( action.color, action.order ) ) {
                 return false;
             }
-            animator( action.color, action.order );
-            _turnStartState = Game::SerializeWorldState();
-        }
-        else if ( validMove ) {
-            TurnOrders orders;
-            orders.color = action.color;
-            orders.orders.push_back( action.order );
-            TurnResolutionResult result;
-            const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
-            if ( mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( action.order.heroId ) ) {
+
+            const PlayerColorsSet localVisibilityColors = ( _localColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( _localColor );
+            const bool animateLocally = animator != nullptr && isHeroMoveVisibleForColors( *hero, action.order, localVisibilityColors );
+            if ( animateLocally ) {
+                animator( action.color, action.order );
                 _turnStartState = Game::SerializeWorldState();
+            }
+            else {
+                TurnOrders orders;
+                orders.color = action.color;
+                orders.orders.push_back( action.order );
+                TurnResolutionResult result;
+                const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
+                if ( mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( action.order.heroId ) ) {
+                    _turnStartState = Game::SerializeWorldState();
+                }
             }
         }
 
@@ -590,23 +595,35 @@ namespace Network
         return true;
     }
 
+    bool ClientGameSession::applyNextDeferredWorldState()
+    {
+        if ( _deferredWorldStates.empty() ) {
+            return false;
+        }
+
+        std::vector<uint8_t> payload = std::move( _deferredWorldStates.front() );
+        _deferredWorldStates.pop_front();
+
+        if ( !Game::DeserializeWorldState( payload ) ) {
+            return false;
+        }
+
+        if ( !_spectator && _joined && _localColor == PlayerColor::NONE ) {
+            const std::vector<PlayerColor> hostHumanColors = PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN ) );
+            _localColor = colorForSlot( hostHumanColors, _playerSlot );
+        }
+        _worldSynced = true;
+        ++_worldStateUpdates;
+        return true;
+    }
+
     void ClientGameSession::applyDeferredWorldStates()
     {
-        if ( !_pendingLiveMoves.empty() || _deferredWorldStates.empty() ) {
+        if ( !_pendingLiveMoves.empty() ) {
             return;
         }
 
-        while ( !_deferredWorldStates.empty() ) {
-            const std::vector<uint8_t> & payload = _deferredWorldStates.front();
-            if ( Game::DeserializeWorldState( payload ) ) {
-                if ( !_spectator && _joined && _localColor == PlayerColor::NONE ) {
-                    const std::vector<PlayerColor> hostHumanColors = PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN ) );
-                    _localColor = colorForSlot( hostHumanColors, _playerSlot );
-                }
-                _worldSynced = true;
-                ++_worldStateUpdates;
-            }
-            _deferredWorldStates.pop_front();
+        while ( applyNextDeferredWorldState() ) {
         }
     }
 

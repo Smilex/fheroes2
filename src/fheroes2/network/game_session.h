@@ -151,6 +151,7 @@ namespace Network
         bool submitOrders( const TurnOrders & orders );
         bool submitLiveMove( const PlayerOrder & order );
         bool takePendingLiveMove( TurnOrders & orders );
+        bool applyNextDeferredWorldState();
         void applyDeferredWorldStates();
 
         std::vector<TurnResolutionResult> takeResolutionResults();

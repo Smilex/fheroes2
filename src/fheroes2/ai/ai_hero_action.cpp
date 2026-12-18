@@ -128,18 +128,13 @@ namespace
             return false;
         }
 
-        // Show AI hero animation if he is visible (or barely visible) for human player.
-        if ( world.getTile( indexFrom ).getFogDirection() != DIRECTION_ALL ) {
+        // Show AI hero animation only if he is visible (or barely visible) to at least one human player.
+        if ( Maps::isTileVisibleForColors( indexFrom, colors ) ) {
             return true;
         }
 
         const Route::Path & path = hero.GetPath();
-        // Show AI hero animation if any of the tiles next to the first tile in the path is visible for human player.
-        if ( path.isValidForMovement() && ( world.getTile( path.GetFrontIndex() ).getFogDirection() != DIRECTION_ALL ) ) {
-            return true;
-        }
-
-        return false;
+        return path.isValidForMovement() && Maps::isTileVisibleForColors( path.GetFrontIndex(), colors );
     }
 
     bool AIIsShowAnimationForTile( const Maps::Tile & tile, const PlayerColorsSet colors )
@@ -152,8 +147,8 @@ namespace
             return false;
         }
 
-        // Show animation on this tile if it is visible (or barely visible) to the human player.
-        return ( tile.getFogDirection() != DIRECTION_ALL );
+        // Show animation on this tile if it is visible (or barely visible) to at least one human player.
+        return Maps::isTileVisibleForColors( tile.GetIndex(), colors );
     }
 
     int AISelectSkillFromArena( const Heroes & hero )
@@ -1976,6 +1971,11 @@ namespace
     }
 }
 
+bool AI::isHeroMovementVisibleToHumans( const Heroes & hero )
+{
+    return AIIsShowAnimationForHero( hero, AIGetAllianceColors() );
+}
+
 void AI::HeroesAction( Heroes & hero, const int32_t dst_index )
 {
     const Heroes::AIHeroMeetingUpdater heroMeetingUpdater( hero );
@@ -2289,7 +2289,12 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
     fheroes2::Display & display = fheroes2::Display::instance();
 
     LocalEvent & le = LocalEvent::Get();
-    while ( le.HandleEvents( !hideAIMovements && Game::isDelayNeeded( delayTypes ) ) ) {
+    while ( true ) {
+        const bool showHeroAnimation = !hideAIMovements && AIIsShowAnimationForHero( hero, colors );
+        if ( !le.HandleEvents( showHeroAnimation && Game::isDelayNeeded( delayTypes ) ) ) {
+            break;
+        }
+
         if ( isAutoPlaytest && le.isMouseLeftButtonPressed() ) {
             fheroes2::interruptAutoPlaytest();
         }
@@ -2298,7 +2303,7 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
             break;
         }
 
-        if ( hideAIMovements || !AIIsShowAnimationForHero( hero, colors ) ) {
+        if ( !showHeroAnimation ) {
             // A hero might have been moving with visible animation for humans till he reaches the area
             // where animation is not needed. This can be in the middle of movement between tiles.
             // In this case it is important to reset animation sprite to make sure that the hero is
@@ -2318,20 +2323,11 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
                 }
             }
 
-            // Render a frame only if there is a need to show one.
-            if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
-                // Update Adventure Map objects' animation.
-                Game::updateAdventureMapAnimationIndex();
-
-                adventureMapInterface.redraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_STATUS );
-
-                // If this assertion blows up it means that we are holding a RedrawLocker lock for rendering which should not happen.
-                assert( adventureMapInterface.getRedrawMask() == 0 );
-
-                display.render();
-            }
+            // Hidden movement must not wait for map animation frames or rendering.
+            continue;
         }
-        else if ( Game::validateAnimationDelay( Game::DelayType::CURRENT_AI_DELAY ) ) {
+
+        if ( Game::validateAnimationDelay( Game::DelayType::CURRENT_AI_DELAY ) ) {
             // re-center in case hero appears from the fog
             if ( recenterNeeded ) {
                 gameArea.SetCenter( hero.GetCenter() );
