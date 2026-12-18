@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <map>
 #include <string>
@@ -86,13 +87,15 @@ namespace Network
         // Queues a move action to be resolved on the authoritative world in
         // order, one at a time. Host-local moves and remote LiveMove requests
         // share the same queue so players wait for each other's movement.
+        using LiveMoveAnimator = std::function<void( PlayerColor, const PlayerOrder & )>;
         bool submitLocalLiveMove( const PlayerOrder & order );
-        bool processPendingLiveMove();
+        bool processPendingLiveMove( const LiveMoveAnimator & animator = LiveMoveAnimator() );
 
         const Battle::TraceObserver & battleObserver() const;
 
     private:
         bool broadcastWorldState();
+        bool broadcastLiveMoveStart( PlayerColor color, const PlayerOrder & order );
         bool broadcastBattleEvent( const Battle::TraceEvent & event );
         void handleSessionEvent( const SessionEvent & event );
 
@@ -147,6 +150,8 @@ namespace Network
 
         bool submitOrders( const TurnOrders & orders );
         bool submitLiveMove( const PlayerOrder & order );
+        bool takePendingLiveMove( TurnOrders & orders );
+        void applyDeferredWorldStates();
 
         std::vector<TurnResolutionResult> takeResolutionResults();
         std::vector<Battle::TraceEvent> takeBattleEvents();
@@ -167,6 +172,8 @@ namespace Network
         uint32_t _turnStarts{ 0 };
         std::vector<TurnResolutionResult> _resolutionResults;
         std::vector<Battle::TraceEvent> _battleEvents;
+        std::deque<TurnOrders> _pendingLiveMoves;
+        std::deque<std::vector<uint8_t>> _deferredWorldStates;
         std::unique_ptr<BattleSpectatorStream> _spectatorStream;
     };
 }

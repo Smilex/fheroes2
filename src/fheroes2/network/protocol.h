@@ -27,7 +27,7 @@
 namespace Network
 {
     constexpr uint32_t protocolMagic = 0x46484E57U; // "FHNW"
-    constexpr uint16_t protocolVersion = 4;
+    constexpr uint16_t protocolVersion = 5;
     constexpr uint32_t maxProtocolPayloadSize = 16U * 1024U * 1024U;
     constexpr size_t maxProtocolStringSize = 256;
 
@@ -44,7 +44,8 @@ namespace Network
         Pong,
         WorldState,
         TurnStart,
-        LiveMove
+        LiveMove,
+        LiveMoveStart
     };
 
     struct ProtocolMessage

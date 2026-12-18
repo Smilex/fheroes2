@@ -1217,3 +1217,28 @@ no source edits before Step 0 map; no commits on master.
   end-of-turn resolution.
 - Verification: default Make build 61 passed, 0 failed; GNS-enabled CMake build
   63 passed, 0 failed.
+
+## Animated live movement playback
+
+- Live double-click moves now play through the engine's normal adventure-map
+  movement animation path instead of teleporting:
+  - Host broadcasts `LiveMoveStart` (protocol version 5, `TurnOrders` payload
+    containing the validated single `MoveHero` order) before resolving, so
+    clients start animating at the same time.
+  - Both host and clients execute the move via the interactive
+    `Interface::AdventureMap::ResolveTurnOrders()` animation loop
+    (`_startHeroMove`, hero frame/direction state, camera scrolling and timed
+    `Heroes::Move()` frames), with dialogs/decisions suppressed on connected
+    clients and authority retained on the host.
+  - Live moves are still serialized one at a time in the host queue; while a
+    move animates, later requests wait.
+  - Clients defer applying the final host `WorldState` snapshot while a
+    `LiveMoveStart` is pending, animate from their pre-move state, then apply
+    the authoritative snapshot afterwards so animation is not interrupted by a
+    jump to the destination.
+- Extended `state.network.live_move` to exercise `LiveMoveStart` delivery,
+  deferred world-state application, and ordered live movement resolution.
+- Interactive verification: host and client hero movements show intermediate
+  animation frames and camera movement before reaching the destination.
+- Verification: default Make build 61 passed, 0 failed; GNS-enabled CMake build
+  63 passed, 0 failed.

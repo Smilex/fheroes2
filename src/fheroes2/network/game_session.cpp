@@ -30,8 +30,10 @@
 #include "game.h"
 #include "game_io.h"
 #include "game_messages.h"
+#include "heroes.h"
 #include "players.h"
 #include "settings.h"
+#include "world.h"
 
 namespace Network
 {
@@ -157,6 +159,18 @@ namespace Network
             return false;
         }
         return _session.broadcast( MessageType::WorldState, state, Channel::Control, SendMode::ReliableOrdered );
+    }
+
+    bool HostGameSession::broadcastLiveMoveStart( const PlayerColor color, const PlayerOrder & order )
+    {
+        TurnOrders orders;
+        orders.color = color;
+        orders.orders.push_back( order );
+        const std::vector<uint8_t> payload = serializeTurnOrdersPayload( orders );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.broadcast( MessageType::LiveMoveStart, payload, Channel::Orders, SendMode::ReliableOrdered );
     }
 
     bool HostGameSession::syncWorldState()
@@ -314,7 +328,7 @@ namespace Network
         return true;
     }
 
-    bool HostGameSession::processPendingLiveMove()
+    bool HostGameSession::processPendingLiveMove( const LiveMoveAnimator & animator )
     {
         if ( _pendingLiveMoves.empty() ) {
             return false;
@@ -351,13 +365,30 @@ namespace Network
             }
         }
 
-        TurnOrders orders;
-        orders.color = action.color;
-        orders.orders.push_back( action.order );
-        TurnResolutionResult result;
-        const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
-        if ( mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( action.order.heroId ) ) {
+        Heroes * hero = world.GetHeroes( action.order.heroId );
+        bool validMove = action.order.type == OrderType::MoveHero && hero != nullptr && hero->GetColor() == action.color && hero->isActive();
+        if ( validMove ) {
+            bool pathBlocked = false;
+            const std::list<Route::Step> pathToUse = prepareHeroMovePath( *hero, action.order, pathBlocked );
+            validMove = !pathBlocked && !pathToUse.empty() && hero->MayStillMove( false, true );
+        }
+
+        if ( validMove && animator ) {
+            if ( !broadcastLiveMoveStart( action.color, action.order ) ) {
+                return false;
+            }
+            animator( action.color, action.order );
             _turnStartState = Game::SerializeWorldState();
+        }
+        else if ( validMove ) {
+            TurnOrders orders;
+            orders.color = action.color;
+            orders.orders.push_back( action.order );
+            TurnResolutionResult result;
+            const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
+            if ( mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( action.order.heroId ) ) {
+                _turnStartState = Game::SerializeWorldState();
+            }
         }
 
         return broadcastWorldState();
@@ -549,6 +580,36 @@ namespace Network
         return _session.send( MessageType::LiveMove, payload, Channel::Orders, SendMode::ReliableOrdered );
     }
 
+    bool ClientGameSession::takePendingLiveMove( TurnOrders & orders )
+    {
+        if ( _pendingLiveMoves.empty() ) {
+            return false;
+        }
+        orders = std::move( _pendingLiveMoves.front() );
+        _pendingLiveMoves.pop_front();
+        return true;
+    }
+
+    void ClientGameSession::applyDeferredWorldStates()
+    {
+        if ( !_pendingLiveMoves.empty() || _deferredWorldStates.empty() ) {
+            return;
+        }
+
+        while ( !_deferredWorldStates.empty() ) {
+            const std::vector<uint8_t> & payload = _deferredWorldStates.front();
+            if ( Game::DeserializeWorldState( payload ) ) {
+                if ( !_spectator && _joined && _localColor == PlayerColor::NONE ) {
+                    const std::vector<PlayerColor> hostHumanColors = PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN ) );
+                    _localColor = colorForSlot( hostHumanColors, _playerSlot );
+                }
+                _worldSynced = true;
+                ++_worldStateUpdates;
+            }
+            _deferredWorldStates.pop_front();
+        }
+    }
+
     std::vector<TurnResolutionResult> ClientGameSession::takeResolutionResults()
     {
         std::vector<TurnResolutionResult> results;
@@ -605,14 +666,23 @@ namespace Network
             break;
         case SessionEventType::MessageReceived: {
             if ( event.message.type == MessageType::WorldState ) {
-                if ( Game::DeserializeWorldState( event.message.payload ) ) {
+                if ( !_pendingLiveMoves.empty() ) {
+                    _deferredWorldStates.push_back( event.message.payload );
+                }
+                else if ( Game::DeserializeWorldState( event.message.payload ) ) {
                     if ( !_spectator && _joined && _localColor == PlayerColor::NONE ) {
-                        const std::vector<PlayerColor> hostHumanColors
-                            = PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN ) );
+                        const std::vector<PlayerColor> hostHumanColors = PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN ) );
                         _localColor = colorForSlot( hostHumanColors, _playerSlot );
                     }
                     _worldSynced = true;
                     ++_worldStateUpdates;
+                }
+            }
+            else if ( event.message.type == MessageType::LiveMoveStart ) {
+                TurnOrders orders;
+                if ( deserializeTurnOrdersPayload( event.message.payload, orders ) && orders.orders.size() == 1
+                     && orders.orders.front().type == OrderType::MoveHero ) {
+                    _pendingLiveMoves.push_back( std::move( orders ) );
                 }
             }
             else if ( event.message.type == MessageType::TurnStart ) {

@@ -3515,7 +3515,14 @@ return false;
         host.process();
 
         // Only one live action is resolved per host tick; the other waits.
-        if ( !host.gameSession().processPendingLiveMove() ) {
+        const Network::HostGameSession::LiveMoveAnimator testAnimator = []( const PlayerColor color, const PlayerOrder & order ) {
+            TurnOrders orders;
+            orders.color = color;
+            orders.orders.push_back( order );
+            TurnResolutionResult result;
+            Game::ResolveTurnOrders( orders, result, false );
+        };
+        if ( !host.gameSession().processPendingLiveMove( testAnimator ) ) {
             return false;
         }
         Heroes * hostHeroAfterFirst = currentWorld.GetHeroes( hostHeroId );
@@ -3526,6 +3533,16 @@ return false;
         }
         for ( int i = 0; i < 4; ++i ) {
             client.process();
+        }
+        TurnOrders pendingLiveMove;
+        if ( !client.gameSession().takePendingLiveMove( pendingLiveMove ) || pendingLiveMove.color != humanColors[0]
+             || pendingLiveMove.orders.size() != 1 || pendingLiveMove.orders.front().type != OrderType::MoveHero
+             || client.gameSession().worldStateUpdates() != 1 ) {
+            return false;
+        }
+        client.gameSession().applyDeferredWorldStates();
+        if ( client.gameSession().worldStateUpdates() != 2 ) {
+            return false;
         }
 
         if ( !host.gameSession().processPendingLiveMove() ) {

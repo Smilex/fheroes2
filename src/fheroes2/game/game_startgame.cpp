@@ -1045,10 +1045,13 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     break;
                 }
 
+                const Network::HostGameSession::LiveMoveAnimator networkAnimator = [this]( const PlayerColor color, const PlayerOrder & order ) {
+                    animateNetworkLiveMove( color, order );
+                };
                 LocalEvent & networkEvent = LocalEvent::Get();
                 while ( !networkHostSession->allOrdersReady() ) {
                     networkHostSession->process();
-                    if ( networkHostSession->processPendingLiveMove() ) {
+                    if ( networkHostSession->processPendingLiveMove( networkAnimator ) ) {
                         Settings::Get().SetCurrentColor( networkHostSession->localColor() );
                         Interface::GameArea::updateMapFogDirections();
                         reset();
@@ -1072,7 +1075,16 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 }
 
                 // Drain live moves that arrived together with the final orders.
-                while ( networkHostSession->processPendingLiveMove() ) {
+                while ( networkHostSession->processPendingLiveMove( networkAnimator ) ) {
+                    Settings::Get().SetCurrentColor( networkHostSession->localColor() );
+                    Interface::GameArea::updateMapFogDirections();
+                    reset();
+                    ResetFocus( GameFocus::HEROES, false );
+                    _radar.SetHide( false );
+                    _statusPanel.Reset();
+                    _gameArea.SetUpdateCursor();
+                    redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                    fheroes2::Display::instance().render();
                 }
 
                 if ( res != fheroes2::GameMode::END_TURN ) {
@@ -1413,6 +1425,41 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
     return res;
 }
 
+bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, const PlayerOrder & order )
+{
+    if ( color == PlayerColor::NONE || order.type != OrderType::MoveHero ) {
+        return false;
+    }
+
+    Heroes * hero = world.GetHeroes( order.heroId );
+    if ( hero == nullptr || hero->GetColor() != color || !hero->isActive() ) {
+        return false;
+    }
+
+    Settings & conf = Settings::Get();
+    const PlayerColor previousColor = conf.CurrentColor();
+    const bool previousHeadless = Game::isHeadlessMode();
+    const bool previousAutoResolve = conf.BattleAutoResolve();
+
+    conf.SetCurrentColor( color );
+    Game::setHeadlessMode( true );
+    conf.setBattleAutoResolve( true );
+
+    TurnOrders orders;
+    orders.color = color;
+    orders.orders.push_back( order );
+    TurnResolutionResult result;
+    // Use the normal interactive resolution path so movement uses the
+    // adventure map animation loop; headless mode only suppresses dialogs.
+    const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, true );
+
+    conf.setBattleAutoResolve( previousAutoResolve );
+    Game::setHeadlessMode( previousHeadless );
+    conf.SetCurrentColor( previousColor );
+
+    return mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( order.heroId );
+}
+
 fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
 {
     Settings & conf = Settings::Get();
@@ -1437,9 +1484,31 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
     uint32_t processedTurnStarts = 0;
     while ( true ) {
         while ( session->turnStarts() <= processedTurnStarts ) {
+            const uint32_t updatesBefore = session->worldStateUpdates();
             session->process();
             if ( !session->isJoined() ) {
                 return fheroes2::GameMode::MAIN_MENU;
+            }
+            bool animatedUpdate = false;
+            TurnOrders liveMove;
+            while ( session->takePendingLiveMove( liveMove ) ) {
+                animateNetworkLiveMove( liveMove.color, liveMove.orders.front() );
+                session->applyDeferredWorldStates();
+                animatedUpdate = true;
+            }
+            session->applyDeferredWorldStates();
+            if ( animatedUpdate || session->worldStateUpdates() != updatesBefore ) {
+                Settings::Get().SetCurrentColor( isSpectator ? PlayerColor::NONE : session->localColor() );
+                if ( !isSpectator ) {
+                    Interface::GameArea::updateMapFogDirections();
+                }
+                reset();
+                ResetFocus( isSpectator ? GameFocus::UNSEL : GameFocus::HEROES, false );
+                _radar.SetHide( false );
+                _statusPanel.Reset();
+                _gameArea.SetUpdateCursor();
+                redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                validateFadeInAndRender();
             }
             LocalEvent & le = LocalEvent::Get();
             if ( !le.HandleEvents() ) {
@@ -1647,7 +1716,15 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
 
                 const uint32_t updatesBefore = networkSession->worldStateUpdates();
                 networkSession->process();
-                if ( networkSession->worldStateUpdates() != updatesBefore ) {
+                bool animateUpdate = false;
+                TurnOrders liveMove;
+                while ( networkSession->takePendingLiveMove( liveMove ) ) {
+                    animateNetworkLiveMove( liveMove.color, liveMove.orders.front() );
+                    networkSession->applyDeferredWorldStates();
+                    animateUpdate = true;
+                }
+                networkSession->applyDeferredWorldStates();
+                if ( animateUpdate || networkSession->worldStateUpdates() != updatesBefore ) {
                     // The host applied an authoritative update (a cheat or live
                     // movement) while this client was collecting orders. Rebuild
                     // the local view state.
@@ -1675,7 +1752,10 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 }
 
                 networkSession->process();
-                if ( networkSession->processPendingLiveMove() ) {
+                const Network::HostGameSession::LiveMoveAnimator animator = [this]( const PlayerColor color, const PlayerOrder & order ) {
+                    animateNetworkLiveMove( color, order );
+                };
+                if ( networkSession->processPendingLiveMove( animator ) ) {
                     Settings::Get().SetCurrentColor( networkSession->localColor() );
                     Interface::GameArea::updateMapFogDirections();
                     reset();
