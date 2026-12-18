@@ -416,3 +416,26 @@ no source edits before Step 0 map; no commits on master.
   `AXIsProcessTrusted() == false`. Launching via `open -n ./fheroes2` puts the
   game in front, and it reaches the main menu after intro videos, but OS input
   events are still ignored without Accessibility permission.
+
+## Automated order tests (no GUI automation)
+
+- Added unified test entry point `./fheroes2 --order-tests [map]` which runs
+  both headless self-test suites (default `maps/7_deserts.fh2m`).
+- Expanded `--state-hash-selftest` coverage:
+  - Serialization round-trip now exercises all 15 `OrderType` values, fields,
+    route steps, destination snapshots, and payloads.
+  - Resolution decision tests cover standard button dialogs, `SelectCount`,
+    `SelectGoldOrExp`, `ArmyJoinWithCost`, `RecruitMonster`,
+    `SelectSkillFromArena`, `LevelUpSelectSkill`, and `Marketplace` decision
+    sequences.
+- Expanded `--simultaneous-turns-selftest` coverage:
+  - Blocked path due destination object/owner change (mine/monster state rule)
+    in addition to occupied-tile blocking.
+  - Hero artifact state orders (serialize + restore + replay).
+  - Hero dismiss orders (record + restore + replay, with fixed harness RNG for
+    the randomized default dismissal army).
+  - Hero dig artifact order executed headlessly.
+  - Existing scripted 3-turn simultaneous run, marketplace trade, castle army,
+    hero army, and blocked-path checks remain.
+- Full run: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> all checks PASS,
+  exit 0.

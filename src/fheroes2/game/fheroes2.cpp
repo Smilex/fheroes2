@@ -83,6 +83,14 @@ int main( int argc, char ** argv )
             return Game::RunSimultaneousTurnsSelfTest( mapPath ) ? EXIT_SUCCESS : EXIT_FAILURE;
         }
 
+        if ( argc > 1 && std::string( argv[1] ) == "--order-tests" ) {
+            const std::string mapPath = ( argc > 2 ? argv[2] : "maps/7_deserts.fh2m" );
+            Game::setHeadlessMode( true );
+            const bool stateOk = Game::RunStateHashSelfTest( mapPath );
+            const bool simultaneousOk = stateOk && Game::RunSimultaneousTurnsSelfTest( mapPath );
+            return simultaneousOk ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
+
         auto hardwareComponent = Game::createHardwareComponent();
 
         auto coreComponent = Game::createCoreComponent();

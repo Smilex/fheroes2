@@ -24,6 +24,7 @@
 #include "game_io.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <ctime>
@@ -42,6 +43,11 @@
 #include "game_turn_orders.h"
 #include "logging.h"
 #include "army.h"
+#include "maps_tiles.h"
+#include "skill.h"
+#include "monster.h"
+#include "artifact.h"
+#include "army_troop.h"
 #include "castle.h"
 #include "resource.h"
 #include "heroes.h"
@@ -601,13 +607,32 @@ bool Game::RunStateHashSelfTest( const std::string & mapPath )
         if ( const Heroes * hero = currentWorld.GetHeroes( collectedHeroId ); hero != nullptr ) {
             TurnOrders wireOrders;
             wireOrders.color = collectedHeroColor;
-            collectHeroActionOrder( wireOrders, *hero, OrderType::DigArtifact, hero->GetIndex() );
 
-            PlayerOrder payloadOrder;
-            payloadOrder.type = OrderType::SetHeroArmy;
-            payloadOrder.heroId = hero->GetID();
-            payloadOrder.payload = { 1, 2, 3, 4 };
-            wireOrders.orders.push_back( std::move( payloadOrder ) );
+            const std::array<OrderType, 15> allOrderTypes = { OrderType::MoveHero,         OrderType::DefaultHeroAction, OrderType::DigArtifact,
+                                                              OrderType::CastSpell,        OrderType::ToggleSleep,       OrderType::BuildCastle,
+                                                              OrderType::RecruitCastleMonster, OrderType::RecruitCastleHero, OrderType::BuyCastleBoat,
+                                                              OrderType::BuySpellBook,     OrderType::MarketplaceTrade,  OrderType::DismissHero,
+                                                              OrderType::SetHeroArmy,      OrderType::SetHeroArtifacts,  OrderType::SetCastleArmy };
+
+            for ( size_t i = 0; i < allOrderTypes.size(); ++i ) {
+                PlayerOrder order;
+                order.type = allOrderTypes[i];
+                order.heroId = static_cast<int32_t>( i );
+                order.tileIndex = static_cast<int32_t>( i + 100 );
+                order.spellId = static_cast<int32_t>( i + 1 );
+                order.targetIndex = static_cast<int32_t>( i + 2 );
+                order.objectIndex = static_cast<int32_t>( i + 3 );
+                order.secondaryIndex = static_cast<int32_t>( i + 4 );
+                order.count = static_cast<uint32_t>( i + 5 );
+                order.count2 = static_cast<uint32_t>( i + 6 );
+                order.pathShown = ( i % 2 == 0 );
+                order.payload = { static_cast<uint8_t>( i ), 0xAB, 0xCD };
+                order.destinationObjectType = MP2::OBJ_MONSTER;
+                order.destinationObjectOwner = ( i % 2 == 0 ) ? PlayerColor::BLUE : PlayerColor::NONE;
+                order.path.push_back( Route::Step( static_cast<int32_t>( i + 200 ), static_cast<int32_t>( i + 201 ), Direction::TOP,
+                                                   static_cast<uint32_t>( i + 7 ) ) );
+                wireOrders.orders.push_back( std::move( order ) );
+            }
 
             const std::vector<uint8_t> wireBytes = serializeTurnOrders( wireOrders );
             TurnOrders decoded;
@@ -675,7 +700,77 @@ bool Game::RunStateHashSelfTest( const std::string & mapPath )
 
     std::cout << "resolution marketplace decision: " << ( marketplaceDecisionOk ? "PASS" : "FAIL" ) << '\n';
 
-    return roundTripOk && repeatRunOk && collectionNoMutation && actionOrderOk && orderSerializationOk && decisionOrderOk && marketplaceDecisionOk;
+    bool customDecisionsOk = false;
+    if ( collectionNoMutation ) {
+        Heroes * decisionHero = currentWorld.GetHeroes( collectedHeroId );
+        if ( decisionHero != nullptr ) {
+            TurnResolutionResult customResult;
+
+            std::vector<DecisionOrder> joinDecisions;
+            DecisionOrder join;
+            join.type = DecisionType::ButtonChoice;
+            join.value = Dialog::YES;
+            joinDecisions.push_back( join );
+
+            bool joinOk = false;
+            bool goldOrExpOk = false;
+            bool recruitOk = false;
+            bool arenaOk = false;
+            bool levelUpOk = false;
+
+            {
+                const ResolutionDecisionScope scope( customResult, &joinDecisions );
+                joinOk = ( Dialog::ArmyJoinWithCost( Troop( Monster( Monster::PEASANT ), 10 ), 10, 100 ) == Dialog::YES );
+            }
+            {
+                std::vector<DecisionOrder> goldDecisions;
+                DecisionOrder gold;
+                gold.type = DecisionType::ButtonChoice;
+                gold.value = Dialog::YES;
+                goldDecisions.push_back( gold );
+                const ResolutionDecisionScope scope( customResult, &goldDecisions );
+                goldOrExpOk = Dialog::SelectGoldOrExp( "test", "test", 100, 100, *decisionHero );
+            }
+            {
+                std::vector<DecisionOrder> recruitDecisions;
+                DecisionOrder recruit;
+                recruit.type = DecisionType::RecruitMonster;
+                recruit.objectIndex = Monster::PEASANT;
+                recruit.count = 5;
+                recruitDecisions.push_back( recruit );
+                const ResolutionDecisionScope scope( customResult, &recruitDecisions );
+                const Troop recruited = Dialog::RecruitMonster( Monster( Monster::PEASANT ), 10, false, 0 );
+                recruitOk = ( recruited.GetCount() == 5 ) && ( recruited.GetID() == Monster::PEASANT );
+            }
+            {
+                std::vector<DecisionOrder> arenaDecisions;
+                DecisionOrder arena;
+                arena.type = DecisionType::IntegerChoice;
+                arena.value = Skill::Primary::DEFENSE;
+                arena.accepted = true;
+                arenaDecisions.push_back( arena );
+                const ResolutionDecisionScope scope( customResult, &arenaDecisions );
+                arenaOk = ( Dialog::SelectSkillFromArena() == Skill::Primary::DEFENSE );
+            }
+            {
+                std::vector<DecisionOrder> levelUpDecisions;
+                DecisionOrder levelUp;
+                levelUp.type = DecisionType::IntegerChoice;
+                levelUp.value = Skill::Secondary::WISDOM;
+                levelUp.accepted = true;
+                levelUpDecisions.push_back( levelUp );
+                const ResolutionDecisionScope scope( customResult, &levelUpDecisions );
+                levelUpOk = ( Dialog::LevelUpSelectSkill( "test", Skill::Primary::ATTACK, Skill::Secondary(), Skill::Secondary(), *decisionHero )
+                              == Skill::Secondary::WISDOM );
+            }
+
+            customDecisionsOk = joinOk && goldOrExpOk && recruitOk && arenaOk && levelUpOk && ( customResult.decisions.size() == 5 );
+        }
+    }
+    std::cout << "resolution custom decisions: " << ( customDecisionsOk ? "PASS" : "FAIL" ) << '\n';
+
+    return roundTripOk && repeatRunOk && collectionNoMutation && actionOrderOk && orderSerializationOk && decisionOrderOk && marketplaceDecisionOk
+           && customDecisionsOk;
 }
 
 std::string Game::GetSaveFileBaseName()
@@ -986,6 +1081,56 @@ bool Game::RunSimultaneousTurnsSelfTest( const std::string & mapPath )
         }
     }
 
+    // Destination object/owner changed between collection and resolution
+    // (same check covers a mine taken or monster killed by player 0).
+    if ( !loadFreshState() ) {
+        return false;
+    }
+
+    const int32_t changedRunStart = findOpenHorizontalRun();
+    if ( changedRunStart < 0 ) {
+        std::cerr << "Failed to find an open run for the blocked destination test." << std::endl;
+        return false;
+    }
+
+    Heroes * changedHero0 = findHeroForColor( getHumanColors()[0] );
+    Heroes * changedHero1 = findHeroForColor( getHumanColors()[1] );
+    if ( changedHero0 == nullptr || changedHero1 == nullptr ) {
+        std::cerr << "Failed to find heroes for the blocked destination test." << std::endl;
+        return false;
+    }
+
+    relocateHeroesToOpenRun( *changedHero0, *changedHero1, changedRunStart );
+
+    TurnOrders changedOrders;
+    changedOrders.color = changedHero0->GetColor();
+    const int32_t changedDestination = changedRunStart + 2;
+    if ( !collectHeroMoveOrder( changedOrders, *changedHero0, changedDestination ) ) {
+        std::cerr << "Failed to collect changed destination order." << std::endl;
+        return false;
+    }
+
+    PlayerOrder * changedOrder = changedOrders.findHeroMove( changedHero0->GetID() );
+    if ( changedOrder == nullptr || changedOrder->path.size() < 2 ) {
+        std::cerr << "Changed destination order has no multi-step path." << std::endl;
+        return false;
+    }
+
+    const PlayerColor originalDestinationOwner = changedOrder->destinationObjectOwner;
+    changedOrder->destinationObjectOwner = ( originalDestinationOwner == PlayerColor::NONE ? PlayerColor::BLUE : PlayerColor::NONE );
+
+    TurnResolutionResult changedResult;
+    const fheroes2::GameMode changedMode = Game::ResolveTurnOrders( changedOrders, changedResult, false );
+    const bool changedBlocked = changedResult.isPathBlocked( changedHero0->GetID() );
+    const bool changedStoppedEarly = changedHero0->isActive() && changedHero0->GetIndex() == changedRunStart + 1;
+
+    std::cout << "blocked-path (destination changed): " << ( ( changedMode == fheroes2::GameMode::CANCEL ) && changedBlocked && changedStoppedEarly ? "PASS" : "FAIL" )
+              << " (stopped=" << changedHero0->GetIndex() << ", reported=" << changedBlocked << ")\n";
+
+    if ( changedMode != fheroes2::GameMode::CANCEL || !changedBlocked || !changedStoppedEarly ) {
+        return false;
+    }
+
     // ---------------------------------------------------------------------
     // Scripted multi-turn run: several consecutive simultaneous turns with
     // both players submitting and resolving a move order each turn.
@@ -1208,5 +1353,147 @@ bool Game::RunSimultaneousTurnsSelfTest( const std::string & mapPath )
 
     std::cout << "hero army state order (serialize + restore + replay): " << ( armyReplayOk ? "PASS" : "FAIL" ) << '\n';
 
-    return armyReplayOk;
+    if ( !armyReplayOk ) {
+        return false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Hero artifacts state order test.
+    // ---------------------------------------------------------------------
+    Heroes * artifactsHero = nullptr;
+    for ( const PlayerColor color : managementColors ) {
+        for ( Heroes * hero : currentWorld.GetKingdom( color ).GetHeroes() ) {
+            if ( hero != nullptr && hero->isActive() ) {
+                artifactsHero = hero;
+                break;
+            }
+        }
+        if ( artifactsHero != nullptr ) {
+            break;
+        }
+    }
+
+    if ( artifactsHero == nullptr ) {
+        std::cerr << "No hero available for the artifact order test." << std::endl;
+        return false;
+    }
+
+    const std::vector<uint8_t> preArtifactsState = Game::SerializeWorldState();
+    const int newArtifactId = ( artifactsHero->GetBagArtifacts()[0].GetID() == Artifact::GAMBLER_LUCKY_COIN ) ? Artifact::ULTIMATE_SWORD
+                                                                                                               : Artifact::GAMBLER_LUCKY_COIN;
+    artifactsHero->GetBagArtifacts()[0] = Artifact( newArtifactId );
+
+    TurnOrders artifactOrders;
+    artifactOrders.color = artifactsHero->GetColor();
+    setActiveOrderCollection( &artifactOrders );
+    recordHeroArtifactsStateOrder( *artifactsHero );
+    setActiveOrderCollection( nullptr );
+
+    const uint64_t postArtifactsHash = Game::HashWorldState();
+
+    TurnResolutionResult artifactsResult;
+    const bool artifactsRestored = Game::DeserializeWorldState( preArtifactsState );
+    const fheroes2::GameMode artifactsMode = Game::ResolveTurnOrders( artifactOrders, artifactsResult, false );
+    const bool artifactsReplayOk = artifactsRestored && ( artifactsMode == fheroes2::GameMode::CANCEL ) && ( Game::HashWorldState() == postArtifactsHash );
+
+    std::cout << "hero artifacts state order (serialize + restore + replay): " << ( artifactsReplayOk ? "PASS" : "FAIL" ) << '\n';
+
+    if ( !artifactsReplayOk ) {
+        return false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Hero dismiss order test.
+    // ---------------------------------------------------------------------
+    Heroes * dismissHero = nullptr;
+    for ( const PlayerColor color : managementColors ) {
+        for ( Heroes * hero : currentWorld.GetKingdom( color ).GetHeroes() ) {
+            if ( hero != nullptr && hero->isActive() ) {
+                dismissHero = hero;
+                break;
+            }
+        }
+        if ( dismissHero != nullptr ) {
+            break;
+        }
+    }
+
+    if ( dismissHero == nullptr ) {
+        std::cerr << "No hero available for the dismiss order test." << std::endl;
+        return false;
+    }
+
+    const int32_t dismissHeroId = dismissHero->GetID();
+    const std::vector<uint8_t> preDismissState = Game::SerializeWorldState();
+
+    TurnOrders dismissOrders;
+    dismissOrders.color = dismissHero->GetColor();
+    resetHarnessRandom();
+    setActiveOrderCollection( &dismissOrders );
+    dismissHero->Dismiss( 0 );
+    setActiveOrderCollection( nullptr );
+
+    const bool dismissRecorded = !dismissOrders.empty();
+    const uint64_t postDismissHash = Game::HashWorldState();
+
+    TurnResolutionResult dismissResult;
+    const bool dismissRestored = Game::DeserializeWorldState( preDismissState );
+    resetHarnessRandom();
+    const fheroes2::GameMode dismissMode = Game::ResolveTurnOrders( dismissOrders, dismissResult, false );
+    const Heroes * dismissedHeroAfter = currentWorld.GetHeroes( dismissHeroId );
+    const bool dismissReplayOk = dismissRecorded && dismissRestored && ( dismissMode == fheroes2::GameMode::CANCEL )
+                                 && ( Game::HashWorldState() == postDismissHash ) && ( dismissedHeroAfter != nullptr ) && !dismissedHeroAfter->isActive();
+
+    std::cout << "hero dismiss order (record + restore + replay): " << ( dismissReplayOk ? "PASS" : "FAIL" ) << '\n';
+
+    if ( !dismissReplayOk ) {
+        return false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Dig artifact order test (headless action execution).
+    // ---------------------------------------------------------------------
+    if ( !loadFreshState() ) {
+        return false;
+    }
+
+    Heroes * digHero = findHeroForColor( getHumanColors()[0] );
+    if ( digHero == nullptr ) {
+        std::cerr << "No hero available for the dig order test." << std::endl;
+        return false;
+    }
+
+    int32_t digTileIndex = -1;
+    for ( size_t index = 0; index < currentWorld.getSize(); ++index ) {
+        const int32_t tileIndex = static_cast<int32_t>( index );
+        if ( isSafeTile( tileIndex ) && currentWorld.getTile( tileIndex ).isSuitableForUltimateArtifact() ) {
+            digTileIndex = tileIndex;
+            break;
+        }
+    }
+
+    if ( digTileIndex < 0 ) {
+        std::cerr << "No suitable tile found for the dig order test." << std::endl;
+        return false;
+    }
+
+    digHero->GetPath().Reset();
+    digHero->Move2Dest( digTileIndex );
+
+    TurnOrders digOrders;
+    digOrders.color = digHero->GetColor();
+    if ( !collectHeroActionOrder( digOrders, *digHero, OrderType::DigArtifact, digTileIndex ) ) {
+        std::cerr << "Failed to collect dig order." << std::endl;
+        return false;
+    }
+
+    const uint64_t preDigHash = Game::HashWorldState();
+    TurnResolutionResult digResult;
+    const fheroes2::GameMode digMode = Game::ResolveTurnOrders( digOrders, digResult, false );
+    const bool digOk = ( digMode != fheroes2::GameMode::QUIT_GAME ) && ( digHero->GetMovePoints() == 0 )
+                       && ( Game::HashWorldState() != preDigHash );
+
+    std::cout << "hero dig artifact order (headless): " << ( digOk ? "PASS" : "FAIL" ) << '\n';
+
+    return digOk;
 }
