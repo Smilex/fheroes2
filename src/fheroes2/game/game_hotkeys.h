@@ -188,6 +188,8 @@ namespace Game
         ARMY_DISMISS,
         ARMY_SWAP,
 
+        WORLD_NETWORK_CHEATS,
+
         // WARNING! Put all new event only above this line. No adding in between.
         NO_EVENT,
     };

@@ -41,6 +41,9 @@ namespace Game
 
     bool parseNetworkCheat( const std::string & name, NetworkCheat & cheat );
     bool applyNetworkCheat( NetworkCheat cheat, const std::vector<PlayerColor> & humanColors );
+    // Opens the host-only multiplayer cheat menu. Returns true when a cheat was applied
+    // and synchronized to clients.
+    bool showNetworkCheatMenu();
 
     struct NetworkLaunchOptions
     {

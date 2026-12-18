@@ -543,6 +543,57 @@ bool Game::applyNetworkCheat( const NetworkCheat cheat, const std::vector<Player
     }
 }
 
+bool Game::showNetworkCheatMenu()
+{
+    if ( !Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
+        fheroes2::showStandardTextMessage( _( "Multiplayer Cheats" ), _( "Multiplayer cheats are only available in network games." ), Dialog::OK );
+        return false;
+    }
+    if ( !Game::isNetworkHost() ) {
+        fheroes2::showStandardTextMessage( _( "Multiplayer Cheats" ), _( "Only the host can use multiplayer cheats." ), Dialog::OK );
+        return false;
+    }
+
+    Network::HostGameSession * session = Game::activeNetworkHostSession();
+    if ( session == nullptr ) {
+        return false;
+    }
+
+    std::vector<const char *> texts{ fheroes2::getSupportedText( gettext_noop( "EXPLORE ALL FOG" ), fheroes2::FontType::buttonReleasedWhite() ),
+                                     fheroes2::getSupportedText( gettext_noop( "CANCEL" ), fheroes2::FontType::buttonReleasedWhite() ) };
+    fheroes2::ButtonGroup buttons( texts );
+
+    const int32_t titleHeight = 44;
+    fheroes2::StandardWindow background( buttons, false, titleHeight );
+
+    const fheroes2::Rect roi = background.activeArea();
+    const fheroes2::Text title( _( "Multiplayer Cheats" ), fheroes2::FontType::normalYellow() );
+    title.draw( roi.x, roi.y + 10, roi.width, fheroes2::Display::instance() );
+
+    background.renderSymmetricButtons( buttons, titleHeight, false );
+    fheroes2::validateFadeInAndRender();
+
+    LocalEvent & le = LocalEvent::Get();
+    while ( le.HandleEvents() ) {
+        buttons.drawOnState( le );
+
+        if ( le.MouseClickLeft( buttons.button( 0 ).area() ) ) {
+            if ( !Game::applyNetworkCheat( NetworkCheat::ExploreAllFog, session->humanColors() ) || !session->syncWorldState() ) {
+                fheroes2::showStandardTextMessage( _( "Multiplayer Cheats" ), _( "Unable to apply or synchronize the cheat." ), Dialog::OK );
+                return false;
+            }
+            return true;
+        }
+
+        if ( le.MouseClickLeft( buttons.button( 1 ).area() ) || HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_CANCEL )
+             || HotKeyPressEvent( Game::HotKeyEvent::WORLD_NETWORK_CHEATS ) ) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
 bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunchOptions & options )
 {
     NetworkLaunchOptions parsed;

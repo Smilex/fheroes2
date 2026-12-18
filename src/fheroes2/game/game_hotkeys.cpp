@@ -287,6 +287,9 @@ namespace
             = { Game::HotKeyCategory::WORLD_MAP, gettext_noop( "hotkey|transfer control to ai" ), fheroes2::Key::KEY_F8 };
 #endif
 
+        hotKeyEventInfo[hotKeyEventToInt( Game::HotKeyEvent::WORLD_NETWORK_CHEATS )]
+            = { Game::HotKeyCategory::WORLD_MAP, gettext_noop( "hotkey|multiplayer cheat menu" ), fheroes2::Key::KEY_F9 };
+
         hotKeyEventInfo[hotKeyEventToInt( Game::HotKeyEvent::BATTLE_RETREAT )]
             = { Game::HotKeyCategory::BATTLE, gettext_noop( "hotkey|retreat from battle" ), fheroes2::Key::KEY_R };
         hotKeyEventInfo[hotKeyEventToInt( Game::HotKeyEvent::BATTLE_SURRENDER )]

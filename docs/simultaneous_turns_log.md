@@ -1131,3 +1131,27 @@ no source edits before Step 0 map; no commits on master.
   and map terrain) before testing movement synchronization.
 - Verification: default Make build 58 passed, 0 failed; GNS-enabled CMake build
   60 passed, 0 failed.
+
+## F9 multiplayer cheat menu
+
+- Added the `WORLD_NETWORK_CHEATS` hotkey bound to **F9** in the WORLD_MAP
+  category (`hotkey|multiplayer cheat menu`).
+- F9 opens a centered `Multiplayer Cheats` menu with `EXPLORE ALL FOG` and
+  `CANCEL` buttons:
+  - host selection applies the cheat to the authoritative world and broadcasts
+    the updated world state to clients/spectators,
+  - closing with Cancel, Escape, or F9 leaves the world unchanged,
+  - non-network games and clients get an explanatory message instead of
+    applying a cheat.
+- Clients now pump `ClientGameSession::process()` during adventure-map order
+  collection. When a host world-state update arrives mid-turn (for example from
+  the cheat menu), clients rebuild local fog directions and refresh the
+  adventure map/UI immediately so the revealed fog is visible without ending
+  the turn.
+- The existing `--network-cheat explore-fog` CLI flag remains available for
+  automated launches, but F9 is now the normal in-game entry point.
+- Interactive verification: host pressed F9, opened the cheat menu, selected
+  `EXPLORE ALL FOG`, and the updated map reached the connected client during
+  the same order-collection turn.
+- Verification: default Make build 58 passed, 0 failed; GNS-enabled CMake build
+  60 passed, 0 failed.

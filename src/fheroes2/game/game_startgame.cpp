@@ -1620,6 +1620,35 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
         }
 #endif
 
+        if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) && Game::isNetworkClient() ) {
+            Network::ClientGameSession * networkSession = Game::activeNetworkClientSession();
+            if ( networkSession == nullptr || !networkSession->isJoined() ) {
+                _activeOrders = nullptr;
+                _ordersAreDeferred = false;
+                setActiveOrderCollection( nullptr );
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+
+            const uint32_t updatesBefore = networkSession->worldStateUpdates();
+            networkSession->process();
+            if ( networkSession->worldStateUpdates() != updatesBefore ) {
+                // The host applied an authoritative update (for example a cheat)
+                // while this client was collecting orders. Rebuild local view state.
+                Settings::Get().SetCurrentColor( networkSession->localColor() );
+                Interface::GameArea::updateMapFogDirections();
+                reset();
+                _activeOrders = &orders;
+                _ordersAreDeferred = isOrderCollectionOnly;
+                setActiveOrderCollection( isOrderCollectionOnly ? &orders : nullptr );
+                ResetFocus( GameFocus::HEROES, false );
+                _radar.SetHide( false );
+                _statusPanel.Reset();
+                _gameArea.SetUpdateCursor();
+                redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                validateFadeInAndRender();
+            }
+        }
+
         // Pending timer events
         _statusPanel.TimerEventProcessing();
 
@@ -1685,6 +1714,13 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 }
                 else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_VIEW_WORLD ) ) {
                     EventViewWorld();
+                }
+                else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_NETWORK_CHEATS ) ) {
+                    if ( Game::showNetworkCheatMenu() ) {
+                        Interface::GameArea::updateMapFogDirections();
+                        redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                        validateFadeInAndRender();
+                    }
                 }
                 else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_TOGGLE_CONTROL_PANEL ) ) {
                     EventSwitchShowControlPanel();
