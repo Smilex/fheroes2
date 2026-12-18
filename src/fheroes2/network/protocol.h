@@ -27,7 +27,7 @@
 namespace Network
 {
     constexpr uint32_t protocolMagic = 0x46484E57U; // "FHNW"
-    constexpr uint16_t protocolVersion = 1;
+    constexpr uint16_t protocolVersion = 2;
     constexpr uint32_t maxProtocolPayloadSize = 16U * 1024U * 1024U;
     constexpr size_t maxProtocolStringSize = 256;
 
@@ -56,12 +56,14 @@ namespace Network
     {
         std::string mapId;
         std::string playerName;
+        bool spectator{ false };
     };
 
     struct WelcomeMessage
     {
         std::string mapId;
         uint32_t playerSlot{ 0 };
+        bool spectator{ false };
     };
 
     struct RejectMessage

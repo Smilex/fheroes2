@@ -55,6 +55,7 @@ namespace Network
         PlayerColor localColor() const;
         std::vector<PlayerColor> humanColors() const;
         std::vector<PeerId> joinedPeers() const;
+        std::vector<PeerId> spectatorPeers() const;
         bool allPlayersJoined() const;
 
         bool syncWorldState();
@@ -76,6 +77,7 @@ namespace Network
         std::vector<PlayerColor> _humanColors;
         PlayerColor _localColor{ PlayerColor::NONE };
         std::map<PeerId, PlayerColor> _peerColors;
+        std::vector<PeerId> _spectatorPeers;
         std::map<PlayerColor, TurnOrders> _remoteOrders;
         TurnOrders _localOrders;
         bool _hasLocalOrders{ false };
@@ -91,7 +93,7 @@ namespace Network
     {
     public:
         ClientGameSession( Transport & transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors,
-                           bool enableSpectatorPlayback = false, bool showSpectatorInterface = false );
+                           bool enableSpectatorPlayback = false, bool showSpectatorInterface = false, bool spectator = false );
         ~ClientGameSession();
 
         ClientGameSession( const ClientGameSession & ) = delete;
@@ -103,6 +105,7 @@ namespace Network
 
         bool isJoined() const;
         bool isRejected() const;
+        bool isSpectator() const;
         bool isWorldSynced() const;
         uint32_t worldStateUpdates() const;
         PlayerColor localColor() const;
@@ -122,6 +125,7 @@ namespace Network
         std::vector<PlayerColor> _humanColors;
         PlayerColor _localColor{ PlayerColor::NONE };
         uint32_t _playerSlot{ 0 };
+        bool _spectator{ false };
         bool _joined{ false };
         bool _worldSynced{ false };
         uint32_t _worldStateUpdates{ 0 };

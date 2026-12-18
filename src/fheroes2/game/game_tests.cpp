@@ -2510,18 +2510,21 @@ return false;
         Network::HelloMessage hello;
         hello.mapId = "map-A";
         hello.playerName = "Alice";
+        hello.spectator = true;
         Network::HelloMessage helloOut;
-        if ( !Network::deserializeHello( Network::serializeHello( hello ), helloOut ) || helloOut.mapId != hello.mapId || helloOut.playerName != hello.playerName ) {
-return false;
+        if ( !Network::deserializeHello( Network::serializeHello( hello ), helloOut ) || helloOut.mapId != hello.mapId
+             || helloOut.playerName != hello.playerName || helloOut.spectator != hello.spectator ) {
+            return false;
         }
 
         Network::WelcomeMessage welcome;
         welcome.mapId = "map-A";
         welcome.playerSlot = 3;
+        welcome.spectator = true;
         Network::WelcomeMessage welcomeOut;
         if ( !Network::deserializeWelcome( Network::serializeWelcome( welcome ), welcomeOut ) || welcomeOut.mapId != welcome.mapId
-             || welcomeOut.playerSlot != welcome.playerSlot ) {
-return false;
+             || welcomeOut.playerSlot != welcome.playerSlot || welcomeOut.spectator != welcome.spectator ) {
+            return false;
         }
 
         Network::RejectMessage reject;
@@ -3145,41 +3148,46 @@ return false;
         Network::LoopbackNetwork network;
         auto hostTransport = network.createTransport();
         auto clientTransport = network.createTransport();
+        auto spectatorTransport = network.createTransport();
         auto badTransport = network.createTransport();
-        if ( !hostTransport || !clientTransport || !badTransport ) {
+        if ( !hostTransport || !clientTransport || !spectatorTransport || !badTransport ) {
             return false;
         }
 
         Network::HostGameSession host( *hostTransport, "test-map", humanColors );
         Network::ClientGameSession client( *clientTransport, "test-map", "Alice", humanColors, true, false );
+        Network::ClientGameSession spectator( *spectatorTransport, "test-map", "Watcher", humanColors, false, false, true );
         Network::ClientGameSession badClient( *badTransport, "wrong-map", "Bob", humanColors );
 
         const Network::Endpoint endpoint{ "127.0.0.1", 24680 };
-        if ( !host.start( endpoint ) || !client.connect( endpoint ) || !badClient.connect( endpoint ) ) {
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) || !spectator.connect( endpoint ) || !badClient.connect( endpoint ) ) {
             return false;
         }
 
         for ( int i = 0; i < 12; ++i ) {
             host.process();
             client.process();
+            spectator.process();
             badClient.process();
-            if ( host.allPlayersJoined() && client.isJoined() && badClient.isRejected() ) {
+            if ( host.allPlayersJoined() && client.isJoined() && spectator.isJoined() && badClient.isRejected() ) {
                 break;
             }
         }
 
-        if ( !host.allPlayersJoined() || !client.isJoined() || !badClient.isRejected() || host.joinedPeers().size() != 1
-             || host.localColor() != humanColors[0] || client.localColor() != humanColors[1] || client.playerSlot() != 1 ) {
+        if ( !host.allPlayersJoined() || !client.isJoined() || !spectator.isJoined() || !badClient.isRejected() || host.joinedPeers().size() != 1
+             || host.spectatorPeers().size() != 1 || host.localColor() != humanColors[0] || client.localColor() != humanColors[1]
+             || client.playerSlot() != 1 || !spectator.isSpectator() || spectator.localColor() != PlayerColor::NONE ) {
             return false;
         }
 
         if ( !host.syncWorldState() ) {
             return false;
         }
-        for ( int i = 0; i < 4 && client.worldStateUpdates() == 0; ++i ) {
+        for ( int i = 0; i < 4 && ( client.worldStateUpdates() == 0 || spectator.worldStateUpdates() == 0 ); ++i ) {
             client.process();
+            spectator.process();
         }
-        if ( !client.isWorldSynced() || client.worldStateUpdates() != 1 ) {
+        if ( !client.isWorldSynced() || client.worldStateUpdates() != 1 || !spectator.isWorldSynced() || spectator.worldStateUpdates() != 1 ) {
             return false;
         }
 
@@ -3201,6 +3209,10 @@ return false;
         TurnOrders clientOrders;
         clientOrders.color = humanColors[1];
         if ( !collectHeroActionOrder( clientOrders, *clientHero, OrderType::ToggleSleep ) ) {
+            return false;
+        }
+
+        if ( spectator.submitOrders( clientOrders ) ) {
             return false;
         }
 
@@ -3226,17 +3238,23 @@ return false;
         }
 
         const uint32_t updatesBeforeTurnEnd = client.worldStateUpdates();
+        const uint32_t spectatorUpdatesBeforeTurnEnd = spectator.worldStateUpdates();
         std::vector<TurnResolutionResult> clientResults;
+        std::vector<TurnResolutionResult> spectatorResults;
         for ( int i = 0; i < 8; ++i ) {
             client.process();
+            spectator.process();
             std::vector<TurnResolutionResult> received = client.takeResolutionResults();
             clientResults.insert( clientResults.end(), received.begin(), received.end() );
-            if ( clientResults.size() >= 2 && client.worldStateUpdates() > updatesBeforeTurnEnd ) {
+            received = spectator.takeResolutionResults();
+            spectatorResults.insert( spectatorResults.end(), received.begin(), received.end() );
+            if ( clientResults.size() >= 2 && spectatorResults.size() >= 2 && client.worldStateUpdates() > updatesBeforeTurnEnd
+                 && spectator.worldStateUpdates() > spectatorUpdatesBeforeTurnEnd ) {
                 break;
             }
         }
 
-        if ( clientResults.size() != 2 || client.worldStateUpdates() != 2 ) {
+        if ( clientResults.size() != 2 || spectatorResults.size() != 2 || client.worldStateUpdates() != 2 || spectator.worldStateUpdates() != 2 ) {
             return false;
         }
 
@@ -3276,16 +3294,22 @@ return false;
         }
 
         std::vector<Battle::TraceEvent> clientBattleEvents;
+        std::vector<Battle::TraceEvent> spectatorBattleEvents;
         for ( int i = 0; i < 8; ++i ) {
             client.process();
+            spectator.process();
             std::vector<Battle::TraceEvent> received = client.takeBattleEvents();
             clientBattleEvents.insert( clientBattleEvents.end(), received.begin(), received.end() );
-            if ( clientBattleEvents.size() >= 3 ) {
+            received = spectator.takeBattleEvents();
+            spectatorBattleEvents.insert( spectatorBattleEvents.end(), received.begin(), received.end() );
+            if ( clientBattleEvents.size() >= 3 && spectatorBattleEvents.size() >= 3 ) {
                 break;
             }
         }
 
-        if ( clientBattleEvents.size() < 3 || clientBattleEvents.front().type != Battle::TraceEventType::Setup
+        if ( spectatorBattleEvents.size() < 3 || spectatorBattleEvents.front().type != Battle::TraceEventType::Setup
+             || spectatorBattleEvents.back().type != Battle::TraceEventType::Result || clientBattleEvents.size() < 3
+             || clientBattleEvents.front().type != Battle::TraceEventType::Setup
              || clientBattleEvents.back().type != Battle::TraceEventType::Result || clientBattleEvents.front().battleSeed == 0 ) {
             return false;
         }
@@ -3307,14 +3331,16 @@ return false;
             return false;
         }
 
-        const Network::BattleSpectatorStream * spectator = client.spectatorStream();
-        if ( spectator == nullptr || !spectator->isFinished() || !spectator->hasResult() || spectator->receivedEntryCount() == 0
-             || spectator->result().attacker != battleResult.attacker || spectator->result().defender != battleResult.defender
-             || spectator->simulatedResult().attacker != battleResult.attacker || spectator->simulatedResult().defender != battleResult.defender ) {
+        const Network::BattleSpectatorStream * spectatorStream = client.spectatorStream();
+        if ( spectatorStream == nullptr || !spectatorStream->isFinished() || !spectatorStream->hasResult() || spectatorStream->receivedEntryCount() == 0
+             || spectatorStream->result().attacker != battleResult.attacker || spectatorStream->result().defender != battleResult.defender
+             || spectatorStream->simulatedResult().attacker != battleResult.attacker
+             || spectatorStream->simulatedResult().defender != battleResult.defender ) {
             return false;
         }
 
         client.shutdown();
+        spectator.shutdown();
         badClient.shutdown();
         host.shutdown();
         return true;

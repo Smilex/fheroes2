@@ -46,6 +46,7 @@ namespace Network
         ProtocolMessage message;
         std::string text;
         uint32_t playerSlot{ 0 };
+        bool spectator{ false };
         int reason{ 0 };
     };
 
@@ -76,6 +77,7 @@ namespace Network
         struct PeerState
         {
             bool joined{ false };
+            bool spectator{ false };
             std::string playerName;
             uint32_t slot{ 0 };
         };
@@ -96,7 +98,7 @@ namespace Network
     class ClientSession final
     {
     public:
-        ClientSession( Transport & transport, std::string mapId, std::string playerName );
+        ClientSession( Transport & transport, std::string mapId, std::string playerName, bool spectator = false );
         ~ClientSession();
 
         ClientSession( const ClientSession & ) = delete;
@@ -111,6 +113,7 @@ namespace Network
 
         bool isJoined() const;
         bool isRejected() const;
+        bool isSpectator() const;
         PeerId hostPeer() const;
         uint32_t playerSlot() const;
         std::vector<SessionEvent> takeEvents();
@@ -126,6 +129,7 @@ namespace Network
         PeerId _hostPeer{ INVALID_PEER_ID };
         uint32_t _nextSequence{ 1 };
         uint32_t _playerSlot{ 0 };
+        bool _spectator{ false };
         bool _joined{ false };
         bool _rejected{ false };
         bool _connecting{ false };

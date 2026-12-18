@@ -157,6 +157,7 @@ namespace Network
         if ( !writeString( out, message.mapId ) || !writeString( out, message.playerName ) ) {
             return {};
         }
+        out.push_back( message.spectator ? 1 : 0 );
         return out;
     }
 
@@ -164,7 +165,12 @@ namespace Network
     {
         size_t offset = 0;
         HelloMessage decoded;
-        if ( !readString( data, offset, decoded.mapId ) || !readString( data, offset, decoded.playerName ) || offset != data.size() ) {
+        if ( !readString( data, offset, decoded.mapId ) || !readString( data, offset, decoded.playerName ) || offset >= data.size() || data[offset] > 1 ) {
+            return false;
+        }
+        decoded.spectator = ( data[offset] != 0 );
+        ++offset;
+        if ( offset != data.size() ) {
             return false;
         }
         message = std::move( decoded );
@@ -178,6 +184,7 @@ namespace Network
             return {};
         }
         writeU32( out, message.playerSlot );
+        out.push_back( message.spectator ? 1 : 0 );
         return out;
     }
 
@@ -189,6 +196,11 @@ namespace Network
             return false;
         }
         offset += 4;
+        if ( offset >= data.size() || data[offset] > 1 ) {
+            return false;
+        }
+        decoded.spectator = ( data[offset] != 0 );
+        ++offset;
         if ( offset != data.size() ) {
             return false;
         }

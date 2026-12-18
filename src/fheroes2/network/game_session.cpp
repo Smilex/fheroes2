@@ -112,6 +112,11 @@ namespace Network
         return peers;
     }
 
+    std::vector<PeerId> HostGameSession::spectatorPeers() const
+    {
+        return _spectatorPeers;
+    }
+
     bool HostGameSession::allPlayersJoined() const
     {
         if ( _humanColors.empty() ) {
@@ -169,6 +174,13 @@ namespace Network
     {
         switch ( event.type ) {
         case SessionEventType::Joined: {
+            if ( event.spectator ) {
+                if ( std::find( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ) == _spectatorPeers.end() ) {
+                    _spectatorPeers.push_back( event.peer );
+                }
+                break;
+            }
+
             const PlayerColor color = colorForSlot( _humanColors, event.playerSlot );
             if ( color != PlayerColor::NONE ) {
                 _peerColors[event.peer] = color;
@@ -176,6 +188,7 @@ namespace Network
             break;
         }
         case SessionEventType::Disconnected: {
+            _spectatorPeers.erase( std::remove( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ), _spectatorPeers.end() );
             const auto iter = _peerColors.find( event.peer );
             if ( iter != _peerColors.end() ) {
                 _remoteOrders.erase( iter->second );
@@ -294,9 +307,10 @@ namespace Network
     }
 
     ClientGameSession::ClientGameSession( Transport & transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors,
-                                          const bool enableSpectatorPlayback, const bool showSpectatorInterface )
-        : _session( transport, std::move( mapId ), std::move( playerName ) )
+                                          const bool enableSpectatorPlayback, const bool showSpectatorInterface, const bool spectator )
+        : _session( transport, std::move( mapId ), std::move( playerName ), spectator )
         , _humanColors( normalizedHumanColors( std::move( humanColors ) ) )
+        , _spectator( spectator )
     {
         if ( enableSpectatorPlayback ) {
             _spectatorStream = std::make_unique<BattleSpectatorStream>( showSpectatorInterface );
@@ -327,6 +341,11 @@ namespace Network
         return _session.isRejected();
     }
 
+    bool ClientGameSession::isSpectator() const
+    {
+        return _spectator;
+    }
+
     bool ClientGameSession::isWorldSynced() const
     {
         return _worldSynced;
@@ -349,7 +368,7 @@ namespace Network
 
     bool ClientGameSession::submitOrders( const TurnOrders & orders )
     {
-        if ( !_joined || _localColor == PlayerColor::NONE || orders.color != _localColor ) {
+        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || orders.color != _localColor ) {
             return false;
         }
 
@@ -393,8 +412,15 @@ namespace Network
         switch ( event.type ) {
         case SessionEventType::Joined: {
             _playerSlot = event.playerSlot;
-            _localColor = colorForSlot( _humanColors, _playerSlot );
-            _joined = ( _localColor != PlayerColor::NONE );
+            _spectator = event.spectator;
+            if ( _spectator ) {
+                _localColor = PlayerColor::NONE;
+                _joined = true;
+            }
+            else {
+                _localColor = colorForSlot( _humanColors, _playerSlot );
+                _joined = ( _localColor != PlayerColor::NONE );
+            }
             break;
         }
         case SessionEventType::Disconnected:

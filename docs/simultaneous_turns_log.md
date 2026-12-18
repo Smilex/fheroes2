@@ -906,3 +906,25 @@ no source edits before Step 0 map; no commits on master.
   results match the host battle result.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 55 passed,
   0 failed, 0 filtered out.
+
+## Spectator role in the network handshake and game session
+
+- Protocol version bumped to 2; `Hello`/`Welcome` messages now carry a spectator
+  flag, validated symmetrically on both ends.
+- `SessionEvent` and `HostSession` peer state track spectator peers separately
+  from player slots:
+  - spectators do not consume player slots,
+  - `ClientSession` exposes `isSpectator()`,
+  - `HostGameSession` exposes `spectatorPeers()` and receives spectator
+    `Joined`/`Disconnected` events without assigning a player color.
+- `ClientGameSession` supports spectator-only connections:
+  - `isSpectator()` reports the role,
+  - spectators still receive world-state snapshots, turn resolution results and
+    live battle events,
+  - `submitOrders()` is rejected for spectators.
+- Extended `state.network.protocol_session` for spectator handshake fields and
+  `state.network.game_flow` with a joined spectator verifying world-state sync,
+  order rejection, resolution/world-state delivery, battle event delivery and
+  playable spectator stream consistency.
+- Verification: default Make build 55 passed, 0 failed; GNS-enabled CMake build
+  57 passed, 0 failed.

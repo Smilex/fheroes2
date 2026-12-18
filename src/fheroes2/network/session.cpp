@@ -187,11 +187,18 @@ namespace Network
 
             stateIter->second.joined = true;
             stateIter->second.playerName = hello.playerName;
-            stateIter->second.slot = _nextSlot++;
+            stateIter->second.spectator = hello.spectator;
+            if ( hello.spectator ) {
+                stateIter->second.slot = 0;
+            }
+            else {
+                stateIter->second.slot = _nextSlot++;
+            }
 
             WelcomeMessage welcome;
             welcome.mapId = _mapId;
             welcome.playerSlot = stateIter->second.slot;
+            welcome.spectator = hello.spectator;
             if ( !sendEnvelope( peer, MessageType::Welcome, serializeWelcome( welcome ), Channel::Control, SendMode::ReliableOrdered ) ) {
                 _peerStates.erase( peer );
                 _transport.disconnect( peer );
@@ -203,6 +210,7 @@ namespace Network
             event.peer = peer;
             event.text = hello.playerName;
             event.playerSlot = stateIter->second.slot;
+            event.spectator = hello.spectator;
             _events.push_back( std::move( event ) );
             return;
         }
@@ -247,10 +255,11 @@ namespace Network
         }
     }
 
-    ClientSession::ClientSession( Transport & transport, std::string mapId, std::string playerName )
+    ClientSession::ClientSession( Transport & transport, std::string mapId, std::string playerName, const bool spectator )
         : _transport( transport )
         , _mapId( std::move( mapId ) )
         , _playerName( std::move( playerName ) )
+        , _spectator( spectator )
     {}
 
     ClientSession::~ClientSession() = default;
@@ -306,6 +315,11 @@ namespace Network
     bool ClientSession::isRejected() const
     {
         return _rejected;
+    }
+
+    bool ClientSession::isSpectator() const
+    {
+        return _spectator;
     }
 
     PeerId ClientSession::hostPeer() const
@@ -364,6 +378,7 @@ namespace Network
                 HelloMessage hello;
                 hello.mapId = _mapId;
                 hello.playerName = _playerName;
+                hello.spectator = _spectator;
                 const std::vector<uint8_t> payload = serializeHello( hello );
                 if ( payload.empty() || !sendEnvelope( _hostPeer, MessageType::Hello, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
                     failHandshake( "failed to send hello" );
@@ -402,7 +417,7 @@ namespace Network
                     }
                     else if ( protocolMessage.type == MessageType::Welcome ) {
                         WelcomeMessage welcome;
-                        if ( !deserializeWelcome( protocolMessage.payload, welcome ) || welcome.mapId != _mapId ) {
+                        if ( !deserializeWelcome( protocolMessage.payload, welcome ) || welcome.mapId != _mapId || welcome.spectator != _spectator ) {
                             failHandshake( "invalid welcome message" );
                             break;
                         }
@@ -416,6 +431,7 @@ namespace Network
                         joinedEvent.peer = _hostPeer;
                         joinedEvent.text = _mapId;
                         joinedEvent.playerSlot = _playerSlot;
+                        joinedEvent.spectator = welcome.spectator;
                         _events.push_back( std::move( joinedEvent ) );
                     }
                     else {
