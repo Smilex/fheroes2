@@ -3374,6 +3374,81 @@ return false;
         return true;
     }
 
+    bool testNetworkCheatPersistence( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostLobby host( std::move( hostTransport ), "cheat-persist-map", "HostCheat", humanColors );
+        Network::ClientLobby client( std::move( clientTransport ), std::string(), "ClientCheat", std::vector<PlayerColor>() );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24684 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
+            client.process();
+        }
+        if ( !client.isReadyToStart() || client.localColor() != humanColors[1] ) {
+            return false;
+        }
+
+        // Activate the cheat after beginTurn() has captured the pre-turn snapshot.
+        // Resolution must restore the snapshot and then re-apply persistent cheats.
+        host.gameSession().beginTurn();
+        if ( !host.gameSession().applyCheat( Game::NetworkCheat::ExploreAllFog ) ) {
+            return false;
+        }
+
+        TurnOrders hostOrders;
+        hostOrders.color = humanColors[0];
+        TurnOrders clientOrders;
+        clientOrders.color = client.localColor();
+        if ( !host.gameSession().submitLocalOrders( hostOrders ) || !client.gameSession().submitOrders( clientOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.gameSession().allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.gameSession().allOrdersReady() ) {
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.gameSession().resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        for ( const PlayerColor color : humanColors ) {
+            for ( int32_t index = 0; index < static_cast<int32_t>( currentWorld.getSize() ); ++index ) {
+                if ( currentWorld.getTile( index ).isFog( color ) ) {
+                    return false;
+                }
+            }
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testNetworkLobby( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -4895,6 +4970,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
         { "state.network.cli_options", [&mapPath]() { return testNetworkCommandLineOptions( mapPath ); } },
         { "state.network.cheats", [&mapPath]() { return testNetworkCheats( mapPath ); } },
+        { "state.network.cheat_persistence", [&mapPath]() { return testNetworkCheatPersistence( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS

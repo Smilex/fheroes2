@@ -578,7 +578,7 @@ bool Game::showNetworkCheatMenu()
         buttons.drawOnState( le );
 
         if ( le.MouseClickLeft( buttons.button( 0 ).area() ) ) {
-            if ( !Game::applyNetworkCheat( NetworkCheat::ExploreAllFog, session->humanColors() ) || !session->syncWorldState() ) {
+            if ( !session->applyCheat( NetworkCheat::ExploreAllFog ) || !session->syncWorldState() ) {
                 fheroes2::showStandardTextMessage( _( "Multiplayer Cheats" ), _( "Unable to apply or synchronize the cheat." ), Dialog::OK );
                 return false;
             }

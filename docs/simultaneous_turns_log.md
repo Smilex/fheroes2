@@ -1155,3 +1155,20 @@ no source edits before Step 0 map; no commits on master.
   the same order-collection turn.
 - Verification: default Make build 58 passed, 0 failed; GNS-enabled CMake build
   60 passed, 0 failed.
+
+## Preserve runtime cheats across turn resolution
+
+- Fixed F9 explore-fog being undone when ending the turn: `HostGameSession`
+  takes a pre-turn world snapshot in `beginTurn()` and restores it in
+  `resolveTurn()` to discard temporary order-collection preview mutations. A
+  cheat activated after `beginTurn()` was lost during that restore.
+- `HostGameSession` now records persistent cheats via `applyCheat()` and
+  re-applies them immediately after restoring the pre-turn snapshot, keeping
+  the authoritative world, resolution path and broadcast snapshot cheated.
+- Added `state.network.cheat_persistence` verifying that fog stays cleared
+  after host turn resolution when the cheat was activated after `beginTurn()`.
+- Interactive verification with F9 during turn collection and movement clicks
+  on both host and client: both players reached Day 2 with the full map still
+  revealed and both movement results synchronized.
+- Verification: default Make build 59 passed, 0 failed; GNS-enabled CMake build
+  61 passed, 0 failed.

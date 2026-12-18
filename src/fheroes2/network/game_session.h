@@ -28,6 +28,7 @@
 
 #include "battle.h"
 #include "color.h"
+#include "game_network.h"
 #include "game_turn_orders.h"
 #include "session.h"
 #include "spectator_stream.h"
@@ -77,6 +78,10 @@ namespace Network
 
         bool resolveTurn( std::vector<TurnResolutionResult> & results, bool interactive = false, bool broadcastFinalState = true );
 
+        // Applies a host-authoritative cheat immediately and keeps it applied
+        // across the pre-turn snapshot restore done for turn resolution.
+        bool applyCheat( Game::NetworkCheat cheat );
+
         const Battle::TraceObserver & battleObserver() const;
 
     private:
@@ -95,6 +100,7 @@ namespace Network
         bool _hasLocalOrders{ false };
         std::vector<uint8_t> _turnStartState;
         uint64_t _battleSeed{ 0 };
+        std::vector<Game::NetworkCheat> _activeCheats;
         Battle::TraceObserver _battleObserver;
     };
 

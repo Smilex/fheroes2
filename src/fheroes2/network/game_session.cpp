@@ -279,6 +279,18 @@ namespace Network
         return !_humanColors.empty() && missingOrderColors().empty();
     }
 
+    bool HostGameSession::applyCheat( const Game::NetworkCheat cheat )
+    {
+        if ( !Game::applyNetworkCheat( cheat, _humanColors ) ) {
+            return false;
+        }
+
+        if ( std::find( _activeCheats.begin(), _activeCheats.end(), cheat ) == _activeCheats.end() ) {
+            _activeCheats.push_back( cheat );
+        }
+        return true;
+    }
+
     bool HostGameSession::resolveTurn( std::vector<TurnResolutionResult> & results, const bool interactive, const bool broadcastFinalState )
     {
         if ( !allOrdersReady() ) {
@@ -287,6 +299,14 @@ namespace Network
 
         if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState ) ) {
             return false;
+        }
+
+        // Re-apply host cheats that were activated after beginTurn() took the
+        // pre-turn snapshot, so resolution and the broadcast snapshot preserve them.
+        for ( const Game::NetworkCheat cheat : _activeCheats ) {
+            if ( !Game::applyNetworkCheat( cheat, _humanColors ) ) {
+                return false;
+            }
         }
 
         results.clear();
