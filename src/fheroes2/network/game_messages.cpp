@@ -1,0 +1,208 @@
+/***************************************************************************
+ *   fheroes2: https://github.com/ihhub/fheroes2                           *
+ *   Copyright (C) 2026                                                    *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+#include "game_messages.h"
+
+#include <cstdint>
+#include <vector>
+
+#include "serialize.h"
+
+namespace Network
+{
+    namespace
+    {
+        bool readCollectionSize( IStreamBase & stream, uint32_t & size )
+        {
+            size = stream.get32();
+            return !stream.fail() && size <= maxGameMessageCollectionSize;
+        }
+
+        bool readBytes( IStreamBase & stream, std::vector<uint8_t> & bytes )
+        {
+            const uint32_t size = stream.get32();
+            if ( stream.fail() || size > maxGameMessagePayloadSize ) {
+                return false;
+            }
+
+            bytes.resize( size );
+            for ( uint32_t i = 0; i < size; ++i ) {
+                stream >> bytes[i];
+            }
+            return !stream.fail();
+        }
+
+        void writeBytes( OStreamBase & stream, const std::vector<uint8_t> & bytes )
+        {
+            stream.put32( static_cast<uint32_t>( bytes.size() ) );
+            for ( const uint8_t byte : bytes ) {
+                stream << byte;
+            }
+        }
+    }
+
+    std::vector<uint8_t> serializeTurnOrdersPayload( const TurnOrders & orders )
+    {
+        return serializeTurnOrders( orders );
+    }
+
+    bool deserializeTurnOrdersPayload( const std::vector<uint8_t> & payload, TurnOrders & orders )
+    {
+        return deserializeTurnOrders( payload, orders );
+    }
+
+    std::vector<uint8_t> serializeResolutionResultPayload( const TurnResolutionResult & result )
+    {
+        if ( result.blockedHeroIds.size() > maxGameMessageCollectionSize || result.decisions.size() > maxGameMessageCollectionSize
+             || result.battles.size() > maxGameMessageCollectionSize ) {
+            return {};
+        }
+
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameResolutionResultFormatVersion;
+
+        stream.put32( static_cast<uint32_t>( result.blockedHeroIds.size() ) );
+        for ( const int32_t heroId : result.blockedHeroIds ) {
+            stream << heroId;
+        }
+
+        stream.put32( static_cast<uint32_t>( result.decisions.size() ) );
+        for ( const DecisionOrder & decision : result.decisions ) {
+            stream << static_cast<uint8_t>( decision.type ) << decision.value << decision.objectIndex << decision.secondaryIndex << decision.count
+                   << decision.count2 << static_cast<uint8_t>( decision.accepted ? 1U : 0U );
+            writeBytes( stream, decision.payload );
+        }
+
+        stream.put32( static_cast<uint32_t>( result.battles.size() ) );
+        for ( const ResolvedBattle & battle : result.battles ) {
+            const std::vector<uint8_t> traceBytes = Battle::serializeBattleTrace( battle.trace );
+            if ( traceBytes.empty() ) {
+                return {};
+            }
+
+            stream << battle.playerColor << static_cast<uint8_t>( battle.initiatingOrderType ) << battle.initiatingHeroId;
+            writeBytes( stream, traceBytes );
+            stream << battle.result.attacker << battle.result.defender << battle.result.attackerExperience << battle.result.defenderExperience
+                   << battle.result.numOfDeadUnitsForNecromancy;
+        }
+
+        if ( stream.fail() ) {
+            return {};
+        }
+        return stream.getRaw( 0 );
+    }
+
+    bool deserializeResolutionResultPayload( const std::vector<uint8_t> & payload, TurnResolutionResult & result )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        uint8_t version = 0;
+        stream >> version;
+        if ( stream.fail() || version != gameResolutionResultFormatVersion ) {
+            return false;
+        }
+
+        TurnResolutionResult decoded;
+
+        uint32_t count = 0;
+        if ( !readCollectionSize( stream, count ) ) {
+            return false;
+        }
+        decoded.blockedHeroIds.reserve( count );
+        for ( uint32_t i = 0; i < count; ++i ) {
+            int32_t heroId = 0;
+            stream >> heroId;
+            if ( stream.fail() ) {
+                return false;
+            }
+            decoded.blockedHeroIds.push_back( heroId );
+        }
+
+        if ( !readCollectionSize( stream, count ) ) {
+            return false;
+        }
+        decoded.decisions.reserve( count );
+        for ( uint32_t i = 0; i < count; ++i ) {
+            uint8_t decisionType = 0;
+            uint8_t accepted = 0;
+            DecisionOrder decision;
+            stream >> decisionType >> decision.value >> decision.objectIndex >> decision.secondaryIndex >> decision.count >> decision.count2 >> accepted;
+            if ( stream.fail() || decisionType > static_cast<uint8_t>( DecisionType::MeetingAction ) || accepted > 1 ) {
+                return false;
+            }
+            decision.type = static_cast<DecisionType>( decisionType );
+            decision.accepted = ( accepted != 0 );
+            if ( !readBytes( stream, decision.payload ) ) {
+                return false;
+            }
+            decoded.decisions.push_back( std::move( decision ) );
+        }
+
+        if ( !readCollectionSize( stream, count ) ) {
+            return false;
+        }
+        decoded.battles.reserve( count );
+        for ( uint32_t i = 0; i < count; ++i ) {
+            uint8_t initiatingOrderType = 0;
+            ResolvedBattle battle;
+            stream >> battle.playerColor >> initiatingOrderType >> battle.initiatingHeroId;
+            if ( stream.fail() || initiatingOrderType > static_cast<uint8_t>( OrderType::SetCastleArmy ) ) {
+                return false;
+            }
+            battle.initiatingOrderType = static_cast<OrderType>( initiatingOrderType );
+
+            std::vector<uint8_t> traceBytes;
+            if ( !readBytes( stream, traceBytes ) || !Battle::deserializeBattleTrace( traceBytes, battle.trace ) ) {
+                return false;
+            }
+
+            stream >> battle.result.attacker >> battle.result.defender >> battle.result.attackerExperience >> battle.result.defenderExperience
+                >> battle.result.numOfDeadUnitsForNecromancy;
+            if ( stream.fail() ) {
+                return false;
+            }
+
+            decoded.battles.push_back( std::move( battle ) );
+        }
+
+        if ( stream.fail() || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+
+        result = std::move( decoded );
+        return true;
+    }
+
+    std::vector<uint8_t> serializeBattleEventPayload( const Battle::TraceEvent & event )
+    {
+        return Battle::serializeTraceEvent( event );
+    }
+
+    bool deserializeBattleEventPayload( const std::vector<uint8_t> & payload, Battle::TraceEvent & event )
+    {
+        return Battle::deserializeTraceEvent( payload, event );
+    }
+}

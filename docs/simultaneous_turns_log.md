@@ -777,3 +777,20 @@ no source edits before Step 0 map; no commits on master.
   unauthenticated peers, disconnect handling, and post-disconnect send refusal.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 53 passed,
   0 failed, 0 filtered out.
+
+## Game-level network message codecs
+
+- Added `network/game_messages.h/.cpp` mapping game payloads to session
+  message types:
+  - `TurnOrders` payload via existing versioned order serialization.
+  - `ResolutionResult` versioned payload containing blocked hero IDs,
+    `DecisionOrder` entries (including payload bytes), and `ResolvedBattle`
+    entries with serialized battle trace and outcome fields.
+  - `BattleEvent` payload via existing versioned `Battle::TraceEvent` framing.
+- Resolution-result deserialization validates version, enum ranges, collection
+  sizes, bounded byte payloads, battle trace validity, and trailing bytes.
+- Added `state.network.game_messages`: round-trips game message payloads,
+  exercises malformed resolution payloads, and exchanges `TurnOrders`,
+  `ResolutionResult`, and `BattleEvent` over a loopback host/client session.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 54 passed,
+  0 failed, 0 filtered out.

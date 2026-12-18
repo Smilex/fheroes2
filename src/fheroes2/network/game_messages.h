@@ -1,0 +1,45 @@
+/***************************************************************************
+ *   fheroes2: https://github.com/ihhub/fheroes2                           *
+ *   Copyright (C) 2026                                                    *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "battle_command.h"
+#include "game_turn_orders.h"
+
+namespace Network
+{
+    // Game-level payload codecs used with ProtocolMessage::TurnOrders,
+    // ResolutionResult and BattleEvent.
+    std::vector<uint8_t> serializeTurnOrdersPayload( const TurnOrders & orders );
+    bool deserializeTurnOrdersPayload( const std::vector<uint8_t> & payload, TurnOrders & orders );
+
+    std::vector<uint8_t> serializeResolutionResultPayload( const TurnResolutionResult & result );
+    bool deserializeResolutionResultPayload( const std::vector<uint8_t> & payload, TurnResolutionResult & result );
+
+    std::vector<uint8_t> serializeBattleEventPayload( const Battle::TraceEvent & event );
+    bool deserializeBattleEventPayload( const std::vector<uint8_t> & payload, Battle::TraceEvent & event );
+
+    constexpr uint8_t gameResolutionResultFormatVersion = 1;
+    constexpr uint32_t maxGameMessageCollectionSize = 100000U;
+    constexpr uint32_t maxGameMessagePayloadSize = 16U * 1024U * 1024U;
+}

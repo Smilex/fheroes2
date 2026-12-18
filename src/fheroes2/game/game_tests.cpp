@@ -44,6 +44,7 @@
 #include "dialog.h"
 #include "direction.h"
 #include "game.h"
+#include "game_messages.h"
 #include "game_over.h"
 #include "game_turn_orders.h"
 #include "ground.h"
@@ -2675,6 +2676,209 @@ return false;
         return true;
     }
 
+    bool testNetworkGameMessages( const std::string & mapPath )
+    {
+        (void)mapPath;
+
+        TurnOrders orders;
+        orders.color = PlayerColor::BLUE;
+        PlayerOrder moveOrder;
+        moveOrder.type = OrderType::MoveHero;
+        moveOrder.heroId = 11;
+        moveOrder.tileIndex = 77;
+        moveOrder.path.push_back( Route::Step( 77, 76, Direction::RIGHT, 150 ) );
+        orders.orders.push_back( moveOrder );
+
+        PlayerOrder sleepOrder;
+        sleepOrder.type = OrderType::ToggleSleep;
+        sleepOrder.heroId = 12;
+        sleepOrder.tileIndex = 88;
+        orders.orders.push_back( sleepOrder );
+
+        const std::vector<uint8_t> turnOrdersPayload = Network::serializeTurnOrdersPayload( orders );
+        TurnOrders decodedOrders;
+        if ( turnOrdersPayload.empty() || !Network::deserializeTurnOrdersPayload( turnOrdersPayload, decodedOrders ) || decodedOrders.color != orders.color
+             || decodedOrders.orders.size() != 2 || decodedOrders.orders[0].type != OrderType::MoveHero || decodedOrders.orders[0].heroId != 11
+             || decodedOrders.orders[0].tileIndex != 77 || decodedOrders.orders[0].path.size() != 1 || decodedOrders.orders[1].type != OrderType::ToggleSleep
+             || decodedOrders.orders[1].heroId != 12 ) {
+            return false;
+        }
+
+        Battle::Trace trace;
+        trace.battleSeed = 12345;
+        trace.setup.tileIndex = 42;
+        trace.setup.attackerCommander = Battle::CommanderKind::None;
+        trace.setup.defenderCommander = Battle::CommanderKind::None;
+        trace.entries.emplace_back( Battle::Command( Battle::Command::SKIP, 7 ), 1, 7, PlayerColor::BLUE, 111, 222 );
+
+        TurnResolutionResult result;
+        result.blockedHeroIds = { 3, 4 };
+
+        DecisionOrder buttonDecision;
+        buttonDecision.type = DecisionType::ButtonChoice;
+        buttonDecision.value = Dialog::YES;
+        buttonDecision.objectIndex = 2;
+        buttonDecision.secondaryIndex = 3;
+        buttonDecision.count = 4;
+        buttonDecision.count2 = 5;
+        buttonDecision.accepted = true;
+        buttonDecision.payload = { 1, 2, 3 };
+        result.decisions.push_back( buttonDecision );
+
+        DecisionOrder meetingDecision;
+        meetingDecision.type = DecisionType::MeetingAction;
+        meetingDecision.value = static_cast<int32_t>( MeetingAction::SyncArmies );
+        meetingDecision.payload = { 9, 8 };
+        result.decisions.push_back( meetingDecision );
+
+        ResolvedBattle battle;
+        battle.playerColor = PlayerColor::BLUE;
+        battle.initiatingOrderType = OrderType::DefaultHeroAction;
+        battle.initiatingHeroId = 5;
+        battle.trace = trace;
+        battle.result.attacker = Battle::RESULT_WINS;
+        battle.result.defender = Battle::RESULT_LOSS;
+        battle.result.attackerExperience = 100;
+        battle.result.defenderExperience = 200;
+        battle.result.numOfDeadUnitsForNecromancy = 3;
+        result.battles.push_back( battle );
+
+        const std::vector<uint8_t> resolutionPayload = Network::serializeResolutionResultPayload( result );
+        TurnResolutionResult decodedResult;
+        if ( resolutionPayload.empty() || !Network::deserializeResolutionResultPayload( resolutionPayload, decodedResult )
+             || decodedResult.blockedHeroIds != result.blockedHeroIds || decodedResult.decisions.size() != 2 || decodedResult.battles.size() != 1 ) {
+            return false;
+        }
+
+        const DecisionOrder & decodedButton = decodedResult.decisions[0];
+        if ( decodedButton.type != DecisionType::ButtonChoice || decodedButton.value != Dialog::YES || decodedButton.objectIndex != 2
+             || decodedButton.secondaryIndex != 3 || decodedButton.count != 4 || decodedButton.count2 != 5 || !decodedButton.accepted
+             || decodedButton.payload != buttonDecision.payload ) {
+            return false;
+        }
+
+        const DecisionOrder & decodedMeeting = decodedResult.decisions[1];
+        if ( decodedMeeting.type != DecisionType::MeetingAction || decodedMeeting.value != static_cast<int32_t>( MeetingAction::SyncArmies )
+             || decodedMeeting.payload != meetingDecision.payload ) {
+            return false;
+        }
+
+        const ResolvedBattle & decodedBattle = decodedResult.battles[0];
+        if ( decodedBattle.playerColor != PlayerColor::BLUE || decodedBattle.initiatingOrderType != OrderType::DefaultHeroAction
+             || decodedBattle.initiatingHeroId != 5 || decodedBattle.result.attacker != battle.result.attacker
+             || decodedBattle.result.defender != battle.result.defender || decodedBattle.result.attackerExperience != 100
+             || decodedBattle.result.defenderExperience != 200 || decodedBattle.result.numOfDeadUnitsForNecromancy != 3
+             || Battle::serializeBattleTrace( decodedBattle.trace ) != Battle::serializeBattleTrace( trace ) ) {
+            return false;
+        }
+
+        Battle::TraceEvent setupEvent;
+        setupEvent.type = Battle::TraceEventType::Setup;
+        setupEvent.battleSeed = 12345;
+        setupEvent.setup = trace.setup;
+        Battle::TraceEvent entryEvent;
+        entryEvent.type = Battle::TraceEventType::Entry;
+        entryEvent.battleSeed = 12345;
+        entryEvent.entry = trace.entries.front();
+        Battle::TraceEvent resultEvent;
+        resultEvent.type = Battle::TraceEventType::Result;
+        resultEvent.battleSeed = 12345;
+        resultEvent.result = battle.result;
+
+        for ( const Battle::TraceEvent & expectedEvent : { setupEvent, entryEvent, resultEvent } ) {
+            const std::vector<uint8_t> eventPayload = Network::serializeBattleEventPayload( expectedEvent );
+            Battle::TraceEvent decodedEvent;
+            if ( eventPayload.empty() || !Network::deserializeBattleEventPayload( eventPayload, decodedEvent ) || decodedEvent.type != expectedEvent.type
+                 || decodedEvent.battleSeed != expectedEvent.battleSeed ) {
+                return false;
+            }
+        }
+
+        std::vector<uint8_t> malformedResolution = resolutionPayload;
+        malformedResolution[0] = static_cast<uint8_t>( malformedResolution[0] + 1 );
+        if ( Network::deserializeResolutionResultPayload( malformedResolution, decodedResult ) ) {
+            return false;
+        }
+        malformedResolution = resolutionPayload;
+        malformedResolution.pop_back();
+        if ( Network::deserializeResolutionResultPayload( malformedResolution, decodedResult ) ) {
+            return false;
+        }
+        malformedResolution = resolutionPayload;
+        malformedResolution.push_back( 0 );
+        if ( Network::deserializeResolutionResultPayload( malformedResolution, decodedResult ) ) {
+            return false;
+        }
+
+        // End-to-end game message exchange over the loopback session layer.
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostSession host( *hostTransport, "map-A" );
+        Network::ClientSession client( *clientTransport, "map-A", "Alice" );
+        const Network::Endpoint endpoint{ "127.0.0.1", 23457 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+
+        host.process();
+        client.process();
+        host.process();
+        client.process();
+        if ( !host.isJoined( 1 ) || !client.isJoined() ) {
+            return false;
+        }
+        host.takeEvents();
+        client.takeEvents();
+
+        if ( !client.send( Network::MessageType::TurnOrders, turnOrdersPayload, Network::Channel::Orders ) ) {
+            return false;
+        }
+        host.process();
+        const std::vector<Network::SessionEvent> hostMessages = host.takeEvents();
+        if ( hostMessages.size() != 1 || hostMessages[0].type != Network::SessionEventType::MessageReceived
+             || hostMessages[0].message.type != Network::MessageType::TurnOrders
+             || !Network::deserializeTurnOrdersPayload( hostMessages[0].message.payload, decodedOrders ) || decodedOrders.orders.size() != 2
+             || decodedOrders.orders[1].heroId != 12 ) {
+            return false;
+        }
+
+        if ( !host.send( 1, Network::MessageType::ResolutionResult, resolutionPayload, Network::Channel::Orders ) ) {
+            return false;
+        }
+        client.process();
+        const std::vector<Network::SessionEvent> clientMessages = client.takeEvents();
+        if ( clientMessages.size() != 1 || clientMessages[0].type != Network::SessionEventType::MessageReceived
+             || clientMessages[0].message.type != Network::MessageType::ResolutionResult
+             || !Network::deserializeResolutionResultPayload( clientMessages[0].message.payload, decodedResult )
+             || decodedResult.battles.size() != 1 || decodedResult.battles[0].initiatingHeroId != 5 ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> eventPayload = Network::serializeBattleEventPayload( entryEvent );
+        if ( !host.broadcast( Network::MessageType::BattleEvent, eventPayload, Network::Channel::Spectator ) ) {
+            return false;
+        }
+        client.process();
+        const std::vector<Network::SessionEvent> clientBattleEvents = client.takeEvents();
+        Battle::TraceEvent decodedEvent;
+        if ( clientBattleEvents.size() != 1 || clientBattleEvents[0].type != Network::SessionEventType::MessageReceived
+             || clientBattleEvents[0].message.type != Network::MessageType::BattleEvent
+             || !Network::deserializeBattleEventPayload( clientBattleEvents[0].message.payload, decodedEvent )
+             || decodedEvent.type != Battle::TraceEventType::Entry || decodedEvent.entry.command.GetType() != Battle::CommandType::SKIP
+             || decodedEvent.entry.currentUnitUid != 7 ) {
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -3863,6 +4067,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.command_orders", [&mapPath]() { return testBattleCommandOrders( mapPath ); } },
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
+        { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },
