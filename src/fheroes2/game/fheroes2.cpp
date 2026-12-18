@@ -71,24 +71,34 @@ int main( int argc, char ** argv )
         Game::initDataDir();
         Game::initConfigDir( argv[0] );
 
-        if ( argc > 1 && std::string( argv[1] ) == "--state-hash-selftest" ) {
-            const std::string mapPath = ( argc > 2 ? argv[2] : "maps/7_deserts.fh2m" );
-            Game::setHeadlessMode( true );
-            return Game::RunStateHashSelfTest( mapPath ) ? EXIT_SUCCESS : EXIT_FAILURE;
-        }
+        const std::string firstArg = ( argc > 1 ? argv[1] : std::string() );
+        if ( firstArg == "--state-hash-selftest" || firstArg == "--simultaneous-turns-selftest" || firstArg == "--order-tests" ) {
+            std::string mapPath = "maps/7_deserts.fh2m";
+            std::string filter = ( firstArg == "--state-hash-selftest" ? "state." : ( firstArg == "--simultaneous-turns-selftest" ? "simultaneous." : "" ) );
 
-        if ( argc > 1 && std::string( argv[1] ) == "--simultaneous-turns-selftest" ) {
-            const std::string mapPath = ( argc > 2 ? argv[2] : "maps/7_deserts.fh2m" );
-            Game::setHeadlessMode( true );
-            return Game::RunSimultaneousTurnsSelfTest( mapPath ) ? EXIT_SUCCESS : EXIT_FAILURE;
-        }
+            for ( int i = 2; i < argc; ++i ) {
+                const std::string arg = argv[i];
+                if ( arg == "--test-filter" ) {
+                    if ( i + 1 >= argc ) {
+                        std::cerr << "Missing value for --test-filter" << std::endl;
+                        return EXIT_FAILURE;
+                    }
+                    filter = argv[++i];
+                }
+                else if ( arg.rfind( "--test-filter=", 0 ) == 0 ) {
+                    filter = arg.substr( 14 );
+                }
+                else if ( !arg.empty() && arg[0] != '-' ) {
+                    mapPath = arg;
+                }
+                else {
+                    std::cerr << "Unknown option: " << arg << std::endl;
+                    return EXIT_FAILURE;
+                }
+            }
 
-        if ( argc > 1 && std::string( argv[1] ) == "--order-tests" ) {
-            const std::string mapPath = ( argc > 2 ? argv[2] : "maps/7_deserts.fh2m" );
             Game::setHeadlessMode( true );
-            const bool stateOk = Game::RunStateHashSelfTest( mapPath );
-            const bool simultaneousOk = stateOk && Game::RunSimultaneousTurnsSelfTest( mapPath );
-            return simultaneousOk ? EXIT_SUCCESS : EXIT_FAILURE;
+            return Game::RunOrderTests( mapPath, filter ) ? EXIT_SUCCESS : EXIT_FAILURE;
         }
 
         auto hardwareComponent = Game::createHardwareComponent();

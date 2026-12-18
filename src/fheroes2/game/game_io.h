@@ -66,7 +66,9 @@ namespace Game
     bool DeserializeWorldState( const std::vector<uint8_t> & buffer );
     uint64_t HashWorldState();
 
-    // Debug-only harness entry point used by `--state-hash-selftest`.
+    // Headless test entry point used by `--order-tests` and the legacy
+    // `--state-hash-selftest` / `--simultaneous-turns-selftest` flags.
+    bool RunOrderTests( const std::string & mapPath, const std::string & filter = {} );
     bool RunStateHashSelfTest( const std::string & mapPath );
     bool RunSimultaneousTurnsSelfTest( const std::string & mapPath );
 }

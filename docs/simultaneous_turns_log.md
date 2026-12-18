@@ -439,3 +439,30 @@ no source edits before Step 0 map; no commits on master.
     hero army, and blocked-path checks remain.
 - Full run: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> all checks PASS,
   exit 0.
+
+## Test harness refactor — named isolated tests and filtering
+
+- Moved headless tests out of `game_io.cpp` into
+  `src/fheroes2/game/game_tests.cpp` with a small self-contained test runner:
+  - Each test runs from a fresh map fixture (`loadMapFixture()` resets RNG,
+    players, world, game-over state, puzzle orders, fog, and advances day 1).
+  - Per-test `[ RUN ]` / `[ OK ]` / `[ FAILED ]` reporting with timing and a
+    final passed/failed/filtered summary; a failure no longer aborts the rest.
+  - `--order-tests [map] [--test-filter <substring>]` (also
+    `--test-filter=<substring>`); no matching tests returns failure.
+  - Legacy `--state-hash-selftest` delegates with filter `state.`;
+    `--simultaneous-turns-selftest` delegates with filter `simultaneous.`.
+- Split the previous monoliths into 21 named tests:
+  `state.serialization_roundtrip`, `state.repeat_run`,
+  `state.order_collection_no_mutation`, `state.hero_sleep_order`,
+  `state.order_serialization`, `state.decision.*` (7 dialog/decision tests),
+  `simultaneous.blocked_occupied_tile`,
+  `simultaneous.blocked_destination_changed`, `simultaneous.scripted_turns`,
+  and five management/action replay tests.
+- Tightened tests: order serialization now checks decoded field values; blocked
+  occupied-tile checks the exact last valid tile; blocked destination test
+  checks exact prefix stop.
+- Verified:
+  - `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 21 passed, 0 failed.
+  - `--test-filter blocked` -> 2 passed, 19 filtered out.
+  - Unknown filter -> 0 passed, exit 1.
