@@ -383,7 +383,8 @@ no source edits before Step 0 map; no commits on master.
   custom choice dialogs through the decision-order layer:
   `Dialog::SelectCount`, `Dialog::ArmyJoinWithCost`,
   `Dialog::RecruitMonster`, `Dialog::LevelUpSelectSkill`,
-  `Dialog::SelectSkillFromArena`. `Dialog::ArmyJoinFree` already goes through
+  `Dialog::SelectSkillFromArena`, and `Dialog::SelectGoldOrExp` (treasure
+  chests). `Dialog::ArmyJoinFree` already goes through
   `showStandardTextMessage`.
   - Headless runs without a provided decision queue return safe default
     responses instead of blocking/crashing; callers can pass

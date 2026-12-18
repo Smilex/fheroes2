@@ -27,6 +27,7 @@
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
+#include "game_turn_orders.h"
 #include "game_hotkeys.h"
 #include "heroes.h"
 #include "icn.h"
@@ -44,6 +45,11 @@
 
 bool Dialog::SelectGoldOrExp( const std::string & header, const std::string & message, uint32_t gold, uint32_t expr, const Heroes & hero )
 {
+    const int decideButtons = Dialog::YES | Dialog::NO;
+    if ( const std::optional<int> automatedResult = tryResolveDialogButtons( decideButtons ) ) {
+        return *automatedResult == Dialog::YES;
+    }
+
     fheroes2::Display & display = fheroes2::Display::instance();
 
     // setup cursor
@@ -128,6 +134,8 @@ bool Dialog::SelectGoldOrExp( const std::string & header, const std::string & me
             break;
         }
     }
+
+    recordDialogButtonDecision( decideButtons, result ? Dialog::YES : Dialog::NO );
 
     return result;
 }
