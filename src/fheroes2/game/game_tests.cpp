@@ -49,6 +49,7 @@
 #include "ground.h"
 #include "heroes.h"
 #include "kingdom.h"
+#include "loopback_transport.h"
 #include "map_format_info.h"
 #include "maps.h"
 #include "maps_fileinfo.h"
@@ -2321,6 +2322,114 @@ namespace
                && battle.result.attackerExperience == replayResult.attackerExperience && battle.result.defenderExperience == replayResult.defenderExperience;
     }
 
+    bool testNetworkLoopbackTransport( const std::string & mapPath )
+    {
+        (void)mapPath;
+
+        Network::LoopbackNetwork network;
+        auto host = network.createTransport();
+        auto client = network.createTransport();
+        auto otherClient = network.createTransport();
+        auto duplicate = network.createTransport();
+        if ( !host || !client || !otherClient || !duplicate ) {
+            return false;
+        }
+
+        const Network::Endpoint endpoint{ "127.0.0.1", 12345 };
+        if ( !host->listen( endpoint ) || host->listen( endpoint ) || duplicate->listen( endpoint ) ) {
+            return false;
+        }
+
+        const Network::Endpoint missing{ "127.0.0.1", 12347 };
+        if ( client->connect( missing ) || !client->connect( endpoint ) || !otherClient->connect( endpoint ) ) {
+            return false;
+        }
+
+        host->poll();
+        client->poll();
+        otherClient->poll();
+
+        const std::vector<Network::Event> hostConnected = host->takeEvents();
+        if ( hostConnected.size() != 2 || hostConnected[0].type != Network::Event::Type::Connected || hostConnected[0].peer != 1
+             || hostConnected[1].type != Network::Event::Type::Connected || hostConnected[1].peer != 2 ) {
+            return false;
+        }
+
+        const std::vector<Network::Event> clientConnected = client->takeEvents();
+        const std::vector<Network::Event> otherConnected = otherClient->takeEvents();
+        if ( clientConnected.size() != 1 || clientConnected[0].type != Network::Event::Type::Connected || clientConnected[0].peer != 1
+             || otherConnected.size() != 1 || otherConnected[0].type != Network::Event::Type::Connected || otherConnected[0].peer != 1 ) {
+            return false;
+        }
+
+        if ( host->peers() != std::vector<Network::PeerId>{ 1, 2 } || client->peers() != std::vector<Network::PeerId>{ 1 }
+             || otherClient->peers() != std::vector<Network::PeerId>{ 1 } ) {
+            return false;
+        }
+
+        if ( !host->send( 1, Network::Channel::Orders, Network::SendMode::ReliableOrdered, { 1, 2, 3 } )
+             || !host->broadcast( Network::Channel::Control, Network::SendMode::Unreliable, { 9 }, 1 )
+             || host->send( 999, Network::Channel::Orders, Network::SendMode::ReliableOrdered, { 0 } )
+             || !client->send( 1, Network::Channel::Battle, Network::SendMode::ReliableUnordered, { 7, 8 } ) ) {
+            return false;
+        }
+
+        host->poll();
+        client->poll();
+        otherClient->poll();
+
+        const std::vector<Network::Event> hostMessages = host->takeEvents();
+        if ( hostMessages.size() != 1 || hostMessages[0].type != Network::Event::Type::MessageReceived || hostMessages[0].peer != 1
+             || hostMessages[0].message.sender != 1 || hostMessages[0].message.channel != Network::Channel::Battle
+             || hostMessages[0].message.mode != Network::SendMode::ReliableUnordered
+             || hostMessages[0].message.payload != std::vector<uint8_t>{ 7, 8 } ) {
+            return false;
+        }
+
+        const std::vector<Network::Event> clientMessages = client->takeEvents();
+        if ( clientMessages.size() != 1 || clientMessages[0].type != Network::Event::Type::MessageReceived || clientMessages[0].peer != 1
+             || clientMessages[0].message.channel != Network::Channel::Orders || clientMessages[0].message.mode != Network::SendMode::ReliableOrdered
+             || clientMessages[0].message.payload != std::vector<uint8_t>{ 1, 2, 3 } ) {
+            return false;
+        }
+
+        const std::vector<Network::Event> otherMessages = otherClient->takeEvents();
+        if ( otherMessages.size() != 1 || otherMessages[0].type != Network::Event::Type::MessageReceived || otherMessages[0].peer != 1
+             || otherMessages[0].message.channel != Network::Channel::Control || otherMessages[0].message.mode != Network::SendMode::Unreliable
+             || otherMessages[0].message.payload != std::vector<uint8_t>{ 9 } ) {
+            return false;
+        }
+
+        if ( !host->broadcast( Network::Channel::Spectator, Network::SendMode::ReliableOrdered, { 42 } ) ) {
+            return false;
+        }
+
+        if ( client->takeEvents().size() != 1 || otherClient->takeEvents().size() != 1 ) {
+            return false;
+        }
+
+        host->disconnect( 1 );
+        client->poll();
+        const std::vector<Network::Event> clientDisconnected = client->takeEvents();
+        if ( clientDisconnected.size() != 1 || clientDisconnected[0].type != Network::Event::Type::Disconnected || clientDisconnected[0].peer != 1
+             || !client->peers().empty() || host->peers() != std::vector<Network::PeerId>{ 2 }
+             || host->send( 1, Network::Channel::Orders, Network::SendMode::ReliableOrdered, { 0 } ) ) {
+            return false;
+        }
+
+        otherClient->shutdown();
+        host->poll();
+        const std::vector<Network::Event> hostDisconnected = host->takeEvents();
+        if ( hostDisconnected.size() != 1 || hostDisconnected[0].type != Network::Event::Type::Disconnected || hostDisconnected[0].peer != 2
+             || !host->peers().empty() ) {
+            return false;
+        }
+
+        host->shutdown();
+        duplicate->shutdown();
+        return true;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -3507,6 +3616,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.spectator_stream", [&mapPath]() { return testBattleSpectatorStream( mapPath ); } },
         { "state.battle.event_framing", [&mapPath]() { return testBattleEventFraming( mapPath ); } },
         { "state.battle.command_orders", [&mapPath]() { return testBattleCommandOrders( mapPath ); } },
+        { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },

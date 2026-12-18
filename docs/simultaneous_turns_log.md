@@ -724,3 +724,28 @@ no source edits before Step 0 map; no commits on master.
   replays the resulting trace from its serialized snapshot.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 51 passed,
   0 failed, 0 filtered out.
+
+## Network transport abstraction and loopback transport
+
+- Added `src/fheroes2/network/transport.h` with the transport abstraction:
+  - `PeerId`, `INVALID_PEER_ID`
+  - `Endpoint`, `Message`, `Event` (`Connected`, `Disconnected`,
+    `MessageReceived`)
+  - `SendMode` (`ReliableOrdered`, `ReliableUnordered`, `Unreliable`)
+  - `Channel` (`Control`, `Orders`, `Battle`, `Spectator`)
+  - `Network::Transport` interface: `listen`, `connect`, `shutdown`, `poll`,
+    `send`, `broadcast`, `disconnect`, `takeEvents`, `peers`.
+- Added deterministic in-memory `Network::LoopbackNetwork` transport in
+  `loopback_transport.h/.cpp` for headless protocol/session development:
+  - listener/connect handling with local peer IDs,
+  - reliable/unreliable mode and channel metadata preservation,
+  - ordered per-transport event queues,
+  - unicast, broadcast with exclusion, disconnect and shutdown events,
+  - invalid send/missing endpoint/duplicate listener handling.
+- Added `network` to fheroes2 CMake include paths (Make build picks up the new
+  source directory automatically).
+- Added `state.network.loopback_transport` covering listen/connect events, peer
+  IDs, unicast/broadcast delivery, channel/mode/payload preservation, invalid
+  peer sends, disconnect events, shutdown events and peer lists.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 52 passed,
+  0 failed, 0 filtered out.
