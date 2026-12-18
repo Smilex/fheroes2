@@ -994,3 +994,42 @@ no source edits before Step 0 map; no commits on master.
 - Verification: default Make build 56 passed, 0 failed; GNS-enabled CMake build
   58 passed, 0 failed. Desktop network lobby/gameplay UI still lacks interactive
   verification due unavailable synthetic input.
+
+## Interactive two-instance validation and networking fixes
+
+- With macOS synthetic input and accessibility access enabled, the following
+  desktop flow was verified interactively across two fheroes2 processes using
+  the GameNetworkingSockets-enabled build:
+  - main menu -> New Game -> Multi-Player -> Network,
+  - Host Game and Join Game role selection,
+  - map selection, player name, port and address inputs,
+  - host/join lobby roster and assigned colors (Host Blue / Player Green),
+  - spectator prompt and normal player join,
+  - host start gate and initial world-state synchronization,
+  - client lobby ready state and transition into the game map,
+  - local fog rendering for the assigned client color,
+  - end-turn order submission from both host and client,
+  - host resolution and AI turn execution,
+  - next-day world-state synchronization to the client (Day 1 -> Day 2).
+- Fixes made from this validation:
+  - GameNetworkingSockets transport now fragments and reassembles reliable
+    payloads larger than the 512 KiB GNS single-message limit, with per-peer
+    pending fragment cleanup on disconnect/shutdown and 64 MiB send/receive
+    buffer configuration. This fixed silent world-state send failures on full
+    maps.
+  - Added `TurnStart` protocol message (protocol version 3) so clients wait for
+    an explicit host order-collection phase after each world snapshot instead of
+    racing initial lobby synchronization; `state.network.lobby` verifies
+    `TurnStart` delivery to players and spectators.
+  - Client lobby redraws immediately when the join state changes.
+  - Clients rebuild derived fog directions after applying each serialized world
+    snapshot so the local player's explored map is visible.
+  - Network multiplayer is included in `Game::TYPE_MULTI`, fixing AI alliance
+    color handling on the host during AI turns.
+  - `state.network.gns_smoke` now exercises bidirectional 700 KiB payload
+    fragmentation/reassembly plus a subsequent small message.
+- Verification:
+  - default Make build: 56 passed, 0 failed,
+  - GNS-enabled CMake build: 58 passed, 0 failed,
+  - interactive two-process GUI flow reached Day 2 on both host and client
+    without crashes or desynchronization.

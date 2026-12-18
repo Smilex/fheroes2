@@ -71,6 +71,12 @@ namespace Network
                 state.initialized = true;
                 if ( SteamNetworkingUtils() != nullptr ) {
                     SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 1 );
+                    // World-state snapshots are sent as several transport fragments
+                    // of a single logical payload; allow the pending send/receive
+                    // queues to hold a full snapshot without artificial backpressure.
+                    const int32_t transferBufferSize = 64 * 1024 * 1024;
+                    SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_SendBufferSize, transferBufferSize );
+                    SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_RecvBufferSize, transferBufferSize );
                     SteamNetworkingUtils()->SetGlobalCallback_SteamNetConnectionStatusChanged( gnsStatusChanged );
                 }
             }
@@ -115,6 +121,32 @@ namespace Network
 
             address.m_port = endpoint.port;
             return true;
+        }
+
+        // GameNetworkingSockets limits a single reliable message to 512 KiB.
+        // Larger protocol payloads (for example full world-state snapshots) are
+        // split into transport-internal fragments and reassembled transparently
+        // so the Transport abstraction keeps one send() == one receive event.
+        constexpr size_t gnsSingleHeaderSize = 2;
+        constexpr size_t gnsFragmentHeaderSize = 14; // channel/mode + message id + total size + offset
+        constexpr size_t gnsMaxWireMessageSize = static_cast<size_t>( k_cbMaxSteamNetworkingSocketsMessageSizeSend ) - 1024;
+        constexpr size_t gnsMaxSinglePayloadSize = gnsMaxWireMessageSize - gnsSingleHeaderSize;
+        constexpr size_t gnsMaxFragmentChunkSize = gnsMaxWireMessageSize - gnsFragmentHeaderSize;
+        constexpr uint8_t gnsFragmentFlag = 0x80;
+        constexpr size_t gnsMaxReassembledPayloadSize = 64U * 1024U * 1024U;
+
+        void appendU32( std::vector<uint8_t> & out, const uint32_t value )
+        {
+            out.push_back( static_cast<uint8_t>( ( value >> 24 ) & 0xFF ) );
+            out.push_back( static_cast<uint8_t>( ( value >> 16 ) & 0xFF ) );
+            out.push_back( static_cast<uint8_t>( ( value >> 8 ) & 0xFF ) );
+            out.push_back( static_cast<uint8_t>( value & 0xFF ) );
+        }
+
+        uint32_t readU32( const uint8_t * data )
+        {
+            return ( static_cast<uint32_t>( data[0] ) << 24 ) | ( static_cast<uint32_t>( data[1] ) << 16 ) | ( static_cast<uint32_t>( data[2] ) << 8 )
+                   | static_cast<uint32_t>( data[3] );
         }
     }
 
@@ -196,6 +228,7 @@ namespace Network
                 std::lock_guard<std::mutex> lock( _mutex );
                 connections.assign( _connectedPeers.begin(), _connectedPeers.end() );
                 _connectedPeers.clear();
+                _fragments.clear();
             }
 
             {
@@ -265,14 +298,81 @@ namespace Network
 
                     if ( message->m_cbSize >= 2 ) {
                         const uint8_t * data = static_cast<const uint8_t *>( message->m_pData );
-                        Event event;
-                        event.type = Event::Type::MessageReceived;
-                        event.peer = static_cast<PeerId>( message->m_conn );
-                        event.message.sender = event.peer;
-                        event.message.channel = static_cast<Channel>( data[0] );
-                        event.message.mode = static_cast<SendMode>( data[1] );
-                        event.message.payload.assign( data + 2, data + message->m_cbSize );
-                        _events.push_back( std::move( event ) );
+                        const PeerId peer = static_cast<PeerId>( message->m_conn );
+                        const uint8_t channelByte = data[0];
+                        const uint8_t modeByte = data[1];
+
+                        if ( ( modeByte & gnsFragmentFlag ) != 0 ) {
+                            if ( message->m_cbSize >= static_cast<int>( gnsFragmentHeaderSize ) ) {
+                                const SendMode mode = static_cast<SendMode>( modeByte & static_cast<uint8_t>( ~gnsFragmentFlag ) );
+                                const uint32_t messageId = readU32( data + 2 );
+                                const uint32_t totalSize = readU32( data + 6 );
+                                const uint32_t offset = readU32( data + 10 );
+                                const size_t chunkSize = static_cast<size_t>( message->m_cbSize ) - gnsFragmentHeaderSize;
+
+                                const bool validHeader = messageId != 0 && totalSize > 0 && totalSize <= gnsMaxReassembledPayloadSize
+                                                         && offset <= totalSize && chunkSize <= static_cast<size_t>( totalSize - offset );
+                                if ( validHeader ) {
+                                    auto key = std::make_pair( peer, messageId );
+                                    auto assemblyIter = _fragments.find( key );
+                                    if ( assemblyIter == _fragments.end() ) {
+                                        FragmentAssembly assembly;
+                                        assembly.channel = static_cast<Channel>( channelByte );
+                                        assembly.mode = mode;
+                                        assembly.totalSize = totalSize;
+                                        assemblyIter = _fragments.emplace( key, std::move( assembly ) ).first;
+                                    }
+
+                                    FragmentAssembly & assembly = assemblyIter->second;
+                                    if ( assembly.totalSize == totalSize && static_cast<uint8_t>( assembly.channel ) == channelByte
+                                         && assembly.mode == mode ) {
+                                        const auto chunkInsert = assembly.chunks.emplace( offset, std::vector<uint8_t>(
+                                                                                                   data + gnsFragmentHeaderSize, data + message->m_cbSize ) );
+                                        if ( chunkInsert.second ) {
+                                            assembly.receivedBytes += chunkSize;
+                                        }
+
+                                        if ( assembly.receivedBytes == assembly.totalSize ) {
+                                            std::vector<uint8_t> payload;
+                                            payload.reserve( assembly.totalSize );
+                                            bool contiguous = true;
+                                            uint32_t expectedOffset = 0;
+                                            for ( const auto & chunk : assembly.chunks ) {
+                                                if ( chunk.first != expectedOffset ) {
+                                                    contiguous = false;
+                                                    break;
+                                                }
+                                                payload.insert( payload.end(), chunk.second.begin(), chunk.second.end() );
+                                                expectedOffset += static_cast<uint32_t>( chunk.second.size() );
+                                            }
+
+                                            if ( contiguous && payload.size() == assembly.totalSize ) {
+                                                Event event;
+                                                event.type = Event::Type::MessageReceived;
+                                                event.peer = peer;
+                                                event.message.sender = peer;
+                                                event.message.channel = assembly.channel;
+                                                event.message.mode = assembly.mode;
+                                                event.message.payload = std::move( payload );
+                                                _events.push_back( std::move( event ) );
+                                            }
+
+                                            _fragments.erase( assemblyIter );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else {
+                            Event event;
+                            event.type = Event::Type::MessageReceived;
+                            event.peer = peer;
+                            event.message.sender = peer;
+                            event.message.channel = static_cast<Channel>( channelByte );
+                            event.message.mode = static_cast<SendMode>( modeByte );
+                            event.message.payload.assign( data + gnsSingleHeaderSize, data + message->m_cbSize );
+                            _events.push_back( std::move( event ) );
+                        }
                     }
 
                     message->Release();
@@ -294,14 +394,56 @@ namespace Network
                 }
             }
 
-            std::vector<uint8_t> data;
-            data.reserve( payload.size() + 2 );
-            data.push_back( static_cast<uint8_t>( channel ) );
-            data.push_back( static_cast<uint8_t>( mode ) );
-            data.insert( data.end(), payload.begin(), payload.end() );
-
             const int flags = ( mode == SendMode::Unreliable ) ? k_nSteamNetworkingSend_UnreliableNoNagle : k_nSteamNetworkingSend_ReliableNoNagle;
-            return _interface->SendMessageToConnection( connection, data.data(), static_cast<uint32_t>( data.size() ), flags, nullptr ) == k_EResultOK;
+            const auto sendWire = [&]( const std::vector<uint8_t> & data ) -> bool {
+                return _interface->SendMessageToConnection( connection, data.data(), static_cast<uint32_t>( data.size() ), flags, nullptr ) == k_EResultOK;
+            };
+
+            if ( payload.size() <= gnsMaxSinglePayloadSize ) {
+                std::vector<uint8_t> data;
+                data.reserve( payload.size() + gnsSingleHeaderSize );
+                data.push_back( static_cast<uint8_t>( channel ) );
+                data.push_back( static_cast<uint8_t>( mode ) );
+                data.insert( data.end(), payload.begin(), payload.end() );
+                return sendWire( data );
+            }
+
+            if ( mode == SendMode::Unreliable || payload.size() > gnsMaxReassembledPayloadSize ) {
+                return false;
+            }
+
+            uint32_t messageId = 0;
+            {
+                std::lock_guard<std::mutex> lock( _mutex );
+                messageId = _nextFragmentId++;
+                if ( _nextFragmentId == 0 ) {
+                    _nextFragmentId = 1;
+                }
+            }
+            if ( messageId == 0 ) {
+                return false;
+            }
+
+            const uint32_t totalSize = static_cast<uint32_t>( payload.size() );
+            for ( size_t offset = 0; offset < payload.size(); offset += gnsMaxFragmentChunkSize ) {
+                const size_t chunkSize = std::min( gnsMaxFragmentChunkSize, payload.size() - offset );
+
+                std::vector<uint8_t> data;
+                data.reserve( gnsFragmentHeaderSize + chunkSize );
+                data.push_back( static_cast<uint8_t>( channel ) );
+                data.push_back( static_cast<uint8_t>( mode ) | gnsFragmentFlag );
+                appendU32( data, messageId );
+                appendU32( data, totalSize );
+                appendU32( data, static_cast<uint32_t>( offset ) );
+                data.insert( data.end(), payload.begin() + static_cast<std::ptrdiff_t>( offset ),
+                             payload.begin() + static_cast<std::ptrdiff_t>( offset + chunkSize ) );
+
+                if ( !sendWire( data ) ) {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         bool broadcast( const Channel channel, const SendMode mode, const std::vector<uint8_t> & payload, const PeerId exceptPeer ) override
@@ -333,6 +475,14 @@ namespace Network
             {
                 std::lock_guard<std::mutex> lock( _mutex );
                 _connectedPeers.erase( peer );
+                for ( auto iter = _fragments.begin(); iter != _fragments.end(); ) {
+                    if ( iter->first.first == peer ) {
+                        iter = _fragments.erase( iter );
+                    }
+                    else {
+                        ++iter;
+                    }
+                }
             }
 
             {
@@ -402,6 +552,14 @@ namespace Network
                 {
                     std::lock_guard<std::mutex> lock( _mutex );
                     wasConnected = _connectedPeers.erase( peer ) > 0;
+                    for ( auto iter = _fragments.begin(); iter != _fragments.end(); ) {
+                        if ( iter->first.first == peer ) {
+                            iter = _fragments.erase( iter );
+                        }
+                        else {
+                            ++iter;
+                        }
+                    }
                     if ( wasConnected ) {
                         Event event;
                         event.type = Event::Type::Disconnected;
@@ -455,12 +613,23 @@ namespace Network
             return _pollGroup != k_HSteamNetPollGroup_Invalid;
         }
 
+        struct FragmentAssembly
+        {
+            Channel channel{ Channel::Control };
+            SendMode mode{ SendMode::ReliableOrdered };
+            uint32_t totalSize{ 0 };
+            size_t receivedBytes{ 0 };
+            std::map<uint32_t, std::vector<uint8_t>> chunks;
+        };
+
         ISteamNetworkingSockets * _interface{ nullptr };
         HSteamListenSocket _listenSocket{ k_HSteamListenSocket_Invalid };
         HSteamNetPollGroup _pollGroup{ k_HSteamNetPollGroup_Invalid };
         bool _gnsAcquired{ false };
         mutable std::mutex _mutex;
         std::set<PeerId> _connectedPeers;
+        std::map<std::pair<PeerId, uint32_t>, FragmentAssembly> _fragments;
+        uint32_t _nextFragmentId{ 1 };
         std::vector<Event> _events;
     };
 

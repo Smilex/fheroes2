@@ -1015,7 +1015,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
             }
 
             if ( isNetworkHost ) {
-                if ( !networkHostSession->syncWorldState() ) {
+                if ( !networkHostSession->syncWorldState() || !networkHostSession->requestOrders() ) {
                     res = fheroes2::GameMode::MAIN_MENU;
                     conf.SetCurrentColor( PlayerColor::NONE );
                     break;
@@ -1419,9 +1419,9 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
     Game::setDisplayFadeIn();
     validateFadeInAndRender();
 
+    uint32_t processedTurnStarts = 0;
     while ( true ) {
-        const uint32_t updatesBeforeWait = session->worldStateUpdates();
-        while ( session->worldStateUpdates() == updatesBeforeWait ) {
+        while ( session->turnStarts() <= processedTurnStarts ) {
             session->process();
             if ( !session->isJoined() ) {
                 return fheroes2::GameMode::MAIN_MENU;
@@ -1433,6 +1433,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                 }
             }
         }
+        ++processedTurnStarts;
 
         reset();
         _radar.Build();
@@ -1440,6 +1441,12 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
         _iconsPanel.hideIcons( ICON_ANY );
         _statusPanel.Reset();
         conf.SetCurrentColor( session->isSpectator() ? PlayerColor::NONE : session->localColor() );
+        if ( !isSpectator ) {
+            // Fog directions are derived render state and are not part of the
+            // serialized world snapshot; rebuild them for the local player's
+            // point of view after every host update.
+            Interface::GameArea::updateMapFogDirections();
+        }
         redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
         Game::setDisplayFadeIn();
         validateFadeInAndRender();

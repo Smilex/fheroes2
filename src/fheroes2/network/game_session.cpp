@@ -163,6 +163,11 @@ namespace Network
         return broadcastWorldState();
     }
 
+    bool HostGameSession::requestOrders()
+    {
+        return _session.broadcast( MessageType::TurnStart, {}, Channel::Orders, SendMode::ReliableOrdered );
+    }
+
     bool HostGameSession::broadcastBattleEvent( const Battle::TraceEvent & event )
     {
         const std::vector<uint8_t> payload = serializeBattleEventPayload( event );
@@ -402,6 +407,11 @@ namespace Network
         return _worldStateUpdates;
     }
 
+    uint32_t ClientGameSession::turnStarts() const
+    {
+        return _turnStarts;
+    }
+
     PlayerColor ClientGameSession::localColor() const
     {
         return _localColor;
@@ -479,6 +489,9 @@ namespace Network
                     _worldSynced = true;
                     ++_worldStateUpdates;
                 }
+            }
+            else if ( event.message.type == MessageType::TurnStart ) {
+                ++_turnStarts;
             }
             else if ( event.message.type == MessageType::ResolutionResult ) {
                 TurnResolutionResult result;

@@ -209,6 +209,7 @@ namespace
         buttonOk.disable();
 
         bool redraw = true;
+        bool lastJoined = lobby.isJoined();
         LocalEvent & le = LocalEvent::Get();
         while ( le.HandleEvents() ) {
             lobby.process();
@@ -218,6 +219,12 @@ namespace
                 lobby.shutdown();
                 fheroes2::showStandardTextMessage( _( "Connection Rejected" ), reason, Dialog::OK );
                 return fheroes2::GameMode::MAIN_MENU;
+            }
+
+            const bool joined = lobby.isJoined();
+            if ( joined != lastJoined ) {
+                lastJoined = joined;
+                redraw = true;
             }
 
             const bool ready = lobby.isReadyToStart();

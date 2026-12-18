@@ -69,6 +69,7 @@ namespace Network
         bool allPlayersJoined() const;
 
         bool syncWorldState();
+        bool requestOrders();
         void beginTurn();
         bool submitLocalOrders( const TurnOrders & orders );
         bool allOrdersReady() const;
@@ -120,6 +121,7 @@ namespace Network
         bool isSpectator() const;
         bool isWorldSynced() const;
         uint32_t worldStateUpdates() const;
+        uint32_t turnStarts() const;
         PlayerColor localColor() const;
         uint32_t playerSlot() const;
 
@@ -141,6 +143,7 @@ namespace Network
         bool _joined{ false };
         bool _worldSynced{ false };
         uint32_t _worldStateUpdates{ 0 };
+        uint32_t _turnStarts{ 0 };
         std::vector<TurnResolutionResult> _resolutionResults;
         std::vector<Battle::TraceEvent> _battleEvents;
         std::unique_ptr<BattleSpectatorStream> _spectatorStream;

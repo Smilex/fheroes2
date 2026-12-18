@@ -2980,6 +2980,91 @@ return false;
             std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
         }
 
+        if ( !hostReceived || !clientReceived ) {
+            host->shutdown();
+            client->shutdown();
+            return false;
+        }
+
+        // Payloads larger than GameNetworkingSockets' 512 KiB single-message
+        // limit must be fragmented and reassembled transparently.
+        std::vector<uint8_t> largePayload( 700U * 1024U );
+        for ( size_t i = 0; i < largePayload.size(); ++i ) {
+            largePayload[i] = static_cast<uint8_t>( ( i * 31U + 7U ) & 0xFFU );
+        }
+
+        if ( !host->send( hostSidePeer, Network::Channel::Spectator, Network::SendMode::ReliableOrdered, largePayload )
+             || !client->send( clientSidePeer, Network::Channel::Orders, Network::SendMode::ReliableOrdered, largePayload ) ) {
+            host->shutdown();
+            client->shutdown();
+            return false;
+        }
+
+        bool hostLargeReceived = false;
+        bool clientLargeReceived = false;
+        for ( int i = 0; i < 600 && ( !hostLargeReceived || !clientLargeReceived ); ++i ) {
+            host->poll();
+            client->poll();
+
+            std::vector<Network::Event> events = host->takeEvents();
+            hostEvents.insert( hostEvents.end(), events.begin(), events.end() );
+            events = client->takeEvents();
+            clientEvents.insert( clientEvents.end(), events.begin(), events.end() );
+
+            for ( const Network::Event & event : hostEvents ) {
+                if ( event.type == Network::Event::Type::MessageReceived && event.message.channel == Network::Channel::Orders
+                     && event.message.mode == Network::SendMode::ReliableOrdered && event.message.payload == largePayload ) {
+                    hostLargeReceived = true;
+                }
+            }
+            for ( const Network::Event & event : clientEvents ) {
+                if ( event.type == Network::Event::Type::MessageReceived && event.message.channel == Network::Channel::Spectator
+                     && event.message.mode == Network::SendMode::ReliableOrdered && event.message.payload == largePayload ) {
+                    clientLargeReceived = true;
+                }
+            }
+
+            if ( hostLargeReceived && clientLargeReceived ) {
+                break;
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+
+        if ( !hostLargeReceived || !clientLargeReceived ) {
+            host->shutdown();
+            client->shutdown();
+            return false;
+        }
+
+        // A subsequent small message must still arrive normally after reassembly.
+        if ( !host->send( hostSidePeer, Network::Channel::Control, Network::SendMode::ReliableOrdered, { 9, 8, 7 } ) ) {
+            host->shutdown();
+            client->shutdown();
+            return false;
+        }
+
+        bool postLargeReceived = false;
+        for ( int i = 0; i < 300 && !postLargeReceived; ++i ) {
+            host->poll();
+            client->poll();
+            const std::vector<Network::Event> events = client->takeEvents();
+            for ( const Network::Event & event : events ) {
+                if ( event.type == Network::Event::Type::MessageReceived && event.message.channel == Network::Channel::Control
+                     && event.message.mode == Network::SendMode::ReliableOrdered && event.message.payload == std::vector<uint8_t>{ 9, 8, 7 } ) {
+                    postLargeReceived = true;
+                }
+            }
+            if ( !postLargeReceived ) {
+                std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+            }
+        }
+
+        if ( !postLargeReceived ) {
+            host->shutdown();
+            client->shutdown();
+            return false;
+        }
+
         client->shutdown();
         bool hostDisconnected = false;
         for ( int i = 0; i < 200; ++i ) {
@@ -3226,7 +3311,15 @@ return false;
             spectator.process();
         }
         if ( !client.isReadyToStart() || !spectator.isReadyToStart() || client.gameSession().worldStateUpdates() != 1
-             || spectator.gameSession().worldStateUpdates() != 1 ) {
+             || spectator.gameSession().worldStateUpdates() != 1 || !host.gameSession().requestOrders() ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 4 && ( client.gameSession().turnStarts() == 0 || spectator.gameSession().turnStarts() == 0 ); ++i ) {
+            client.process();
+            spectator.process();
+        }
+        if ( client.gameSession().turnStarts() != 1 || spectator.gameSession().turnStarts() != 1 ) {
             return false;
         }
 
