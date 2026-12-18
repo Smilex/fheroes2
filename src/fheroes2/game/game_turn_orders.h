@@ -120,7 +120,18 @@ enum class DecisionType : uint8_t
     IntegerChoice,
     MonsterJoin,
     RecruitMonster,
-    MarketplaceTrade
+    MarketplaceTrade,
+    MeetingAction
+};
+
+enum class MeetingAction : int32_t
+{
+    MoveArmyToFirst,
+    MoveArmyToSecond,
+    SwapArmies,
+    MoveArtifactsToFirst,
+    MoveArtifactsToSecond,
+    SwapArtifacts
 };
 
 struct DecisionOrder
@@ -166,6 +177,10 @@ bool consumeResolutionDecision( const DecisionType type, DecisionOrder & decisio
 bool consumeResolutionDecisionSequence( const DecisionType type, std::vector<DecisionOrder> & decisions );
 void recordResolutionDecision( const DecisionOrder & decision );
 bool isResolutionDecisionAutomationActive();
+
+DecisionOrder makeMeetingActionDecision( const MeetingAction action, const uint32_t keepMonsterId = 0 );
+bool applyMeetingAction( Heroes & first, Heroes & second, const DecisionOrder & decision );
+bool executeMeetingAction( Heroes & first, Heroes & second, const DecisionOrder & decision );
 
 // Computes and stores a planned move for the hero without changing World or
 // hero state. Replaces an existing move order for the same hero.

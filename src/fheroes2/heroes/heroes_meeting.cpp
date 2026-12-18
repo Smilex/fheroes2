@@ -24,7 +24,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <set>
 #include <string>
 #include <utility>
@@ -73,79 +72,6 @@ namespace
         return fheroes2::makeButtonWithShadow( offsetX + minX, offsetY + minY, originalReleasedImage, originalPressedImage, display, fheroes2::Point( -3, 3 ) );
     }
 
-    void moveArtifacts( BagArtifacts & bagFrom, BagArtifacts & bagTo )
-    {
-        size_t toIdx = 0;
-
-        for ( size_t fromIdx = 0; fromIdx < bagFrom.size(); ++fromIdx ) {
-            if ( bagFrom[fromIdx].isValid() && bagFrom[fromIdx].GetID() != Artifact::MAGIC_BOOK ) {
-                while ( toIdx < bagTo.size() ) {
-                    if ( !bagTo[toIdx].isValid() )
-                        break;
-
-                    ++toIdx;
-                }
-
-                if ( toIdx == bagTo.size() )
-                    break;
-
-                std::swap( bagFrom[fromIdx], bagTo[toIdx] );
-            }
-        }
-    }
-
-    void swapArtifacts( BagArtifacts & firstBag, BagArtifacts & secondBag )
-    {
-        const auto moveRemainingArtifact = []( BagArtifacts & from, BagArtifacts & to, const BagArtifacts::reverse_iterator & fromIter ) {
-            if ( fromIter == from.rend() ) {
-                return;
-            }
-
-            // If there is any artifact left that has not yet been moved, it is assumed that it goes first in the list of artifacts (in place of the missing Magic Book)
-            assert( fromIter == std::prev( from.rend() ) );
-
-            if ( !fromIter->isValid() ) {
-                return;
-            }
-
-            assert( *fromIter != Artifact::MAGIC_BOOK );
-
-            // Just try to put this artifact to the first empty slot (if any)
-            if ( !to.PushArtifact( *fromIter ) ) {
-                return;
-            }
-
-            fromIter->Reset();
-        };
-
-        for ( auto firstBagIter = firstBag.rbegin(), secondBagIter = secondBag.rbegin(); firstBagIter != firstBag.rend() && secondBagIter != secondBag.rend();
-              ++firstBagIter, ++secondBagIter ) {
-            // It is assumed that the only non-transferable artifact is a Magic Book, and that it always comes first in the list of artifacts
-            if ( *firstBagIter == Artifact::MAGIC_BOOK ) {
-                assert( firstBagIter == std::prev( firstBag.rend() ) );
-
-                ++firstBagIter;
-            }
-            if ( *secondBagIter == Artifact::MAGIC_BOOK ) {
-                assert( secondBagIter == std::prev( secondBag.rend() ) );
-
-                ++secondBagIter;
-            }
-
-            if ( firstBagIter == firstBag.rend() ) {
-                moveRemainingArtifact( secondBag, firstBag, secondBagIter );
-
-                break;
-            }
-            if ( secondBagIter == secondBag.rend() ) {
-                moveRemainingArtifact( firstBag, secondBag, firstBagIter );
-
-                break;
-            }
-
-            std::swap( *firstBagIter, *secondBagIter );
-        }
-    }
 }
 
 class MeetingArmyBar final : public ArmyBar
@@ -304,6 +230,13 @@ private:
 void Heroes::MeetingDialog( Heroes & otherHero )
 {
     if ( isResolutionDecisionAutomationActive() ) {
+        std::vector<DecisionOrder> actions;
+        if ( consumeResolutionDecisionSequence( DecisionType::MeetingAction, actions ) ) {
+            for ( const DecisionOrder & action : actions ) {
+                applyMeetingAction( *this, otherHero, action );
+            }
+        }
+
         return;
     }
 
@@ -504,6 +437,10 @@ void Heroes::MeetingDialog( Heroes & otherHero )
 
     LocalEvent & le = LocalEvent::Get();
 
+    const auto runMeetingAction = [this, &otherHero]( const MeetingAction action, const uint32_t keepMonsterId = 0 ) {
+        executeMeetingAction( *this, otherHero, makeMeetingActionDecision( action, keepMonsterId ) );
+    };
+
     // message loop
     while ( le.HandleEvents() ) {
         buttonExit.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonExit.area() ) );
@@ -673,7 +610,7 @@ void Heroes::MeetingDialog( Heroes & otherHero )
                 keep = selectArmy2.GetSelectedItem();
             }
 
-            otherHero.GetArmy().MoveTroops( GetArmy(), keep ? keep->GetID() : Monster::UNKNOWN );
+            runMeetingAction( MeetingAction::MoveArmyToSecond, keep ? static_cast<uint32_t>( keep->GetID() ) : 0U );
 
             armyCountBackgroundRestorerLeft.restore();
             armyCountBackgroundRestorerRight.restore();
@@ -698,7 +635,7 @@ void Heroes::MeetingDialog( Heroes & otherHero )
                 keep = selectArmy2.GetSelectedItem();
             }
 
-            GetArmy().MoveTroops( otherHero.GetArmy(), keep ? keep->GetID() : Monster::UNKNOWN );
+            runMeetingAction( MeetingAction::MoveArmyToFirst, keep ? static_cast<uint32_t>( keep->GetID() ) : 0U );
 
             armyCountBackgroundRestorerLeft.restore();
             armyCountBackgroundRestorerRight.restore();
@@ -714,7 +651,7 @@ void Heroes::MeetingDialog( Heroes & otherHero )
             display.render();
         }
         else if ( le.MouseClickLeft( swapArmies.area() ) || HotKeyPressEvent( Game::HotKeyEvent::ARMY_SWAP ) ) {
-            GetArmy().SwapTroops( otherHero.GetArmy() );
+            runMeetingAction( MeetingAction::SwapArmies );
 
             armyCountBackgroundRestorerLeft.restore();
             armyCountBackgroundRestorerRight.restore();
@@ -731,7 +668,7 @@ void Heroes::MeetingDialog( Heroes & otherHero )
             display.render();
         }
         else if ( le.MouseClickLeft( moveArtifactsToHero2.area() ) ) {
-            moveArtifacts( GetBagArtifacts(), otherHero.GetBagArtifacts() );
+            runMeetingAction( MeetingAction::MoveArtifactsToSecond );
 
             selectArtifacts1.ResetSelected();
             selectArtifacts2.ResetSelected();
@@ -752,7 +689,7 @@ void Heroes::MeetingDialog( Heroes & otherHero )
             display.render();
         }
         else if ( le.MouseClickLeft( moveArtifactsToHero1.area() ) ) {
-            moveArtifacts( otherHero.GetBagArtifacts(), GetBagArtifacts() );
+            runMeetingAction( MeetingAction::MoveArtifactsToFirst );
 
             selectArtifacts1.ResetSelected();
             selectArtifacts2.ResetSelected();
@@ -773,7 +710,7 @@ void Heroes::MeetingDialog( Heroes & otherHero )
             display.render();
         }
         else if ( le.MouseClickLeft( swapArtifacts.area() ) ) {
-            ::swapArtifacts( GetBagArtifacts(), otherHero.GetBagArtifacts() );
+            runMeetingAction( MeetingAction::SwapArtifacts );
 
             selectArtifacts1.ResetSelected();
             selectArtifacts2.ResetSelected();

@@ -521,3 +521,31 @@ no source edits before Step 0 map; no commits on master.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 41 passed,
   0 failed, 0 filtered out. Legacy filtered runs (`state.` and `simultaneous.`)
   also pass.
+
+## Resolution meeting decisions
+
+- Extended resolution-time decisions with `DecisionType::MeetingAction` and
+  `MeetingAction` variants for hero meeting operations:
+  `MoveArmyToFirst`, `MoveArmyToSecond`, `SwapArmies`,
+  `MoveArtifactsToFirst`, `MoveArtifactsToSecond`, and `SwapArtifacts`.
+- Extracted meeting army/artifact mutation helpers so the real
+  `Heroes::MeetingDialog` UI buttons and automated resolution execute the same
+  code path. Interactive meeting operations now record a `MeetingAction`
+  decision into `TurnResolutionResult::decisions`; automated/headless runs
+  consume consecutive provided `MeetingAction` decisions until the next
+  decision type and return immediately, matching the marketplace decision
+  model.
+- Artifact transfers preserve Magic Books; artifact swaps avoid moving Magic
+  Books between heroes.
+- Added headless tests:
+  - `state.decision.meeting_actions` exercises all six meeting actions through
+    an actual `DefaultHeroAction` meeting flow, checks exact resulting armies
+    and artifact bags, and replays each from a state snapshot.
+  - `state.decision.meeting_sequence` verifies multiple meeting actions in one
+    decision queue, stopping before a trailing non-meeting decision, with
+    deterministic replay.
+  - `state.decision.meeting_negative_paths` checks wrong decision type, invalid
+    action value, self-action, sequence boundaries, and the interactive
+    recording helper.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 44 passed,
+  0 failed, 0 filtered out.

@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <iterator>
 #include <utility>
 
 #include "army.h"
@@ -87,6 +88,82 @@ namespace
             return Dialog::OK;
         }
         return buttons & Dialog::BUTTONS;
+    }
+
+    void moveMeetingArtifacts( BagArtifacts & bagFrom, BagArtifacts & bagTo )
+    {
+        size_t toIdx = 0;
+
+        for ( size_t fromIdx = 0; fromIdx < bagFrom.size(); ++fromIdx ) {
+            if ( bagFrom[fromIdx].isValid() && bagFrom[fromIdx].GetID() != Artifact::MAGIC_BOOK ) {
+                while ( toIdx < bagTo.size() ) {
+                    if ( !bagTo[toIdx].isValid() ) {
+                        break;
+                    }
+
+                    ++toIdx;
+                }
+
+                if ( toIdx == bagTo.size() ) {
+                    break;
+                }
+
+                std::swap( bagFrom[fromIdx], bagTo[toIdx] );
+            }
+        }
+    }
+
+    void swapMeetingArtifacts( BagArtifacts & firstBag, BagArtifacts & secondBag )
+    {
+        const auto moveRemainingArtifact = []( BagArtifacts & from, BagArtifacts & to, const BagArtifacts::reverse_iterator & fromIter ) {
+            if ( fromIter == from.rend() ) {
+                return;
+            }
+
+            // If there is any artifact left that has not yet been moved, it is assumed that it goes first in the list of artifacts (in place of the missing Magic Book)
+            assert( fromIter == std::prev( from.rend() ) );
+
+            if ( !fromIter->isValid() ) {
+                return;
+            }
+
+            assert( *fromIter != Artifact::MAGIC_BOOK );
+
+            // Just try to put this artifact to the first empty slot (if any)
+            if ( !to.PushArtifact( *fromIter ) ) {
+                return;
+            }
+
+            fromIter->Reset();
+        };
+
+        for ( auto firstBagIter = firstBag.rbegin(), secondBagIter = secondBag.rbegin(); firstBagIter != firstBag.rend() && secondBagIter != secondBag.rend();
+              ++firstBagIter, ++secondBagIter ) {
+            // It is assumed that the only non-transferable artifact is a Magic Book, and that it always comes first in the list of artifacts
+            if ( *firstBagIter == Artifact::MAGIC_BOOK ) {
+                assert( firstBagIter == std::prev( firstBag.rend() ) );
+
+                ++firstBagIter;
+            }
+            if ( *secondBagIter == Artifact::MAGIC_BOOK ) {
+                assert( secondBagIter == std::prev( secondBag.rend() ) );
+
+                ++secondBagIter;
+            }
+
+            if ( firstBagIter == firstBag.rend() ) {
+                moveRemainingArtifact( secondBag, firstBag, secondBagIter );
+
+                break;
+            }
+            if ( secondBagIter == secondBag.rend() ) {
+                moveRemainingArtifact( firstBag, secondBag, firstBagIter );
+
+                break;
+            }
+
+            std::swap( *firstBagIter, *secondBagIter );
+        }
     }
 }
 
@@ -202,6 +279,68 @@ void recordResolutionDecision( const DecisionOrder & decision )
 bool isResolutionDecisionAutomationActive()
 {
     return Game::isHeadlessMode() || ( providedResolutionDecisions != nullptr && providedDecisionIndex < providedResolutionDecisions->size() );
+}
+
+DecisionOrder makeMeetingActionDecision( const MeetingAction action, const uint32_t keepMonsterId )
+{
+    DecisionOrder decision;
+    decision.type = DecisionType::MeetingAction;
+    decision.value = static_cast<int32_t>( action );
+    decision.count = keepMonsterId;
+    return decision;
+}
+
+bool applyMeetingAction( Heroes & first, Heroes & second, const DecisionOrder & decision )
+{
+    if ( decision.type != DecisionType::MeetingAction || &first == &second ) {
+        return false;
+    }
+
+    const MeetingAction action = static_cast<MeetingAction>( decision.value );
+
+    switch ( action ) {
+    case MeetingAction::MoveArmyToFirst:
+        if ( !first.GetArmy().isValid() || !second.GetArmy().isValid() ) {
+            return false;
+        }
+        first.GetArmy().MoveTroops( second.GetArmy(), static_cast<int>( decision.count ) );
+        return true;
+    case MeetingAction::MoveArmyToSecond:
+        if ( !first.GetArmy().isValid() || !second.GetArmy().isValid() ) {
+            return false;
+        }
+        second.GetArmy().MoveTroops( first.GetArmy(), static_cast<int>( decision.count ) );
+        return true;
+    case MeetingAction::SwapArmies:
+        if ( !first.GetArmy().isValid() || !second.GetArmy().isValid() ) {
+            return false;
+        }
+        first.GetArmy().SwapTroops( second.GetArmy() );
+        return true;
+    case MeetingAction::MoveArtifactsToFirst:
+        moveMeetingArtifacts( second.GetBagArtifacts(), first.GetBagArtifacts() );
+        return true;
+    case MeetingAction::MoveArtifactsToSecond:
+        moveMeetingArtifacts( first.GetBagArtifacts(), second.GetBagArtifacts() );
+        return true;
+    case MeetingAction::SwapArtifacts:
+        swapMeetingArtifacts( first.GetBagArtifacts(), second.GetBagArtifacts() );
+        return true;
+    default:
+        break;
+    }
+
+    return false;
+}
+
+bool executeMeetingAction( Heroes & first, Heroes & second, const DecisionOrder & decision )
+{
+    if ( !applyMeetingAction( first, second, decision ) ) {
+        return false;
+    }
+
+    recordResolutionDecision( decision );
+    return true;
 }
 
 bool TurnResolutionResult::isPathBlocked( const int32_t heroId ) const
@@ -333,6 +472,8 @@ namespace
         }
         order.payload = std::move( payload );
     }
+
+
 }
 
 void setActiveOrderCollection( TurnOrders * orders )
