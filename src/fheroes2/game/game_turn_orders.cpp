@@ -122,12 +122,12 @@ std::optional<int> tryResolveDialogButtons( const int buttons )
     }
 
     if ( providedResolutionDecisions != nullptr && providedDecisionIndex < providedResolutionDecisions->size() ) {
-        const DecisionOrder & decision = ( *providedResolutionDecisions )[providedDecisionIndex++];
-        if ( activeResolutionResult != nullptr ) {
-            activeResolutionResult->decisions.push_back( decision );
-        }
-
+        const DecisionOrder & decision = ( *providedResolutionDecisions )[providedDecisionIndex];
         if ( decision.type == DecisionType::ButtonChoice && ( decision.value & buttons ) != 0 ) {
+            ++providedDecisionIndex;
+            if ( activeResolutionResult != nullptr ) {
+                activeResolutionResult->decisions.push_back( decision );
+            }
             return decision.value;
         }
     }
@@ -154,8 +154,9 @@ void recordDialogButtonDecision( const int buttons, const int result )
 bool consumeResolutionDecision( const DecisionType type, DecisionOrder & decision )
 {
     if ( providedResolutionDecisions != nullptr && providedDecisionIndex < providedResolutionDecisions->size() ) {
-        const DecisionOrder & provided = ( *providedResolutionDecisions )[providedDecisionIndex++];
+        const DecisionOrder & provided = ( *providedResolutionDecisions )[providedDecisionIndex];
         if ( provided.type == type ) {
+            ++providedDecisionIndex;
             decision = provided;
             if ( activeResolutionResult != nullptr ) {
                 activeResolutionResult->decisions.push_back( provided );
@@ -487,6 +488,55 @@ void recordHeroArtifactsStateOrder( const Heroes & hero )
     appendRecordedOrder( std::move( order ) );
 }
 
+void recordCastleArmyBarChange( const Castle & castle, const Heroes * guestHero )
+{
+    recordCastleArmyStateOrder( castle );
+
+    if ( guestHero != nullptr ) {
+        recordHeroArmyStateOrder( *guestHero );
+    }
+}
+
+bool applyMarketplaceTrade( Kingdom & kingdom, const int resourceFrom, const int resourceTo, const uint32_t countSell, const uint32_t countBuy )
+{
+    const Funds payment( resourceFrom, countSell );
+    if ( !kingdom.AllowPayment( payment ) ) {
+        return false;
+    }
+
+    kingdom.OddFundsResource( payment );
+    kingdom.AddFundsResource( Funds( resourceTo, countBuy ) );
+    return true;
+}
+
+bool executeMarketplaceTrade( Kingdom & kingdom, const int resourceFrom, const int resourceTo, const uint32_t countSell, const uint32_t countBuy )
+{
+    if ( !applyMarketplaceTrade( kingdom, resourceFrom, resourceTo, countSell, countBuy ) ) {
+        return false;
+    }
+
+    recordMarketplaceTradeOrder( kingdom, resourceFrom, resourceTo, countSell, countBuy );
+    return true;
+}
+
+void setHeroArmySpreadFormation( Heroes & hero, const bool spread )
+{
+    hero.GetArmy().SetSpreadFormation( spread );
+    recordHeroArmyStateOrder( hero );
+}
+
+void setCastleArmySpreadFormation( Castle & castle, const bool spread )
+{
+    castle.GetArmy().SetSpreadFormation( spread );
+    recordCastleArmyStateOrder( castle );
+}
+
+void swapCastleAndHeroArmies( Castle & castle, Heroes & hero )
+{
+    hero.GetArmy().SwapTroops( castle.GetArmy() );
+    recordCastleArmyBarChange( castle, &hero );
+}
+
 bool isSimultaneousTurnMode( const Settings & conf )
 {
     return conf.IsGameType( Game::TYPE_SIMULTANEOUS ) && conf.IsGameType( Game::TYPE_HOTSEAT );
@@ -625,7 +675,12 @@ bool deserializeTurnOrders( const std::vector<uint8_t> & buffer, TurnOrders & or
     orders.clear();
     stream >> orders;
 
-    return !stream.fail();
+    if ( stream.fail() ) {
+        return false;
+    }
+
+    // Reject trailing bytes after a valid order payload.
+    return stream.getRaw( 0 ).empty();
 }
 
 SimultaneousTurnSessionResult RunSimultaneousTurnSession( const std::vector<PlayerColor> & humanColors, const bool isLoadedFromSave, const bool interactiveResolution,

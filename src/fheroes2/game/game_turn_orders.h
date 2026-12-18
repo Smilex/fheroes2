@@ -21,10 +21,10 @@
 #pragma once
 
 #include <cstddef>
-#include <optional>
 #include <cstdint>
 #include <functional>
 #include <list>
+#include <optional>
 #include <vector>
 
 #include "color.h"
@@ -223,6 +223,21 @@ void recordHeroDismissOrder( const Heroes & hero, const int reason );
 void recordCastleArmyStateOrder( const Castle & castle );
 void recordHeroArmyStateOrder( const Heroes & hero );
 void recordHeroArtifactsStateOrder( const Heroes & hero );
+void recordCastleArmyBarChange( const Castle & castle, const Heroes * guestHero );
+
+// Applies a validated resource trade to a kingdom. Returns false without
+// changing funds when the payment is not affordable.
+bool applyMarketplaceTrade( Kingdom & kingdom, const int resourceFrom, const int resourceTo, const uint32_t countSell, const uint32_t countBuy );
+
+// Applies a marketplace trade initiated from a dialog and records the resulting
+// order/decision. Returns false when the payment is not affordable.
+bool executeMarketplaceTrade( Kingdom & kingdom, const int resourceFrom, const int resourceTo, const uint32_t countSell, const uint32_t countBuy );
+
+// These helpers are the non-UI side of army bar / formation mutations. UI
+// dialogs call them so the same mutation path can be exercised by tests.
+void setHeroArmySpreadFormation( Heroes & hero, const bool spread );
+void setCastleArmySpreadFormation( Castle & castle, const bool spread );
+void swapCastleAndHeroArmies( Castle & castle, Heroes & hero );
 
 // Wire/job representation of collected orders. Format is versioned and
 // independent from the on-disk savegame format.

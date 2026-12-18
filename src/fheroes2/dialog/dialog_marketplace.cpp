@@ -389,13 +389,7 @@ void Dialog::Marketplace( Kingdom & kingdom, bool fromTradingPost )
         std::vector<DecisionOrder> trades;
         if ( consumeResolutionDecisionSequence( DecisionType::MarketplaceTrade, trades ) ) {
             for ( const DecisionOrder & trade : trades ) {
-                const Funds payment( trade.objectIndex, trade.count );
-                if ( !kingdom.AllowPayment( payment ) ) {
-                    continue;
-                }
-
-                kingdom.OddFundsResource( payment );
-                kingdom.AddFundsResource( Funds( trade.secondaryIndex, trade.count2 ) );
+                applyMarketplaceTrade( kingdom, trade.objectIndex, trade.secondaryIndex, trade.count, trade.count2 );
             }
         }
 
@@ -657,9 +651,9 @@ void Dialog::Marketplace( Kingdom & kingdom, bool fromTradingPost )
 
         // trade
         if ( buttonTrade.isEnabled() && le.MouseClickLeft( buttonTrade.area() ) && count_sell && count_buy ) {
-            kingdom.OddFundsResource( Funds( resourceFrom, count_sell ) );
-            kingdom.AddFundsResource( Funds( resourceTo, count_buy ) );
-            recordMarketplaceTradeOrder( kingdom, resourceFrom, resourceTo, count_sell, count_buy );
+            if ( !executeMarketplaceTrade( kingdom, resourceFrom, resourceTo, count_sell, count_buy ) ) {
+                continue;
+            }
 
             firstExchange = false;
 

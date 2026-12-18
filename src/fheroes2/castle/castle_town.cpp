@@ -729,14 +729,12 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
             if ( le.MouseClickLeft( rectSpreadArmyFormat ) && !_army.isSpreadFormation() ) {
                 cursorFormat.setPosition( pointSpreadArmyFormat.x, pointSpreadArmyFormat.y );
                 display.render( armyFormatRenderRect );
-                _army.SetSpreadFormation( true );
-                recordCastleArmyStateOrder( *this );
+                setCastleArmySpreadFormation( *this, true );
             }
             else if ( le.MouseClickLeft( rectGroupedArmyFormat ) && _army.isSpreadFormation() ) {
                 cursorFormat.setPosition( pointGroupedArmyFormat.x, pointGroupedArmyFormat.y );
                 display.render( armyFormatRenderRect );
-                _army.SetSpreadFormation( false );
-                recordCastleArmyStateOrder( *this );
+                setCastleArmySpreadFormation( *this, false );
             }
             else if ( le.isMouseRightButtonPressedInArea( rectSpreadArmyFormat ) ) {
                 fheroes2::showStandardTextMessage( _( "Spread Formation" ), descriptionSpreadArmyFormat, Dialog::ZERO );

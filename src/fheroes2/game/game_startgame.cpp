@@ -166,11 +166,7 @@ namespace
 
         case OrderType::MarketplaceTrade: {
             Kingdom & kingdom = world.GetKingdom( playerColor );
-            const Funds paymentFrom( order.objectIndex, order.count );
-            if ( kingdom.AllowPayment( paymentFrom ) ) {
-                kingdom.OddFundsResource( paymentFrom );
-                kingdom.AddFundsResource( Funds( order.secondaryIndex, order.count2 ) );
-            }
+            applyMarketplaceTrade( kingdom, order.objectIndex, order.secondaryIndex, order.count, order.count2 );
             break;
         }
 

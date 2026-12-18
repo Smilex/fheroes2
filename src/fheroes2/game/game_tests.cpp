@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -41,8 +42,10 @@
 #include "game.h"
 #include "game_over.h"
 #include "game_turn_orders.h"
+#include "ground.h"
 #include "heroes.h"
 #include "kingdom.h"
+#include "map_format_info.h"
 #include "maps.h"
 #include "maps_fileinfo.h"
 #include "maps_tiles.h"
@@ -56,6 +59,7 @@
 #include "serialize.h"
 #include "settings.h"
 #include "skill.h"
+#include "spell.h"
 #include "ui_dialog.h"
 #include "world.h"
 
@@ -465,7 +469,9 @@ namespace
                  || order.count != static_cast<uint32_t>( i + 5 ) || order.count2 != static_cast<uint32_t>( i + 6 )
                  || order.pathShown != ( i % 2 == 0 ) || order.payload.size() != 3 || order.path.size() != 1
                  || order.path.front().GetIndex() != static_cast<int32_t>( i + 200 ) || order.path.front().GetFrom() != static_cast<int32_t>( i + 200 ) + World::Get().w()
-                 || order.path.front().GetPenalty() != static_cast<uint32_t>( i + 7 ) || order.destinationObjectType != MP2::OBJ_MONSTER ) {
+                 || order.path.front().GetPenalty() != static_cast<uint32_t>( i + 7 ) || order.destinationObjectType != MP2::OBJ_MONSTER
+                 || order.destinationObjectOwner != ( ( i % 2 == 0 ) ? PlayerColor::BLUE : PlayerColor::NONE )
+                 || order.payload != std::vector<uint8_t>{ static_cast<uint8_t>( i ), 0xAB, 0xCD } ) {
                 return false;
             }
         }
@@ -668,6 +674,589 @@ namespace
 
         return selected == Skill::Secondary::WISDOM && result.decisions.size() == 1 && result.decisions[0].type == DecisionType::IntegerChoice
                && result.decisions[0].value == Skill::Secondary::WISDOM;
+    }
+
+    void configureCastle( Castle & castle, const std::vector<uint32_t> & builtBuildings )
+    {
+        Maps::Map_Format::CastleMetadata metadata;
+        metadata.customBuildings = true;
+        metadata.builtBuildings = builtBuildings;
+        castle.loadFromResurrectionMap( metadata );
+    }
+
+    bool testCastleBuildOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        for ( const PlayerColor color : humanColors ) {
+            Kingdom & kingdom = currentWorld.GetKingdom( color );
+            kingdom.AddFundsResource( Funds( 100000, 100000, 100000, 100000, 100000, 100000, 100000 ) );
+
+            for ( Castle * castle : kingdom.GetCastles() ) {
+                if ( castle == nullptr ) {
+                    continue;
+                }
+
+                configureCastle( *castle, { BUILD_CASTLE, DWELLING_MONSTER1 } );
+                castle->ActionNewDay();
+
+                const uint32_t building = BUILD_THIEVESGUILD;
+                if ( castle->CheckBuyBuilding( building ) != BuildingStatus::ALLOW_BUILD ) {
+                    continue;
+                }
+
+                const std::vector<uint8_t> preState = Game::SerializeWorldState();
+                const uint64_t preHash = Game::HashWorldState();
+
+                TurnOrders orders;
+                orders.color = castle->GetColor();
+                setActiveOrderCollection( &orders );
+                const bool built = castle->BuyBuilding( building );
+                setActiveOrderCollection( nullptr );
+
+                const uint64_t postHash = Game::HashWorldState();
+                if ( !built || orders.empty() || orders.orders[0].type != OrderType::BuildCastle || postHash == preHash ) {
+                    return false;
+                }
+
+                if ( !Game::DeserializeWorldState( preState ) ) {
+                    return false;
+                }
+
+                TurnResolutionResult result;
+                return Game::ResolveTurnOrders( orders, result, false ) == fheroes2::GameMode::CANCEL
+                       && Game::HashWorldState() == postHash;
+            }
+        }
+
+        return false;
+    }
+
+    bool testCastleRecruitMonsterOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        for ( const PlayerColor color : humanColors ) {
+            Kingdom & kingdom = currentWorld.GetKingdom( color );
+            kingdom.AddFundsResource( Funds( 100000, 100000, 100000, 100000, 100000, 100000, 100000 ) );
+
+            for ( Castle * castle : kingdom.GetCastles() ) {
+                if ( castle == nullptr ) {
+                    continue;
+                }
+
+                configureCastle( *castle, { BUILD_CASTLE, DWELLING_MONSTER1 } );
+
+                const uint32_t dwelling = DWELLING_MONSTER1;
+                const Monster monster( castle->GetRace(), dwelling );
+                if ( !monster.isValid() || castle->getMonstersInDwelling( dwelling ) == 0 ) {
+                    continue;
+                }
+
+                const std::vector<uint8_t> preState = Game::SerializeWorldState();
+                const uint64_t preHash = Game::HashWorldState();
+
+                TurnOrders orders;
+                orders.color = castle->GetColor();
+                setActiveOrderCollection( &orders );
+                const bool recruited = castle->RecruitMonster( Troop( monster, 1 ), false );
+                setActiveOrderCollection( nullptr );
+
+                const uint64_t postHash = Game::HashWorldState();
+                if ( !recruited || orders.empty() || orders.orders[0].type != OrderType::RecruitCastleMonster || postHash == preHash ) {
+                    return false;
+                }
+
+                if ( !Game::DeserializeWorldState( preState ) ) {
+                    return false;
+                }
+
+                TurnResolutionResult result;
+                return Game::ResolveTurnOrders( orders, result, false ) == fheroes2::GameMode::CANCEL
+                       && Game::HashWorldState() == postHash;
+            }
+        }
+
+        return false;
+    }
+
+    bool testCastleRecruitHeroOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        for ( const PlayerColor color : humanColors ) {
+            Kingdom & kingdom = currentWorld.GetKingdom( color );
+            kingdom.AddFundsResource( Funds( 100000, 100000, 100000, 100000, 100000, 100000, 100000 ) );
+
+            for ( Castle * castle : kingdom.GetCastles() ) {
+                if ( castle == nullptr || currentWorld.GetHero( *castle ) != nullptr ) {
+                    continue;
+                }
+
+                Heroes * candidate = currentWorld.GetHeroForHire( Race::NONE );
+                if ( candidate == nullptr ) {
+                    continue;
+                }
+
+                const std::vector<uint8_t> preState = Game::SerializeWorldState();
+                const uint64_t preHash = Game::HashWorldState();
+
+                TurnOrders orders;
+                orders.color = castle->GetColor();
+                setActiveOrderCollection( &orders );
+                Heroes * recruited = castle->RecruitHero( candidate );
+                setActiveOrderCollection( nullptr );
+
+                const uint64_t postHash = Game::HashWorldState();
+                if ( recruited == nullptr ) {
+                    continue;
+                }
+                if ( orders.empty() || orders.orders[0].type != OrderType::RecruitCastleHero || postHash == preHash ) {
+                    return false;
+                }
+
+                if ( !Game::DeserializeWorldState( preState ) ) {
+                    return false;
+                }
+
+                TurnResolutionResult result;
+                return Game::ResolveTurnOrders( orders, result, false ) == fheroes2::GameMode::CANCEL
+                       && Game::HashWorldState() == postHash;
+            }
+        }
+
+        return false;
+    }
+
+    bool testCastleBuyBoatOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        for ( const PlayerColor color : humanColors ) {
+            Kingdom & kingdom = currentWorld.GetKingdom( color );
+            kingdom.AddFundsResource( Funds( 100000, 100000, 100000, 100000, 100000, 100000, 100000 ) );
+
+            for ( Castle * castle : kingdom.GetCastles() ) {
+                if ( castle == nullptr ) {
+                    continue;
+                }
+
+                // The map fixture has no coastline next to owned castles. Turn the tile below
+                // the castle into open water so that the shipyard and boat purchase paths are exercisable.
+                const fheroes2::Point seaPoint = castle->GetCenter() + fheroes2::Point( 0, 2 );
+                if ( !Maps::isValidAbsPoint( seaPoint.x, seaPoint.y ) ) {
+                    continue;
+                }
+                Maps::Tile & seaTile = currentWorld.getTile( Maps::GetIndexFromAbsPoint( seaPoint.x, seaPoint.y ) );
+                if ( seaTile.getHero() != nullptr ) {
+                    continue;
+                }
+                seaTile.setTerrain( Maps::Ground::WATER_START_IMAGE_INDEX, 0 );
+                seaTile.getMainObjectPart() = {};
+                seaTile.setMainObjectType( MP2::OBJ_NONE );
+
+                configureCastle( *castle, { BUILD_CASTLE, BUILD_SHIPYARD } );
+                if ( !castle->AllowBuyBoat( true ) ) {
+                    continue;
+                }
+
+                const std::vector<uint8_t> preState = Game::SerializeWorldState();
+                const uint64_t preHash = Game::HashWorldState();
+
+                TurnOrders orders;
+                orders.color = castle->GetColor();
+                setActiveOrderCollection( &orders );
+                const bool bought = castle->BuyBoat();
+                setActiveOrderCollection( nullptr );
+
+                const uint64_t postHash = Game::HashWorldState();
+                if ( !bought || orders.empty() || orders.orders[0].type != OrderType::BuyCastleBoat || postHash == preHash ) {
+                    return false;
+                }
+
+                if ( !Game::DeserializeWorldState( preState ) ) {
+                    return false;
+                }
+
+                TurnResolutionResult result;
+                return Game::ResolveTurnOrders( orders, result, false ) == fheroes2::GameMode::CANCEL
+                       && Game::HashWorldState() == postHash;
+            }
+        }
+
+        return false;
+    }
+
+    bool testHeroBuySpellBookOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        for ( const PlayerColor color : humanColors ) {
+            Kingdom & kingdom = currentWorld.GetKingdom( color );
+            kingdom.AddFundsResource( Funds( 100000, 100000, 100000, 100000, 100000, 100000, 100000 ) );
+
+            for ( Heroes * hero : kingdom.GetHeroes() ) {
+                if ( hero == nullptr || !hero->isActive() ) {
+                    continue;
+                }
+
+                for ( Castle * castle : kingdom.GetCastles() ) {
+                    if ( castle == nullptr ) {
+                        continue;
+                    }
+
+                    configureCastle( *castle, { BUILD_CASTLE, BUILD_MAGEGUILD1 } );
+                    if ( castle->GetLevelMageGuild() < 1 ) {
+                        continue;
+                    }
+
+                    hero->SpellBookDeactivate();
+                    if ( hero->HaveSpellBook() ) {
+                        return false;
+                    }
+
+                    const std::vector<uint8_t> preState = Game::SerializeWorldState();
+                    const uint64_t preHash = Game::HashWorldState();
+
+                    TurnOrders orders;
+                    orders.color = hero->GetColor();
+                    setActiveOrderCollection( &orders );
+                    const bool bought = hero->BuySpellBook( *castle, false );
+                    setActiveOrderCollection( nullptr );
+
+                    const uint64_t postHash = Game::HashWorldState();
+                    if ( !bought ) {
+                        continue;
+                    }
+                    if ( orders.empty() || orders.orders[0].type != OrderType::BuySpellBook || postHash == preHash ) {
+                        return false;
+                    }
+
+                    if ( !Game::DeserializeWorldState( preState ) ) {
+                        return false;
+                    }
+
+                    TurnResolutionResult result;
+                    return Game::ResolveTurnOrders( orders, result, false ) == fheroes2::GameMode::CANCEL
+                           && Game::HashWorldState() == postHash;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    bool testHeroCastSpellOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( hero == nullptr ) {
+            return false;
+        }
+
+        const Spell spell( Spell::IDENTIFYHERO );
+        hero->SpellBookActivate();
+        hero->SetSpellPoints( 100 );
+        if ( !hero->HaveSpell( spell ) ) {
+            hero->AppendSpellToBook( spell, true );
+        }
+
+        const std::vector<uint8_t> preState = Game::SerializeWorldState();
+        const uint64_t preHash = Game::HashWorldState();
+
+        TurnOrders orders;
+        orders.color = hero->GetColor();
+        if ( !collectHeroActionOrder( orders, *hero, OrderType::CastSpell, -1, spell.GetID(), -1 ) || Game::HashWorldState() != preHash ) {
+            return false;
+        }
+        if ( orders.orders.size() != 1 || orders.orders[0].type != OrderType::CastSpell || orders.orders[0].spellId != spell.GetID() ) {
+            return false;
+        }
+
+        TurnResolutionResult firstResult;
+        if ( Game::ResolveTurnOrders( orders, firstResult, false ) != fheroes2::GameMode::CANCEL ) {
+            return false;
+        }
+        const uint64_t postHash = Game::HashWorldState();
+        if ( postHash == preHash || !World::Get().GetKingdom( hero->GetColor() ).Modes( Kingdom::IDENTIFYHERO ) ) {
+            return false;
+        }
+
+        if ( !Game::DeserializeWorldState( preState ) ) {
+            return false;
+        }
+
+        TurnResolutionResult replayResult;
+        return Game::ResolveTurnOrders( orders, replayResult, false ) == fheroes2::GameMode::CANCEL && Game::HashWorldState() == postHash;
+    }
+
+    bool testHeroDefaultActionOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( hero == nullptr ) {
+            return false;
+        }
+
+        int32_t actionTile = -1;
+        for ( size_t index = 0; index < currentWorld.getSize(); ++index ) {
+            const int32_t tileIndex = static_cast<int32_t>( index );
+            if ( currentWorld.getTile( tileIndex ).getMainObjectType() == MP2::OBJ_MAGIC_WELL && currentWorld.getTile( tileIndex ).getHero() == nullptr ) {
+                actionTile = tileIndex;
+                break;
+            }
+        }
+        if ( actionTile < 0 ) {
+            return false;
+        }
+
+        hero->GetPath().Reset();
+        hero->Move2Dest( actionTile );
+        hero->SetSpellPoints( 0 );
+        if ( hero->GetMaxSpellPoints() == 0 ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> preState = Game::SerializeWorldState();
+        TurnOrders orders;
+        orders.color = hero->GetColor();
+        if ( !collectHeroActionOrder( orders, *hero, OrderType::DefaultHeroAction, actionTile ) ) {
+            return false;
+        }
+
+        const uint64_t preHash = Game::HashWorldState();
+        TurnResolutionResult firstResult;
+        if ( Game::ResolveTurnOrders( orders, firstResult, false ) == fheroes2::GameMode::QUIT_GAME ) {
+            return false;
+        }
+        const uint64_t postHash = Game::HashWorldState();
+        if ( postHash == preHash || orders.orders[0].type != OrderType::DefaultHeroAction ) {
+            return false;
+        }
+
+        if ( !Game::DeserializeWorldState( preState ) ) {
+            return false;
+        }
+
+        TurnResolutionResult replayResult;
+        return Game::ResolveTurnOrders( orders, replayResult, false ) == fheroes2::GameMode::CANCEL && Game::HashWorldState() == postHash;
+    }
+
+    bool testCastleArmyBarChangeHook( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        Castle * castle = nullptr;
+        Heroes * guest = nullptr;
+        for ( const PlayerColor color : humanColors ) {
+            for ( Castle * candidate : currentWorld.GetKingdom( color ).GetCastles() ) {
+                if ( candidate == nullptr ) {
+                    continue;
+                }
+                Heroes * hero = findHeroForColor( color );
+                if ( hero != nullptr && candidate->GetArmy().GetTroop( 0 ) != nullptr && candidate->GetArmy().GetTroop( 0 )->isValid()
+                     && hero->GetArmy().GetTroop( 0 ) != nullptr && hero->GetArmy().GetTroop( 0 )->isValid() ) {
+                    castle = candidate;
+                    guest = hero;
+                    break;
+                }
+            }
+            if ( castle != nullptr ) {
+                break;
+            }
+        }
+        if ( castle == nullptr || guest == nullptr ) {
+            return false;
+        }
+
+        const uint32_t castleCountBefore = castle->GetArmy().GetTroop( 0 )->GetCount();
+        const uint32_t heroCountBefore = guest->GetArmy().GetTroop( 0 )->GetCount();
+        const std::vector<uint8_t> preState = Game::SerializeWorldState();
+        const uint64_t preHash = Game::HashWorldState();
+
+        TurnOrders orders;
+        orders.color = guest->GetColor();
+        setActiveOrderCollection( &orders );
+        swapCastleAndHeroArmies( *castle, *guest );
+        setActiveOrderCollection( nullptr );
+
+        const uint64_t postHash = Game::HashWorldState();
+        if ( orders.orders.size() != 2 || orders.orders[0].type != OrderType::SetCastleArmy || orders.orders[1].type != OrderType::SetHeroArmy
+             || postHash == preHash || castle->GetArmy().GetTroop( 0 ) == nullptr || guest->GetArmy().GetTroop( 0 ) == nullptr
+             || castle->GetArmy().GetTroop( 0 )->GetCount() != heroCountBefore || guest->GetArmy().GetTroop( 0 )->GetCount() != castleCountBefore ) {
+            return false;
+        }
+
+        if ( !Game::DeserializeWorldState( preState ) ) {
+            return false;
+        }
+
+        TurnResolutionResult result;
+        return Game::ResolveTurnOrders( orders, result, false ) == fheroes2::GameMode::CANCEL && Game::HashWorldState() == postHash;
+    }
+
+    bool testArmyFormationOrderHelpers( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( hero == nullptr ) {
+            return false;
+        }
+
+        const bool heroSpreadBefore = hero->GetArmy().isSpreadFormation();
+        const std::vector<uint8_t> heroPreState = Game::SerializeWorldState();
+        const uint64_t heroPreHash = Game::HashWorldState();
+
+        TurnOrders heroOrders;
+        heroOrders.color = hero->GetColor();
+        setActiveOrderCollection( &heroOrders );
+        setHeroArmySpreadFormation( *hero, !heroSpreadBefore );
+        setActiveOrderCollection( nullptr );
+
+        const uint64_t heroPostHash = Game::HashWorldState();
+        if ( heroOrders.orders.size() != 1 || heroOrders.orders[0].type != OrderType::SetHeroArmy || heroPostHash == heroPreHash
+             || hero->GetArmy().isSpreadFormation() == heroSpreadBefore ) {
+            return false;
+        }
+
+        if ( !Game::DeserializeWorldState( heroPreState ) ) {
+            return false;
+        }
+
+        TurnResolutionResult heroResult;
+        if ( Game::ResolveTurnOrders( heroOrders, heroResult, false ) != fheroes2::GameMode::CANCEL || Game::HashWorldState() != heroPostHash ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        Castle * castle = nullptr;
+        for ( const PlayerColor color : humanColors ) {
+            for ( Castle * candidate : currentWorld.GetKingdom( color ).GetCastles() ) {
+                if ( candidate != nullptr ) {
+                    castle = candidate;
+                    break;
+                }
+            }
+            if ( castle != nullptr ) {
+                break;
+            }
+        }
+        if ( castle == nullptr ) {
+            return false;
+        }
+
+        const bool castleSpreadBefore = castle->GetArmy().isSpreadFormation();
+        const std::vector<uint8_t> castlePreState = Game::SerializeWorldState();
+        const uint64_t castlePreHash = Game::HashWorldState();
+
+        TurnOrders castleOrders;
+        castleOrders.color = castle->GetColor();
+        setActiveOrderCollection( &castleOrders );
+        setCastleArmySpreadFormation( *castle, !castleSpreadBefore );
+        setActiveOrderCollection( nullptr );
+
+        const uint64_t castlePostHash = Game::HashWorldState();
+        if ( castleOrders.orders.size() != 1 || castleOrders.orders[0].type != OrderType::SetCastleArmy || castlePostHash == castlePreHash
+             || castle->GetArmy().isSpreadFormation() == castleSpreadBefore ) {
+            return false;
+        }
+
+        if ( !Game::DeserializeWorldState( castlePreState ) ) {
+            return false;
+        }
+
+        TurnResolutionResult castleResult;
+        return Game::ResolveTurnOrders( castleOrders, castleResult, false ) == fheroes2::GameMode::CANCEL
+               && Game::HashWorldState() == castlePostHash;
+    }
+
+    bool testMarketplaceTradeHelper( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        Kingdom & kingdom = currentWorld.GetKingdom( humanColors[0] );
+        kingdom.AddFundsResource( Funds( Resource::WOOD, 5 ) );
+
+        const uint64_t beforeHash = Game::HashWorldState();
+        if ( applyMarketplaceTrade( kingdom, Resource::GOLD, Resource::WOOD, 100000000U, 1 ) || Game::HashWorldState() != beforeHash ) {
+            return false;
+        }
+
+        TurnOrders rejectedOrders;
+        rejectedOrders.color = humanColors[0];
+        setActiveOrderCollection( &rejectedOrders );
+        const bool rejectedExecute = executeMarketplaceTrade( kingdom, Resource::GOLD, Resource::WOOD, 100000000U, 1 );
+        setActiveOrderCollection( nullptr );
+        if ( rejectedExecute || !rejectedOrders.empty() || Game::HashWorldState() != beforeHash ) {
+            return false;
+        }
+
+        const int32_t woodBefore = kingdom.GetFunds().wood;
+        const int32_t goldBefore = kingdom.GetFunds().gold;
+        const std::vector<uint8_t> preState = Game::SerializeWorldState();
+        const uint64_t preHash = Game::HashWorldState();
+
+        TurnOrders orders;
+        orders.color = humanColors[0];
+        setActiveOrderCollection( &orders );
+        const bool traded = executeMarketplaceTrade( kingdom, Resource::WOOD, Resource::GOLD, 2, 14 );
+        setActiveOrderCollection( nullptr );
+
+        const uint64_t postHash = Game::HashWorldState();
+        if ( !traded || orders.orders.size() != 1 || orders.orders[0].type != OrderType::MarketplaceTrade || orders.orders[0].objectIndex != Resource::WOOD
+             || orders.orders[0].secondaryIndex != Resource::GOLD || orders.orders[0].count != 2 || orders.orders[0].count2 != 14
+             || static_cast<int32_t>( kingdom.GetFunds().wood ) != woodBefore - 2 || static_cast<int32_t>( kingdom.GetFunds().gold ) != goldBefore + 14
+             || postHash == preHash ) {
+            return false;
+        }
+
+        if ( !Game::DeserializeWorldState( preState ) ) {
+            return false;
+        }
+
+        TurnResolutionResult result;
+        return Game::ResolveTurnOrders( orders, result, false ) == fheroes2::GameMode::CANCEL && Game::HashWorldState() == postHash;
     }
 
     bool testBlockedOccupiedTile( const std::string & mapPath )
@@ -966,6 +1555,609 @@ namespace
                && resolvedHero1->GetIndex() != hero1Start;
     }
 
+    bool testSerializationInvalidInputs( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        TurnOrders valid;
+        valid.color = humanColors[0];
+        PlayerOrder order;
+        order.type = OrderType::ToggleSleep;
+        order.heroId = 7;
+        order.tileIndex = 123;
+        valid.orders.push_back( order );
+
+        const std::vector<uint8_t> bytes = serializeTurnOrders( valid );
+        if ( bytes.empty() ) {
+            return false;
+        }
+
+        TurnOrders out;
+        if ( deserializeTurnOrders( {}, out ) ) {
+            return false;
+        }
+
+        std::vector<uint8_t> wrongVersion = bytes;
+        wrongVersion[0] = static_cast<uint8_t>( wrongVersion[0] + 1 );
+        if ( deserializeTurnOrders( wrongVersion, out ) ) {
+            return false;
+        }
+
+        std::vector<uint8_t> zeroVersion = bytes;
+        zeroVersion[0] = 0;
+        if ( deserializeTurnOrders( zeroVersion, out ) ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> versionOnly( bytes.begin(), bytes.begin() + 1 );
+        if ( deserializeTurnOrders( versionOnly, out ) ) {
+            return false;
+        }
+
+        std::vector<uint8_t> halfway( bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>( bytes.size() / 2 ) );
+        if ( deserializeTurnOrders( halfway, out ) ) {
+            return false;
+        }
+
+        std::vector<uint8_t> truncated = bytes;
+        truncated.pop_back();
+        if ( deserializeTurnOrders( truncated, out ) ) {
+            return false;
+        }
+
+        std::vector<uint8_t> trailing = bytes;
+        trailing.push_back( 0 );
+        trailing.push_back( 0xFF );
+        if ( deserializeTurnOrders( trailing, out ) ) {
+            return false;
+        }
+
+        return deserializeTurnOrders( bytes, out ) && out.orders.size() == 1 && out.orders[0].type == OrderType::ToggleSleep && out.orders[0].heroId == 7;
+    }
+
+    bool testDecisionNegativeGuards( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        // Wrong provided type must not be consumed by a button decision.
+        TurnResolutionResult mismatchResult;
+        std::vector<DecisionOrder> mismatchQueue;
+        DecisionOrder wrongType;
+        wrongType.type = DecisionType::IntegerChoice;
+        wrongType.value = 5;
+        mismatchQueue.push_back( wrongType );
+
+        bool wrongTypeLeftUnconsumed = false;
+        {
+            const ResolutionDecisionScope scope( mismatchResult, &mismatchQueue );
+            const int answer = fheroes2::showStandardTextMessage( "test", "yes or no", Dialog::YES | Dialog::NO );
+            DecisionOrder consumed;
+            wrongTypeLeftUnconsumed = ( answer == Dialog::NO ) && mismatchResult.decisions.empty()
+                                       && consumeResolutionDecision( DecisionType::IntegerChoice, consumed ) && consumed.value == 5
+                                       && mismatchResult.decisions.size() == 1;
+        }
+        if ( !wrongTypeLeftUnconsumed ) {
+            return false;
+        }
+
+        // A button decision whose value is not one of the shown buttons must not be consumed.
+        TurnResolutionResult invalidButtonResult;
+        std::vector<DecisionOrder> invalidButtonQueue;
+        DecisionOrder cancelChoice;
+        cancelChoice.type = DecisionType::ButtonChoice;
+        cancelChoice.value = Dialog::CANCEL;
+        invalidButtonQueue.push_back( cancelChoice );
+
+        bool invalidButtonLeftUnconsumed = false;
+        {
+            const ResolutionDecisionScope scope( invalidButtonResult, &invalidButtonQueue );
+            const int firstAnswer = fheroes2::showStandardTextMessage( "test", "yes or no", Dialog::YES | Dialog::NO );
+            const int secondAnswer = fheroes2::showStandardTextMessage( "test", "yes, no or cancel", Dialog::YES | Dialog::NO | Dialog::CANCEL );
+            invalidButtonLeftUnconsumed = firstAnswer == Dialog::NO && secondAnswer == Dialog::CANCEL && invalidButtonResult.decisions.size() == 1
+                                          && invalidButtonResult.decisions[0].value == Dialog::CANCEL;
+        }
+        if ( !invalidButtonLeftUnconsumed ) {
+            return false;
+        }
+
+        // Exhausted queue falls back to the headless default and does not invent decisions.
+        TurnResolutionResult exhaustedResult;
+        std::vector<DecisionOrder> oneDecision;
+        DecisionOrder yes;
+        yes.type = DecisionType::ButtonChoice;
+        yes.value = Dialog::YES;
+        oneDecision.push_back( yes );
+
+        bool exhaustionOk = false;
+        {
+            const ResolutionDecisionScope scope( exhaustedResult, &oneDecision );
+            const int first = fheroes2::showStandardTextMessage( "test", "first", Dialog::YES | Dialog::NO );
+            const int second = fheroes2::showStandardTextMessage( "test", "second", Dialog::YES | Dialog::NO );
+            exhaustionOk = first == Dialog::YES && second == Dialog::NO && exhaustedResult.decisions.size() == 1;
+        }
+        if ( !exhaustionOk ) {
+            return false;
+        }
+
+        // Decisions are consumed strictly in FIFO order. A later decision must not
+        // be consumed by an earlier different-type dialog.
+        TurnResolutionResult outOfOrderResult;
+        std::vector<DecisionOrder> outOfOrderQueue;
+        DecisionOrder queuedYes;
+        queuedYes.type = DecisionType::ButtonChoice;
+        queuedYes.value = Dialog::YES;
+        DecisionOrder queuedCount;
+        queuedCount.type = DecisionType::IntegerChoice;
+        queuedCount.value = 9;
+        queuedCount.accepted = true;
+        outOfOrderQueue.push_back( queuedYes );
+        outOfOrderQueue.push_back( queuedCount );
+
+        bool outOfOrderOk = false;
+        {
+            const ResolutionDecisionScope scope( outOfOrderResult, &outOfOrderQueue );
+
+            int32_t selectedBefore = -1;
+            const bool countBeforeButton = Dialog::SelectCount( "test count", 1, 10, selectedBefore );
+
+            const int buttonAnswer = fheroes2::showStandardTextMessage( "test", "queued button", Dialog::YES | Dialog::NO );
+
+            int32_t selectedAfter = 0;
+            const bool countAfterButton = Dialog::SelectCount( "test count", 1, 10, selectedAfter );
+
+            const int exhaustedDefault = fheroes2::showStandardTextMessage( "test", "exhausted", Dialog::YES | Dialog::NO );
+
+            outOfOrderOk = !countBeforeButton && selectedBefore == -1 && buttonAnswer == Dialog::YES && countAfterButton && selectedAfter == 9
+                           && exhaustedDefault == Dialog::NO && outOfOrderResult.decisions.size() == 2
+                           && outOfOrderResult.decisions[0].type == DecisionType::ButtonChoice && outOfOrderResult.decisions[0].value == Dialog::YES
+                           && outOfOrderResult.decisions[1].type == DecisionType::IntegerChoice && outOfOrderResult.decisions[1].value == 9;
+        }
+        if ( !outOfOrderOk ) {
+            return false;
+        }
+
+        // Direct interactive recording helpers record choices inside a resolution
+        // scope, ignore informational dialogs, and ignore calls outside any scope.
+        DecisionOrder integerRecorded;
+        integerRecorded.type = DecisionType::IntegerChoice;
+        integerRecorded.value = 3;
+        integerRecorded.accepted = true;
+
+        TurnResolutionResult recordedResult;
+        {
+            const ResolutionDecisionScope scope( recordedResult, nullptr );
+            recordDialogButtonDecision( Dialog::YES | Dialog::NO, Dialog::YES );
+            recordDialogButtonDecision( Dialog::OK, Dialog::OK );
+            recordDialogButtonDecision( Dialog::ZERO, Dialog::ZERO );
+            recordResolutionDecision( integerRecorded );
+        }
+        recordDialogButtonDecision( Dialog::YES | Dialog::NO, Dialog::NO );
+        recordResolutionDecision( integerRecorded );
+
+        return recordedResult.decisions.size() == 2 && recordedResult.decisions[0].type == DecisionType::ButtonChoice
+               && recordedResult.decisions[0].value == Dialog::YES && recordedResult.decisions[1].type == DecisionType::IntegerChoice
+               && recordedResult.decisions[1].value == 3;
+    }
+
+    bool testOrderFailurePaths( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( hero == nullptr ) {
+            return false;
+        }
+
+        TurnOrders collectionOrders;
+        collectionOrders.color = hero->GetColor();
+        const bool invalidDestinationRejected = !collectHeroMoveOrder( collectionOrders, *hero, static_cast<int32_t>( currentWorld.getSize() + 100 ) );
+        TurnOrders wrongColorOrders;
+        wrongColorOrders.color = humanColors[1];
+        const bool wrongColorActionRejected = !collectHeroActionOrder( wrongColorOrders, *hero, OrderType::ToggleSleep );
+        const bool moveAsActionRejected = !collectHeroActionOrder( collectionOrders, *hero, OrderType::MoveHero );
+        const bool removeMissingRejected = !removeHeroMoveOrder( collectionOrders, 999999 );
+
+        const uint64_t initialHash = Game::HashWorldState();
+
+        TurnOrders invalidOrders;
+        invalidOrders.color = humanColors[0];
+
+        PlayerOrder missingHero;
+        missingHero.type = OrderType::MoveHero;
+        missingHero.heroId = 999999;
+        missingHero.tileIndex = hero->GetIndex();
+        invalidOrders.orders.push_back( missingHero );
+
+        PlayerOrder emptyPath;
+        emptyPath.type = OrderType::MoveHero;
+        emptyPath.heroId = hero->GetID();
+        emptyPath.tileIndex = hero->GetIndex();
+        invalidOrders.orders.push_back( emptyPath );
+
+        PlayerOrder missingCastle;
+        missingCastle.type = OrderType::BuildCastle;
+        missingCastle.tileIndex = -1;
+        missingCastle.objectIndex = BUILD_THIEVESGUILD;
+        invalidOrders.orders.push_back( missingCastle );
+
+        PlayerOrder unaffordableTrade;
+        unaffordableTrade.type = OrderType::MarketplaceTrade;
+        unaffordableTrade.objectIndex = Resource::GOLD;
+        unaffordableTrade.secondaryIndex = Resource::WOOD;
+        unaffordableTrade.count = 100000000U;
+        unaffordableTrade.count2 = 1;
+        invalidOrders.orders.push_back( unaffordableTrade );
+
+        TurnResolutionResult result;
+        const fheroes2::GameMode mode = Game::ResolveTurnOrders( invalidOrders, result, false );
+        const bool unchanged = ( Game::HashWorldState() == initialHash );
+        if ( !invalidDestinationRejected || !wrongColorActionRejected || !moveAsActionRejected || !removeMissingRejected || mode != fheroes2::GameMode::CANCEL
+             || !unchanged || !result.isPathBlocked( hero->GetID() ) ) {
+            return false;
+        }
+
+        // A valid action order attributed to the wrong player must be ignored.
+        PlayerOrder wrongColorAction;
+        wrongColorAction.type = OrderType::ToggleSleep;
+        wrongColorAction.heroId = hero->GetID();
+        wrongColorAction.tileIndex = hero->GetIndex();
+        wrongColorOrders.orders.push_back( wrongColorAction );
+
+        TurnResolutionResult wrongColorResult;
+        if ( Game::ResolveTurnOrders( wrongColorOrders, wrongColorResult, false ) != fheroes2::GameMode::CANCEL || Game::HashWorldState() != initialHash
+             || !wrongColorResult.blockedHeroIds.empty() ) {
+            return false;
+        }
+
+        // Management orders must not mutate state when the kingdom cannot pay.
+        bool insufficientFundsOk = false;
+        for ( const PlayerColor color : humanColors ) {
+            Kingdom & kingdom = currentWorld.GetKingdom( color );
+            for ( Castle * castle : kingdom.GetCastles() ) {
+                if ( castle == nullptr ) {
+                    continue;
+                }
+
+                configureCastle( *castle, { BUILD_CASTLE, DWELLING_MONSTER1 } );
+                if ( castle->CheckBuyBuilding( BUILD_THIEVESGUILD ) != BuildingStatus::ALLOW_BUILD ) {
+                    continue;
+                }
+
+                kingdom.OddFundsResource( kingdom.GetFunds() );
+                const uint64_t preHash = Game::HashWorldState();
+
+                TurnOrders unpaidOrders;
+                unpaidOrders.color = castle->GetColor();
+                PlayerOrder buildOrder;
+                buildOrder.type = OrderType::BuildCastle;
+                buildOrder.tileIndex = castle->GetIndex();
+                buildOrder.objectIndex = BUILD_THIEVESGUILD;
+                unpaidOrders.orders.push_back( buildOrder );
+
+                TurnResolutionResult unpaidResult;
+                insufficientFundsOk = Game::ResolveTurnOrders( unpaidOrders, unpaidResult, false ) == fheroes2::GameMode::CANCEL
+                                      && Game::HashWorldState() == preHash && !castle->isBuild( BUILD_THIEVESGUILD )
+                                      && Game::ResolveTurnOrders( unpaidOrders, unpaidResult, false ) == fheroes2::GameMode::CANCEL
+                                      && Game::HashWorldState() == preHash;
+                break;
+            }
+            if ( insufficientFundsOk ) {
+                break;
+            }
+        }
+        if ( !insufficientFundsOk ) {
+            return false;
+        }
+
+        // Orders for a dismissed (inactive) hero must be ignored.
+        Heroes * dismissedHero = findHeroForColor( humanColors[0] );
+        if ( dismissedHero == nullptr ) {
+            return false;
+        }
+        const int32_t dismissedHeroId = dismissedHero->GetID();
+        dismissedHero->Dismiss( 0 );
+        if ( dismissedHero->isActive() ) {
+            return false;
+        }
+
+        const uint64_t dismissedHash = Game::HashWorldState();
+        TurnOrders dismissedOrders;
+        dismissedOrders.color = humanColors[0];
+        PlayerOrder dismissedAction;
+        dismissedAction.type = OrderType::ToggleSleep;
+        dismissedAction.heroId = dismissedHeroId;
+        dismissedAction.tileIndex = 0;
+        dismissedOrders.orders.push_back( dismissedAction );
+
+        TurnResolutionResult dismissedResult;
+        return Game::ResolveTurnOrders( dismissedOrders, dismissedResult, false ) == fheroes2::GameMode::CANCEL
+               && Game::HashWorldState() == dismissedHash;
+    }
+
+    bool testOrderReplayDeterminism( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        const int32_t runStart = findOpenHorizontalRun();
+        if ( runStart < 0 ) {
+            return false;
+        }
+
+        Heroes * hero0 = findHeroForColor( humanColors[0] );
+        Heroes * hero1 = findHeroForColor( humanColors[1] );
+        if ( hero0 == nullptr || hero1 == nullptr ) {
+            return false;
+        }
+
+        relocateHeroesToOpenRun( *hero0, *hero1, runStart );
+
+        TurnOrders orders;
+        orders.color = humanColors[0];
+        if ( !collectHeroMoveOrder( orders, *hero0, runStart + 1 ) || !collectHeroActionOrder( orders, *hero0, OrderType::ToggleSleep ) ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> bytes = serializeTurnOrders( orders );
+        TurnOrders decoded;
+        if ( bytes.empty() || !deserializeTurnOrders( bytes, decoded ) ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> preState = Game::SerializeWorldState();
+        const uint64_t preHash = Game::HashWorldState();
+        if ( preState.empty() || preHash == 0 ) {
+            return false;
+        }
+
+        TurnResolutionResult firstResult;
+        if ( Game::ResolveTurnOrders( decoded, firstResult, false ) != fheroes2::GameMode::CANCEL ) {
+            return false;
+        }
+        const uint64_t postHash = Game::HashWorldState();
+        if ( postHash == preHash ) {
+            return false;
+        }
+
+        for ( int replay = 0; replay < 2; ++replay ) {
+            if ( !Game::DeserializeWorldState( preState ) ) {
+                return false;
+            }
+
+            TurnResolutionResult replayResult;
+            if ( Game::ResolveTurnOrders( decoded, replayResult, false ) != fheroes2::GameMode::CANCEL || Game::HashWorldState() != postHash ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool testOrderSequenceAndReplacement( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        const int32_t runStart = findOpenHorizontalRun();
+        if ( runStart < 0 ) {
+            return false;
+        }
+
+        Heroes * hero0 = findHeroForColor( humanColors[0] );
+        Heroes * hero1 = findHeroForColor( humanColors[1] );
+        if ( hero0 == nullptr || hero1 == nullptr ) {
+            return false;
+        }
+
+        relocateHeroesToOpenRun( *hero0, *hero1, runStart );
+        const bool wasSleeping = hero0->Modes( Heroes::SLEEPER );
+
+        TurnOrders orders;
+        orders.color = hero0->GetColor();
+        if ( !collectHeroMoveOrder( orders, *hero0, runStart + 1 ) || !collectHeroActionOrder( orders, *hero0, OrderType::ToggleSleep ) ) {
+            return false;
+        }
+        if ( orders.orders.size() != 2 || orders.orders[0].type != OrderType::MoveHero || orders.orders[1].type != OrderType::ToggleSleep ) {
+            return false;
+        }
+
+        TurnResolutionResult result;
+        if ( Game::ResolveTurnOrders( orders, result, false ) != fheroes2::GameMode::CANCEL || hero0->Modes( Heroes::SLEEPER ) == wasSleeping
+             || hero0->GetIndex() != runStart + 1 ) {
+            return false;
+        }
+
+        // Replacing a move order keeps a single latest order and goes to the new destination.
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        hero0 = findHeroForColor( humanColors[0] );
+        hero1 = findHeroForColor( humanColors[1] );
+        if ( hero0 == nullptr || hero1 == nullptr ) {
+            return false;
+        }
+        relocateHeroesToOpenRun( *hero0, *hero1, runStart );
+
+        TurnOrders replacement;
+        replacement.color = hero0->GetColor();
+        if ( !collectHeroMoveOrder( replacement, *hero0, runStart + 1 ) || !collectHeroMoveOrder( replacement, *hero0, runStart + 2 ) ) {
+            return false;
+        }
+        if ( replacement.orders.size() != 1 || replacement.orders[0].tileIndex != runStart + 2 ) {
+            return false;
+        }
+
+        TurnResolutionResult replacementResult;
+        if ( Game::ResolveTurnOrders( replacement, replacementResult, false ) != fheroes2::GameMode::CANCEL || hero0->GetIndex() != runStart + 2 ) {
+            return false;
+        }
+
+        if ( !removeHeroMoveOrder( replacement, hero0->GetID() ) || !replacement.empty() ) {
+            return false;
+        }
+
+        return true;
+    }
+
+    bool testBlockedActualMineCaptured( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        if ( runStart < 0 ) {
+            return false;
+        }
+
+        Heroes * hero0 = findHeroForColor( humanColors[0] );
+        Heroes * hero1 = findHeroForColor( humanColors[1] );
+        if ( hero0 == nullptr || hero1 == nullptr ) {
+            return false;
+        }
+
+        relocateHeroesToOpenRun( *hero0, *hero1, runStart );
+        const int32_t destination = runStart + 2;
+        currentWorld.getTile( destination ).setMainObjectType( MP2::OBJ_MINE );
+
+        TurnOrders orders;
+        orders.color = humanColors[0];
+        if ( !collectHeroMoveOrder( orders, *hero0, destination ) ) {
+            return false;
+        }
+        const PlayerOrder * order = orders.findHeroMove( hero0->GetID() );
+        if ( order == nullptr || order->path.size() < 2 || order->destinationObjectType != MP2::OBJ_MINE ) {
+            return false;
+        }
+
+        const PlayerColor newOwner = ( order->destinationObjectOwner == PlayerColor::BLUE ? PlayerColor::GREEN : PlayerColor::BLUE );
+        currentWorld.CaptureObject( destination, newOwner );
+
+        TurnResolutionResult result;
+        const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
+        return mode == fheroes2::GameMode::CANCEL && result.isPathBlocked( hero0->GetID() ) && hero0->isActive() && hero0->GetIndex() == destination - 1;
+    }
+
+    bool testBlockedActualMonsterRemoved( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        if ( runStart < 0 ) {
+            return false;
+        }
+
+        Heroes * hero0 = findHeroForColor( humanColors[0] );
+        Heroes * hero1 = findHeroForColor( humanColors[1] );
+        if ( hero0 == nullptr || hero1 == nullptr ) {
+            return false;
+        }
+
+        relocateHeroesToOpenRun( *hero0, *hero1, runStart );
+        const int32_t destination = runStart + 2;
+        currentWorld.getTile( destination ).setMainObjectType( MP2::OBJ_MONSTER );
+
+        TurnOrders orders;
+        orders.color = humanColors[0];
+        if ( !collectHeroMoveOrder( orders, *hero0, destination ) ) {
+            return false;
+        }
+        const PlayerOrder * order = orders.findHeroMove( hero0->GetID() );
+        if ( order == nullptr || order->path.size() < 2 || order->destinationObjectType != MP2::OBJ_MONSTER ) {
+            return false;
+        }
+
+        // Simulate player 0 killing the monster before this order resolves.
+        currentWorld.getTile( destination ).setMainObjectType( MP2::OBJ_NONE );
+
+        TurnResolutionResult result;
+        const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
+        return mode == fheroes2::GameMode::CANCEL && result.isPathBlocked( hero0->GetID() ) && hero0->isActive() && hero0->GetIndex() == destination - 1;
+    }
+
+    bool testMultiHeroOrders( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        PlayerColor multiHeroColor = PlayerColor::NONE;
+        std::vector<Heroes *> heroes;
+        for ( const PlayerColor color : humanColors ) {
+            heroes.clear();
+            for ( Heroes * hero : World::Get().GetKingdom( color ).GetHeroes() ) {
+                if ( hero != nullptr && hero->isActive() && hero->MayStillMove( true, true ) ) {
+                    heroes.push_back( hero );
+                }
+            }
+            if ( heroes.size() >= 2 ) {
+                multiHeroColor = color;
+                break;
+            }
+        }
+        if ( multiHeroColor == PlayerColor::NONE ) {
+            return false;
+        }
+
+        const int32_t runStart = findOpenHorizontalRun();
+        if ( runStart < 0 ) {
+            return false;
+        }
+
+        Heroes * heroA = heroes[0];
+        Heroes * heroB = heroes[1];
+        const int32_t heroAId = heroA->GetID();
+        const int32_t heroBId = heroB->GetID();
+
+        heroA->GetPath().Reset();
+        heroA->SetMove( false );
+        heroB->GetPath().Reset();
+        heroB->SetMove( false );
+        heroA->Move2Dest( runStart );
+        heroB->Move2Dest( runStart + 4 );
+        World::Get().resetPathfinder();
+        World::Get().ClearFog( multiHeroColor );
+
+        TurnOrders orders;
+        orders.color = multiHeroColor;
+        if ( !collectHeroMoveOrder( orders, *heroA, runStart + 1 ) || !collectHeroMoveOrder( orders, *heroB, runStart + 3 ) ) {
+            return false;
+        }
+        if ( orders.orders.size() != 2 || orders.orders[0].heroId != heroAId || orders.orders[1].heroId != heroBId ) {
+            return false;
+        }
+
+        TurnResolutionResult result;
+        if ( Game::ResolveTurnOrders( orders, result, false ) != fheroes2::GameMode::CANCEL ) {
+            return false;
+        }
+
+        const Heroes * resolvedA = World::Get().GetHeroes( heroAId );
+        const Heroes * resolvedB = World::Get().GetHeroes( heroBId );
+        return resolvedA != nullptr && resolvedB != nullptr && resolvedA->GetIndex() == runStart + 1 && resolvedB->GetIndex() == runStart + 3;
+    }
+
     bool testMarketplaceTradeOrder( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -983,13 +2175,11 @@ namespace
         TurnOrders orders;
         orders.color = humanColors[0];
         setActiveOrderCollection( &orders );
-        kingdom.OddFundsResource( Funds( Resource::WOOD, 1 ) );
-        kingdom.AddFundsResource( Funds( Resource::GOLD, 7 ) );
-        recordMarketplaceTradeOrder( kingdom, Resource::WOOD, Resource::GOLD, 1, 7 );
+        const bool traded = executeMarketplaceTrade( kingdom, Resource::WOOD, Resource::GOLD, 1, 7 );
         setActiveOrderCollection( nullptr );
 
         const uint64_t postHash = Game::HashWorldState();
-        if ( orders.empty() || postHash == preHash ) {
+        if ( !traded || orders.orders.size() != 1 || orders.orders[0].type != OrderType::MarketplaceTrade || postHash == preHash ) {
             return false;
         }
 
@@ -1193,6 +2383,20 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.order_collection_no_mutation", [&mapPath]() { return testOrderCollectionNoMutation( mapPath ); } },
         { "state.hero_sleep_order", [&mapPath]() { return testHeroSleepOrder( mapPath ); } },
         { "state.order_serialization", [&mapPath]() { return testOrderSerialization( mapPath ); } },
+        { "state.serialization_invalid_inputs", [&mapPath]() { return testSerializationInvalidInputs( mapPath ); } },
+        { "state.orders.failure_paths", [&mapPath]() { return testOrderFailurePaths( mapPath ); } },
+        { "state.orders.sequence_and_replacement", [&mapPath]() { return testOrderSequenceAndReplacement( mapPath ); } },
+        { "state.orders.replay_determinism", [&mapPath]() { return testOrderReplayDeterminism( mapPath ); } },
+        { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
+        { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
+        { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },
+        { "state.orders.castle_buy_boat", [&mapPath]() { return testCastleBuyBoatOrder( mapPath ); } },
+        { "state.orders.hero_buy_spellbook", [&mapPath]() { return testHeroBuySpellBookOrder( mapPath ); } },
+        { "state.orders.hero_cast_spell", [&mapPath]() { return testHeroCastSpellOrder( mapPath ); } },
+        { "state.orders.hero_default_action", [&mapPath]() { return testHeroDefaultActionOrder( mapPath ); } },
+        { "state.orders.castle_army_bar_hook", [&mapPath]() { return testCastleArmyBarChangeHook( mapPath ); } },
+        { "state.orders.army_formation_helpers", [&mapPath]() { return testArmyFormationOrderHelpers( mapPath ); } },
+        { "state.orders.marketplace_trade_helper", [&mapPath]() { return testMarketplaceTradeHelper( mapPath ); } },
         { "state.decision.buttons_and_count", [&mapPath]() { return testDecisionButtonsAndCount( mapPath ); } },
         { "state.decision.marketplace_sequence", [&mapPath]() { return testDecisionMarketplace( mapPath ); } },
         { "state.decision.army_join_with_cost", [&mapPath]() { return testDecisionArmyJoinWithCost( mapPath ); } },
@@ -1200,11 +2404,15 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.decision.recruit_monster", [&mapPath]() { return testDecisionRecruitMonster( mapPath ); } },
         { "state.decision.arena_skill", [&mapPath]() { return testDecisionArenaSkill( mapPath ); } },
         { "state.decision.level_up_skill", [&mapPath]() { return testDecisionLevelUpSkill( mapPath ); } },
+        { "state.decision.negative_guards", [&mapPath]() { return testDecisionNegativeGuards( mapPath ); } },
         { "simultaneous.blocked_occupied_tile", [&mapPath]() { return testBlockedOccupiedTile( mapPath ); } },
         { "simultaneous.blocked_destination_changed", [&mapPath]() { return testBlockedDestinationChanged( mapPath ); } },
+        { "simultaneous.blocked_mine_captured", [&mapPath]() { return testBlockedActualMineCaptured( mapPath ); } },
+        { "simultaneous.blocked_monster_removed", [&mapPath]() { return testBlockedActualMonsterRemoved( mapPath ); } },
         { "simultaneous.scripted_turns", [&mapPath]() { return testScriptedSimultaneousTurns( mapPath ); } },
         { "simultaneous.session_restores_windows", [&mapPath]() { return testSimultaneousSessionRestoresWindows( mapPath ); } },
         { "simultaneous.session_blocked_order", [&mapPath]() { return testSimultaneousSessionBlockedOrder( mapPath ); } },
+        { "simultaneous.multi_hero_orders", [&mapPath]() { return testMultiHeroOrders( mapPath ); } },
         { "simultaneous.marketplace_trade_order", [&mapPath]() { return testMarketplaceTradeOrder( mapPath ); } },
         { "simultaneous.castle_army_state_order", [&mapPath]() { return testCastleArmyStateOrder( mapPath ); } },
         { "simultaneous.hero_army_state_order", [&mapPath]() { return testHeroArmyStateOrder( mapPath ); } },

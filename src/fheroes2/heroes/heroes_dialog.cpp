@@ -585,14 +585,12 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
         else if ( !readonly && !isEditor && le.MouseClickLeft( rectSpreadArmyFormat ) && !_army.isSpreadFormation() ) {
             cursorFormat.setPosition( army1_pt.x, army1_pt.y );
             needRedraw = true;
-            _army.SetSpreadFormation( true );
-            recordHeroArmyStateOrder( *this );
+            setHeroArmySpreadFormation( *this, true );
         }
         else if ( !readonly && !isEditor && le.MouseClickLeft( rectGroupedArmyFormat ) && _army.isSpreadFormation() ) {
             cursorFormat.setPosition( army2_pt.x, army2_pt.y );
             needRedraw = true;
-            _army.SetSpreadFormation( false );
-            recordHeroArmyStateOrder( *this );
+            setHeroArmySpreadFormation( *this, false );
         }
         else if ( le.isMouseCursorPosInArea( secskill_bar.GetArea() ) && secskill_bar.QueueEventProcessing( &message ) ) {
             if ( isEditor ) {

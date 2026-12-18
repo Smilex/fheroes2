@@ -596,10 +596,7 @@ namespace
             }
 
             if ( row.castle != nullptr ) {
-                recordCastleArmyStateOrder( *row.castle );
-                if ( Heroes * hero = world.GetHero( *row.castle ); hero != nullptr ) {
-                    recordHeroArmyStateOrder( *hero );
-                }
+                recordCastleArmyBarChange( *row.castle, world.GetHero( *row.castle ) );
             }
 
             return true;
@@ -612,10 +609,7 @@ namespace
             }
 
             if ( row.castle != nullptr ) {
-                recordCastleArmyStateOrder( *row.castle );
-                if ( Heroes * hero = world.GetHero( *row.castle ); hero != nullptr ) {
-                    recordHeroArmyStateOrder( *hero );
-                }
+                recordCastleArmyBarChange( *row.castle, world.GetHero( *row.castle ) );
             }
 
             return true;

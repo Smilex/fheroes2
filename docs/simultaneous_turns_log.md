@@ -487,3 +487,37 @@ no source edits before Step 0 map; no commits on master.
   - `simultaneous.session_blocked_order`: drives both move orders through the
     session callbacks and verifies fixed resolution order and blocked stop.
 - Verified `./fheroes2 --order-tests maps/7_deserts.fh2m`: 23 passed, 0 failed.
+
+## Order test hardening (critique items 4-8)
+
+- Item 4: added malformed/truncated/wrong-version/trailing-byte order
+  serialization tests (`state.serialization_invalid_inputs`) and strengthened
+  field-by-field round-trip assertions, including route steps, destination
+  snapshot and payload bytes. `deserializeTurnOrders()` now rejects trailing
+  bytes after a valid payload.
+- Item 5: added record -> snapshot restore -> resolution replay tests for
+  `BuildCastle`, `RecruitCastleMonster`, `RecruitCastleHero`,
+  `BuyCastleBoat`, `BuySpellBook`, `CastSpell`, `DefaultHeroAction`,
+  `MarketplaceTrade`, `SetCastleArmy`, `SetHeroArmy`, `SetHeroArtifacts`,
+  `DismissHero`, `DigArtifact`, `MoveHero` and `ToggleSleep`. Fixtures use
+  `Castle::loadFromResurrectionMap()` to build valid castle states where the map
+  itself bans construction, and create a coastal tile below a castle for the
+  shipyard/boat path.
+- Item 6: extracted non-UI mutation helpers used by the actual dialogs
+  (`executeMarketplaceTrade`, `swapCastleAndHeroArmies`,
+  `setHeroArmySpreadFormation`, `setCastleArmySpreadFormation`,
+  `recordCastleArmyBarChange`) and tested those helpers instead of only calling
+  recording functions directly. Tests assert the recorded order types and
+  replay the resulting state.
+- Item 7: expanded failure-path and sequencing coverage: invalid destinations,
+  wrong player, dismissed hero, unaffordable management orders, missing
+  entities, multi-order/step sequencing, move-order replacement, multi-hero
+  resolution, real mine-capture and monster-removal destination changes, and
+  repeated replay determinism (`state.orders.replay_determinism`).
+- Item 8: added decision negative guards for wrong decision types, invalid
+  button values, exhausted queues, strict FIFO/out-of-order decisions, and the
+  interactive recording helpers (including calls outside a resolution scope).
+  Decision consumers now advance only when the queued decision actually matches.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 41 passed,
+  0 failed, 0 filtered out. Legacy filtered runs (`state.` and `simultaneous.`)
+  also pass.
