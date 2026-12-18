@@ -245,3 +245,29 @@ no source edits before Step 0 map; no commits on master.
   but interactive playback animation can only be judged with the GUI/assets
   which are not present in this workspace; per the prompt, leaving a clean
   Step 3 is preferable to an unverified flaky playback implementation.
+
+## Post-Step 3 fix — immediate movement in sequential play
+
+- Report: during normal play the player could not start hero movement
+  immediately because Step 2 deferred all human move orders until End Turn.
+  Also `collectHeroMoveOrder()` rejected sleeping heroes via
+  `MayStillMove( true, false )`, unlike the original input path which ignored
+  sleeper mode when starting movement.
+- Fix:
+  - `HumanTurn()` tracks `_ordersAreDeferred` (only true for simultaneous
+    order windows) and `_resolveOrdersRequested`. In sequential mode, confirming
+    an already-previewed path (second click on the same tile, `M`/move button,
+    or repeated arrow-key target) requests immediate resolution and breaks out
+    of the input loop.
+  - `StartGame()` handles that request outside `HumanTurn()`: it extracts the
+    focused hero's order, calls `Game::ResolveTurnOrders( ..., true )` to animate
+    it, then re-enters `HumanTurn( true, ... )` (preserving focus and skipping
+    day-start setup again) for the rest of the same turn. Other queued hero
+    orders remain collected until confirmed or End Turn.
+  - `collectHeroMoveOrder()` now uses `MayStillMove( true, true )` so a sleeping
+    hero can be ordered to move (movement wakes it via `SetMove(true)`, matching
+    the original `MayStillMove( false, true )` behavior).
+- Verification: rebuilt successfully; both headless harnesses still pass with
+  the same outputs (`round-trip/repeat-run/order collection: PASS`;
+  `blocked-path: PASS`; 3 scripted simultaneous turns `PASS`). Interactive
+  immediate movement and sleeping-hero movement still need human GUI playtest.

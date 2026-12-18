@@ -972,6 +972,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 
                 TurnOrders humanOrders;
                 humanOrders.color = playerColor;
+                bool isFirstHumanCall = true;
 
                 switch ( kingdom.GetControl() ) {
                 case CONTROL_HUMAN:
@@ -1012,7 +1013,46 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     _iconsPanel.showIcons( ICON_ANY );
                     _iconsPanel.setRedraw();
 
-                    res = HumanTurn( isLoadedFromSave, humanOrders );
+                    isFirstHumanCall = true;
+                    while ( true ) {
+                        res = HumanTurn( isFirstHumanCall ? isLoadedFromSave : true, humanOrders );
+
+                        if ( res == fheroes2::GameMode::CANCEL && _resolveOrdersRequested ) {
+                            _resolveOrdersRequested = false;
+
+                            TurnOrders immediateOrders;
+                            immediateOrders.color = playerColor;
+
+                            if ( const Heroes * focusedHero = GetFocusHeroes(); focusedHero != nullptr ) {
+                                const int32_t focusedHeroId = focusedHero->GetID();
+                                auto orderIter = std::find_if( humanOrders.heroMoves.begin(), humanOrders.heroMoves.end(),
+                                                               [focusedHeroId]( const HeroMoveOrder & order ) { return order.heroId == focusedHeroId; } );
+                                if ( orderIter != humanOrders.heroMoves.end() ) {
+                                    immediateOrders.heroMoves.push_back( std::move( *orderIter ) );
+                                    humanOrders.heroMoves.erase( orderIter );
+                                }
+                            }
+
+                            if ( immediateOrders.empty() ) {
+                                immediateOrders = std::move( humanOrders );
+                                humanOrders.clear();
+                            }
+
+                            if ( !immediateOrders.empty() ) {
+                                TurnResolutionResult resolutionResult;
+                                const fheroes2::GameMode resolutionMode = Game::ResolveTurnOrders( immediateOrders, resolutionResult, true );
+                                if ( resolutionMode != fheroes2::GameMode::CANCEL ) {
+                                    res = resolutionMode;
+                                    break;
+                                }
+                            }
+
+                            isFirstHumanCall = false;
+                            continue;
+                        }
+
+                        break;
+                    }
 
                     if ( res == fheroes2::GameMode::END_TURN && !humanOrders.empty() ) {
                         TurnResolutionResult resolutionResult;
@@ -1148,6 +1188,8 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSave, TurnOrders & orders, const bool isOrderCollectionOnly )
 {
     _activeOrders = &orders;
+    _ordersAreDeferred = isOrderCollectionOnly;
+    _resolveOrdersRequested = false;
 
     if ( isLoadedFromSave ) {
         updateFocus();
@@ -1263,6 +1305,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
             // Control has just been transferred to AI, end the turn immediately
             if ( player->isAIAutoControlMode() ) {
                 _activeOrders = nullptr;
+                _ordersAreDeferred = false;
                 return fheroes2::GameMode::END_TURN;
             }
         }
@@ -1551,6 +1594,11 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
             if ( res != fheroes2::GameMode::CANCEL ) {
                 break;
             }
+
+            if ( _resolveOrdersRequested ) {
+                res = fheroes2::GameMode::CANCEL;
+                break;
+            }
         }
 
         // Animation of the hero's movement
@@ -1754,6 +1802,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
     }
 
     _activeOrders = nullptr;
+    _ordersAreDeferred = false;
 
     return res;
 }

@@ -86,6 +86,10 @@ void Interface::AdventureMap::ShowPathOrStartMoveHero( Heroes * hero, const int3
     if ( _activeOrders != nullptr ) {
         const HeroMoveOrder * existing = _activeOrders->findHeroMove( hero->GetID() );
         if ( existing != nullptr && existing->destinationIndex == destinationIdx ) {
+            if ( !_ordersAreDeferred && !existing->path.empty() && hero->MayStillMove( false, true ) ) {
+                _resolveOrdersRequested = true;
+            }
+
             return;
         }
 
@@ -202,8 +206,13 @@ fheroes2::GameMode Interface::AdventureMap::EventHeroMovement()
         if ( _activeOrders != nullptr ) {
             const HeroMoveOrder * order = _activeOrders->findHeroMove( hero->GetID() );
             if ( order != nullptr && !order->path.empty() ) {
-                // The order is already queued and will be resolved after the order collection phase.
-                setRedraw( REDRAW_GAMEAREA | REDRAW_BUTTONS );
+                if ( _ordersAreDeferred ) {
+                    // The order is already queued and will be resolved after the order collection phase.
+                    setRedraw( REDRAW_GAMEAREA | REDRAW_BUTTONS );
+                }
+                else if ( hero->MayStillMove( false, true ) ) {
+                    _resolveOrdersRequested = true;
+                }
 
                 return fheroes2::GameMode::CANCEL;
             }

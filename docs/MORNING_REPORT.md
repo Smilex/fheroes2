@@ -57,11 +57,13 @@ Branch: `simultaneous-turns` (4 commits: Steps 0-3; Step 4 skipped).
 - Simultaneous mode is enabled automatically for the existing **2-human
   hot-seat menu entry** (`Game::TYPE_HOTSEAT | TYPE_SIMULTANEOUS`); there is no
   new menu, lobby, or setting.
-- Human hero movement is now collected and resolved **after End Turn** in all
-  modes, including normal single-player (previously hero movement/animation
-  started immediately on the second click). The gameplay path is the same
-  (`calculatePath`/`SetMove`/`Heroes::Move`/`Action`), but the interactive
-  timing/UX changed.
+- In simultaneous mode, human hero moves are deferred until both players end
+  their order window and resolve in player 0 then player 1 order. In normal
+  sequential single-player / 3+ player hot-seat, confirming a hero's path
+  resolves that hero immediately (outside the input loop through
+  `Game::ResolveTurnOrders`) and re-enters the map input loop, preserving the
+  original immediate-movement feel. An initial implementation deferred all
+  modes; that was fixed after play feedback.
 - At the start of a simultaneous day, `ActionBeforeTurn()` and
   `ActionNewDayResourceUpdate( nullptr )` run for all human players **before**
   either order window so both windows share the same pre-turn state; as a

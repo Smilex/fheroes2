@@ -56,7 +56,7 @@ bool collectHeroMoveOrder( TurnOrders & orders, const Heroes & hero, const int32
         return false;
     }
 
-    if ( hero.GetColor() != orders.color || !hero.isActive() || !hero.MayStillMove( true, false ) ) {
+    if ( hero.GetColor() != orders.color || !hero.isActive() || !hero.MayStillMove( true, true ) ) {
         return false;
     }
 

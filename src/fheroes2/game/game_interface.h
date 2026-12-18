@@ -188,5 +188,7 @@ namespace Interface
 
         // Non-owning pointer to the order collection active during HumanTurn().
         TurnOrders * _activeOrders{ nullptr };
+        bool _ordersAreDeferred{ false };
+        bool _resolveOrdersRequested{ false };
     };
 }
