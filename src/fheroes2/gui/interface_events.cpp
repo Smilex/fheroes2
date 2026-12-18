@@ -44,6 +44,7 @@
 #include "game_interface.h" // IWYU pragma: associated
 #include "game_io.h"
 #include "game_mode.h"
+#include "game_network.h"
 #include "game_over.h"
 #include "game_turn_orders.h"
 #include "heroes.h"
@@ -87,7 +88,17 @@ void Interface::AdventureMap::ShowPathOrStartMoveHero( Heroes * hero, const int3
     if ( _activeOrders != nullptr ) {
         const PlayerOrder * existing = _activeOrders->findHeroMove( hero->GetID() );
         if ( existing != nullptr && existing->tileIndex == destinationIdx ) {
-            if ( !_ordersAreDeferred && !existing->path.empty() && hero->MayStillMove( false, true ) ) {
+            if ( _ordersAreDeferred ) {
+                if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
+                    const PlayerOrder orderCopy = *existing;
+                    if ( Game::requestNetworkLiveMove( orderCopy ) ) {
+                        removeHeroMoveOrder( *_activeOrders, orderCopy.heroId );
+                        _gameArea.SetRedraw();
+                        _buttonsPanel.setRedraw();
+                    }
+                }
+            }
+            else if ( !existing->path.empty() && hero->MayStillMove( false, true ) ) {
                 _resolveOrdersRequested = true;
             }
 

@@ -77,6 +77,11 @@ namespace Network
                     const int32_t transferBufferSize = 64 * 1024 * 1024;
                     SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_SendBufferSize, transferBufferSize );
                     SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_RecvBufferSize, transferBufferSize );
+                    // Raise the default 256 KiB/s pacing clamp so full world
+                    // snapshots and live movement updates are not artificially slow.
+                    const int32_t sendRate = 16 * 1024 * 1024;
+                    SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_SendRateMin, sendRate );
+                    SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_SendRateMax, sendRate );
                     SteamNetworkingUtils()->SetGlobalCallback_SteamNetConnectionStatusChanged( gnsStatusChanged );
                 }
             }

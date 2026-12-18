@@ -233,6 +233,16 @@ namespace Network
                     _remoteOrders[colorIter->second] = std::move( orders );
                 }
             }
+            else if ( event.message.type == MessageType::LiveMove ) {
+                TurnOrders orders;
+                if ( deserializeTurnOrdersPayload( event.message.payload, orders ) && orders.color == colorIter->second && orders.orders.size() == 1
+                     && orders.orders.front().type == OrderType::MoveHero ) {
+                    PendingLiveMove pending;
+                    pending.color = orders.color;
+                    pending.order = std::move( orders.orders.front() );
+                    _pendingLiveMoves.push_back( std::move( pending ) );
+                }
+            }
             break;
         }
         default:
@@ -289,6 +299,68 @@ namespace Network
             _activeCheats.push_back( cheat );
         }
         return true;
+    }
+
+    bool HostGameSession::submitLocalLiveMove( const PlayerOrder & order )
+    {
+        if ( _localColor == PlayerColor::NONE || order.type != OrderType::MoveHero ) {
+            return false;
+        }
+
+        PendingLiveMove pending;
+        pending.color = _localColor;
+        pending.order = order;
+        _pendingLiveMoves.push_back( std::move( pending ) );
+        return true;
+    }
+
+    bool HostGameSession::processPendingLiveMove()
+    {
+        if ( _pendingLiveMoves.empty() ) {
+            return false;
+        }
+
+        const PendingLiveMove action = std::move( _pendingLiveMoves.front() );
+        _pendingLiveMoves.pop_front();
+
+        const bool previousHeadless = Game::isHeadlessMode();
+        const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
+        struct LiveResolutionModeGuard
+        {
+            bool headless;
+            bool autoResolve;
+
+            ~LiveResolutionModeGuard()
+            {
+                Game::setHeadlessMode( headless );
+                Settings::Get().setBattleAutoResolve( autoResolve );
+            }
+        };
+
+        const LiveResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve };
+        Game::setHeadlessMode( true );
+        Settings::Get().setBattleAutoResolve( true );
+
+        if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState ) ) {
+            return false;
+        }
+
+        for ( const Game::NetworkCheat cheat : _activeCheats ) {
+            if ( !Game::applyNetworkCheat( cheat, _humanColors ) ) {
+                return false;
+            }
+        }
+
+        TurnOrders orders;
+        orders.color = action.color;
+        orders.orders.push_back( action.order );
+        TurnResolutionResult result;
+        const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
+        if ( mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( action.order.heroId ) ) {
+            _turnStartState = Game::SerializeWorldState();
+        }
+
+        return broadcastWorldState();
     }
 
     bool HostGameSession::resolveTurn( std::vector<TurnResolutionResult> & results, const bool interactive, const bool broadcastFinalState )
@@ -459,6 +531,22 @@ namespace Network
             return false;
         }
         return _session.send( MessageType::TurnOrders, payload, Channel::Orders, SendMode::ReliableOrdered );
+    }
+
+    bool ClientGameSession::submitLiveMove( const PlayerOrder & order )
+    {
+        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || order.type != OrderType::MoveHero ) {
+            return false;
+        }
+
+        TurnOrders orders;
+        orders.color = _localColor;
+        orders.orders.push_back( order );
+        const std::vector<uint8_t> payload = serializeTurnOrdersPayload( orders );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.send( MessageType::LiveMove, payload, Channel::Orders, SendMode::ReliableOrdered );
     }
 
     std::vector<TurnResolutionResult> ClientGameSession::takeResolutionResults()

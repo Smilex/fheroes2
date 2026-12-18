@@ -26,6 +26,8 @@
 
 #include "color.h"
 
+struct PlayerOrder;
+
 namespace Network
 {
     class ClientGameSession;
@@ -44,6 +46,10 @@ namespace Game
     // Opens the host-only multiplayer cheat menu. Returns true when a cheat was applied
     // and synchronized to clients.
     bool showNetworkCheatMenu();
+
+    // Requests immediate host-authoritative movement; queues behind any move
+    // already pending on the host.
+    bool requestNetworkLiveMove( const PlayerOrder & order );
 
     struct NetworkLaunchOptions
     {

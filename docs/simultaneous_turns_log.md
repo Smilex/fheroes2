@@ -1193,3 +1193,27 @@ no source edits before Step 0 map; no commits on master.
   without sleeping heroes.
 - Verification: default Make build 60 passed, 0 failed; GNS-enabled CMake build
   62 passed, 0 failed.
+
+## Double-click live movement synchronization
+
+- Added host-authoritative live movement for network order collection:
+  - first click on a destination queues the path preview as before,
+  - a second click (double-click) on the same destination removes the deferred
+    move order and requests immediate movement,
+  - host-local moves and remote `LiveMove` requests are serialized through a
+    shared host queue and resolved one at a time; queued moves wait for the
+    preceding movement to finish,
+  - host updates its persistent turn-start baseline after each live move so
+    end-of-turn resolution preserves the movement,
+  - host broadcasts a world-state snapshot after each live action; clients
+    refresh the adventure map mid-turn when it arrives,
+  - `MessageType::LiveMove` added (protocol version 4), reusing the versioned
+    `TurnOrders` payload with a single validated `MoveHero` order.
+- Increased GameNetworkingSockets send-rate clamp from the default 256 KiB/s to
+  16 MiB/s so world snapshots and live movement updates are delivered promptly
+  (GNS smoke test dropped from ~3 seconds to ~0.14 seconds).
+- Added `state.network.live_move` covering queued host/client live moves,
+  one-at-a-time processing, client world updates, and preservation across
+  end-of-turn resolution.
+- Verification: default Make build 61 passed, 0 failed; GNS-enabled CMake build
+  63 passed, 0 failed.

@@ -91,7 +91,7 @@ namespace Network
 
         bool isValidMessageType( const uint8_t type )
         {
-            return type <= static_cast<uint8_t>( MessageType::TurnStart );
+            return type <= static_cast<uint8_t>( MessageType::LiveMove );
         }
     }
 

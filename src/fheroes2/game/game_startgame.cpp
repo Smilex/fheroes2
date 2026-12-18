@@ -1048,6 +1048,17 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 LocalEvent & networkEvent = LocalEvent::Get();
                 while ( !networkHostSession->allOrdersReady() ) {
                     networkHostSession->process();
+                    if ( networkHostSession->processPendingLiveMove() ) {
+                        Settings::Get().SetCurrentColor( networkHostSession->localColor() );
+                        Interface::GameArea::updateMapFogDirections();
+                        reset();
+                        ResetFocus( GameFocus::HEROES, false );
+                        _radar.SetHide( false );
+                        _statusPanel.Reset();
+                        _gameArea.SetUpdateCursor();
+                        redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                        fheroes2::Display::instance().render();
+                    }
                     if ( !networkHostSession->allPlayersJoined() ) {
                         res = fheroes2::GameMode::MAIN_MENU;
                         break;
@@ -1058,6 +1069,10 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                             break;
                         }
                     }
+                }
+
+                // Drain live moves that arrived together with the final orders.
+                while ( networkHostSession->processPendingLiveMove() ) {
                 }
 
                 if ( res != fheroes2::GameMode::END_TURN ) {
@@ -1620,32 +1635,60 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
         }
 #endif
 
-        if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) && Game::isNetworkClient() ) {
-            Network::ClientGameSession * networkSession = Game::activeNetworkClientSession();
-            if ( networkSession == nullptr || !networkSession->isJoined() ) {
-                _activeOrders = nullptr;
-                _ordersAreDeferred = false;
-                setActiveOrderCollection( nullptr );
-                return fheroes2::GameMode::MAIN_MENU;
-            }
+        if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
+            if ( Game::isNetworkClient() ) {
+                Network::ClientGameSession * networkSession = Game::activeNetworkClientSession();
+                if ( networkSession == nullptr || !networkSession->isJoined() ) {
+                    _activeOrders = nullptr;
+                    _ordersAreDeferred = false;
+                    setActiveOrderCollection( nullptr );
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
 
-            const uint32_t updatesBefore = networkSession->worldStateUpdates();
-            networkSession->process();
-            if ( networkSession->worldStateUpdates() != updatesBefore ) {
-                // The host applied an authoritative update (for example a cheat)
-                // while this client was collecting orders. Rebuild local view state.
-                Settings::Get().SetCurrentColor( networkSession->localColor() );
-                Interface::GameArea::updateMapFogDirections();
-                reset();
-                _activeOrders = &orders;
-                _ordersAreDeferred = isOrderCollectionOnly;
-                setActiveOrderCollection( isOrderCollectionOnly ? &orders : nullptr );
-                ResetFocus( GameFocus::HEROES, false );
-                _radar.SetHide( false );
-                _statusPanel.Reset();
-                _gameArea.SetUpdateCursor();
-                redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
-                validateFadeInAndRender();
+                const uint32_t updatesBefore = networkSession->worldStateUpdates();
+                networkSession->process();
+                if ( networkSession->worldStateUpdates() != updatesBefore ) {
+                    // The host applied an authoritative update (a cheat or live
+                    // movement) while this client was collecting orders. Rebuild
+                    // the local view state.
+                    Settings::Get().SetCurrentColor( networkSession->localColor() );
+                    Interface::GameArea::updateMapFogDirections();
+                    reset();
+                    _activeOrders = &orders;
+                    _ordersAreDeferred = isOrderCollectionOnly;
+                    setActiveOrderCollection( isOrderCollectionOnly ? &orders : nullptr );
+                    ResetFocus( GameFocus::HEROES, false );
+                    _radar.SetHide( false );
+                    _statusPanel.Reset();
+                    _gameArea.SetUpdateCursor();
+                    redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                    validateFadeInAndRender();
+                }
+            }
+            else if ( Game::isNetworkHost() ) {
+                Network::HostGameSession * networkSession = Game::activeNetworkHostSession();
+                if ( networkSession == nullptr ) {
+                    _activeOrders = nullptr;
+                    _ordersAreDeferred = false;
+                    setActiveOrderCollection( nullptr );
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
+
+                networkSession->process();
+                if ( networkSession->processPendingLiveMove() ) {
+                    Settings::Get().SetCurrentColor( networkSession->localColor() );
+                    Interface::GameArea::updateMapFogDirections();
+                    reset();
+                    _activeOrders = &orders;
+                    _ordersAreDeferred = isOrderCollectionOnly;
+                    setActiveOrderCollection( isOrderCollectionOnly ? &orders : nullptr );
+                    ResetFocus( GameFocus::HEROES, false );
+                    _radar.SetHide( false );
+                    _statusPanel.Reset();
+                    _gameArea.SetUpdateCursor();
+                    redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                    validateFadeInAndRender();
+                }
             }
         }
 

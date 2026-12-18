@@ -505,6 +505,22 @@ fheroes2::GameMode Game::NetworkMenu()
     return result;
 }
 
+bool Game::requestNetworkLiveMove( const PlayerOrder & order )
+{
+    if ( !Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
+        return false;
+    }
+    if ( Game::isNetworkHost() ) {
+        Network::HostGameSession * session = Game::activeNetworkHostSession();
+        return session != nullptr && session->submitLocalLiveMove( order );
+    }
+    if ( Game::isNetworkClient() ) {
+        Network::ClientGameSession * session = Game::activeNetworkClientSession();
+        return session != nullptr && session->submitLiveMove( order );
+    }
+    return false;
+}
+
 bool Game::parseNetworkCheat( const std::string & name, NetworkCheat & cheat )
 {
     const std::string normalized = StringLower( name );

@@ -3449,6 +3449,125 @@ return false;
         return true;
     }
 
+    bool testNetworkLiveMove( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        Heroes * hostHero = findHeroForColor( humanColors[0] );
+        Heroes * clientHero = findHeroForColor( humanColors[1] );
+        if ( runStart < 0 || hostHero == nullptr || clientHero == nullptr ) {
+            return false;
+        }
+        const int32_t hostHeroId = hostHero->GetID();
+        const int32_t clientHeroId = clientHero->GetID();
+        relocateHeroesToOpenRun( *hostHero, *clientHero, runStart );
+        const int32_t hostStart = hostHero->GetIndex();
+        const int32_t clientStart = clientHero->GetIndex();
+
+        TurnOrders hostOrders;
+        hostOrders.color = humanColors[0];
+        TurnOrders clientOrders;
+        clientOrders.color = humanColors[1];
+        int32_t hostDest = -1;
+        int32_t clientDest = -1;
+        if ( !makeOrderFromCandidates( hostOrders, *hostHero, { runStart, runStart + 1 }, hostDest )
+             || !makeOrderFromCandidates( clientOrders, *clientHero, { runStart + 4, runStart + 3 }, clientDest ) ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+        Network::HostLobby host( std::move( hostTransport ), "live-move-map", "HostLive", humanColors );
+        Network::ClientLobby client( std::move( clientTransport ), std::string(), "ClientLive", std::vector<PlayerColor>() );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24686 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
+            client.process();
+        }
+        if ( !client.isReadyToStart() || client.localColor() != humanColors[1] ) {
+            return false;
+        }
+
+        host.gameSession().beginTurn();
+        if ( !host.gameSession().submitLocalLiveMove( hostOrders.orders.front() )
+             || !client.gameSession().submitLiveMove( clientOrders.orders.front() ) ) {
+            return false;
+        }
+        host.process();
+
+        // Only one live action is resolved per host tick; the other waits.
+        if ( !host.gameSession().processPendingLiveMove() ) {
+            return false;
+        }
+        Heroes * hostHeroAfterFirst = currentWorld.GetHeroes( hostHeroId );
+        Heroes * clientHeroAfterFirst = currentWorld.GetHeroes( clientHeroId );
+        if ( hostHeroAfterFirst == nullptr || clientHeroAfterFirst == nullptr || hostHeroAfterFirst->GetIndex() != hostDest
+             || clientHeroAfterFirst->GetIndex() != clientStart ) {
+            return false;
+        }
+        for ( int i = 0; i < 4; ++i ) {
+            client.process();
+        }
+
+        if ( !host.gameSession().processPendingLiveMove() ) {
+            return false;
+        }
+        Heroes * hostHeroAfterSecond = currentWorld.GetHeroes( hostHeroId );
+        Heroes * clientHeroAfterSecond = currentWorld.GetHeroes( clientHeroId );
+        if ( hostHeroAfterSecond == nullptr || clientHeroAfterSecond == nullptr || hostHeroAfterSecond->GetIndex() != hostDest
+             || clientHeroAfterSecond->GetIndex() != clientDest ) {
+            return false;
+        }
+        for ( int i = 0; i < 4; ++i ) {
+            client.process();
+        }
+
+        // End-of-turn resolution must preserve already executed live moves.
+        TurnOrders emptyHostOrders;
+        emptyHostOrders.color = humanColors[0];
+        TurnOrders emptyClientOrders;
+        emptyClientOrders.color = humanColors[1];
+        if ( !host.gameSession().submitLocalOrders( emptyHostOrders ) || !client.gameSession().submitOrders( emptyClientOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.gameSession().allOrdersReady(); ++i ) {
+            host.process();
+        }
+        std::vector<TurnResolutionResult> results;
+        if ( !host.gameSession().allOrdersReady() || !host.gameSession().resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+        hostHero = currentWorld.GetHeroes( hostHeroId );
+        clientHero = currentWorld.GetHeroes( clientHeroId );
+        if ( hostHero == nullptr || clientHero == nullptr || hostHero->GetIndex() != hostDest || clientHero->GetIndex() != clientDest
+             || hostStart == hostDest || clientStart == clientDest ) {
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testNetworkMoveSync( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -5060,6 +5179,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.cheats", [&mapPath]() { return testNetworkCheats( mapPath ); } },
         { "state.network.cheat_persistence", [&mapPath]() { return testNetworkCheatPersistence( mapPath ); } },
         { "state.network.move_sync", [&mapPath]() { return testNetworkMoveSync( mapPath ); } },
+        { "state.network.live_move", [&mapPath]() { return testNetworkLiveMove( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
