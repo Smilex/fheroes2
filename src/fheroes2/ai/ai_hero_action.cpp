@@ -50,6 +50,7 @@
 #include "game_delays.h"
 #include "game_interface.h"
 #include "game_mode.h"
+#include "game_network.h"
 #include "game_over.h"
 #include "game_static.h"
 #include "heroes.h"
@@ -2242,6 +2243,8 @@ void AI::HeroesAction( Heroes & hero, const int32_t dst_index )
 
         AI::Planner::Get().HeroesActionComplete( hero, dst_index, objectType );
     }
+
+    Game::notifyNetworkHostAIUpdate();
 }
 
 fheroes2::GameMode AI::HeroesMove( Heroes & hero )
@@ -2265,6 +2268,15 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
     if ( !path.isValidForMovement() ) {
         return fheroes2::GameMode::END_TURN;
     }
+
+    struct NetworkAIUpdateNotifier
+    {
+        ~NetworkAIUpdateNotifier()
+        {
+            Game::notifyNetworkHostAIUpdate();
+        }
+    };
+    const NetworkAIUpdateNotifier networkAIUpdateNotifier;
 
     hero.SetMove( true );
 
@@ -2365,6 +2377,7 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
                     if ( AIIsShowAnimationForHero( hero, colors ) ) {
                         gameArea.SetCenter( hero.GetCenter() );
                     }
+                    Game::notifyNetworkHostAIUpdate();
                 }
                 else {
                     const fheroes2::Point movement( hero.MovementDirection() );
@@ -2452,6 +2465,7 @@ void AI::HeroesCastDimensionDoor( Heroes & hero, const int32_t targetIndex )
     }
 
     hero.ActionNewPosition( false );
+    Game::notifyNetworkHostAIUpdate();
 
     DEBUG_LOG( DBG_AI, DBG_INFO, hero.GetName() << " moved to " << targetIndex )
 }
@@ -2496,6 +2510,7 @@ int32_t AI::HeroesCastSummonBoat( Heroes & hero, const int32_t boatDestinationIn
         gameArea.runSingleObjectAnimation( std::make_shared<Interface::ObjectFadingInInfo>( tileDest.getMainObjectPart()._uid, boatDestinationIndex, MP2::OBJ_BOAT ) );
     }
 
+    Game::notifyNetworkHostAIUpdate();
     DEBUG_LOG( DBG_AI, DBG_INFO, hero.GetName() << " summoned the boat from " << boatSource << " to " << boatDestinationIndex )
 
     return boatSource;

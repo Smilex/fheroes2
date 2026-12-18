@@ -27,11 +27,13 @@
 #include <utility>
 #include <vector>
 
+#include "color.h"
 #include "game.h"
 #include "game_io.h"
 #include "game_messages.h"
 #include "heroes.h"
 #include "players.h"
+#include "protocol.h"
 #include "settings.h"
 #include "world.h"
 
@@ -52,6 +54,16 @@ namespace Network
                 return PlayerColor::NONE;
             }
             return humanColors[slot];
+        }
+
+        uint64_t hashStateBytes( const std::vector<uint8_t> & state )
+        {
+            uint64_t hash = 14695981039346656037ULL;
+            for ( const uint8_t byte : state ) {
+                hash ^= byte;
+                hash *= 1099511628211ULL;
+            }
+            return hash;
         }
     }
 
@@ -172,7 +184,11 @@ namespace Network
         if ( state.empty() ) {
             return false;
         }
-        return _session.broadcast( MessageType::WorldState, state, Channel::Control, SendMode::ReliableOrdered );
+        if ( !_session.broadcast( MessageType::WorldState, state, Channel::Control, SendMode::ReliableOrdered ) ) {
+            return false;
+        }
+        _lastWorldStateHash = hashStateBytes( state );
+        return true;
     }
 
     bool HostGameSession::broadcastLiveMoveStart( const PlayerColor color, const PlayerOrder & order )
@@ -190,6 +206,45 @@ namespace Network
     bool HostGameSession::syncWorldState()
     {
         return broadcastWorldState();
+    }
+
+    bool HostGameSession::syncWorldStateIfChanged()
+    {
+        const std::vector<uint8_t> state = Game::SerializeWorldState();
+        if ( state.empty() ) {
+            return false;
+        }
+        const uint64_t stateHash = hashStateBytes( state );
+        if ( stateHash == _lastWorldStateHash ) {
+            return true;
+        }
+        if ( !_session.broadcast( MessageType::WorldState, state, Channel::Control, SendMode::ReliableOrdered ) ) {
+            return false;
+        }
+        _lastWorldStateHash = stateHash;
+        return true;
+    }
+
+    bool HostGameSession::broadcastLobbyState( const LobbyStateMessage & state )
+    {
+        const std::vector<uint8_t> payload = serializeLobbyState( state );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.broadcast( MessageType::LobbyState, payload, Channel::Control, SendMode::ReliableOrdered );
+    }
+
+    bool HostGameSession::broadcastAITurnStart( const PlayerColor color )
+    {
+        if ( Color::Count( static_cast<PlayerColorsSet>( color ) ) != 1 ) {
+            return false;
+        }
+        return _session.broadcast( MessageType::AITurnStart, { static_cast<uint8_t>( color ) }, Channel::Control, SendMode::ReliableOrdered );
+    }
+
+    bool HostGameSession::broadcastAITurnEnd()
+    {
+        return _session.broadcast( MessageType::AITurnEnd, {}, Channel::Control, SendMode::ReliableOrdered );
     }
 
     bool HostGameSession::requestOrders()
@@ -545,6 +600,21 @@ namespace Network
         return _session.mapId();
     }
 
+    bool ClientGameSession::hasLobbyState() const
+    {
+        return _hasLobbyState;
+    }
+
+    const LobbyStateMessage & ClientGameSession::lobbyState() const
+    {
+        return _lobbyState;
+    }
+
+    PlayerColor ClientGameSession::activeAITurnColor() const
+    {
+        return _activeAITurnColor;
+    }
+
     bool ClientGameSession::isWorldSynced() const
     {
         return _worldSynced;
@@ -716,7 +786,31 @@ namespace Network
                     _pendingLiveMoves.push_back( std::move( orders ) );
                 }
             }
+            else if ( event.message.type == MessageType::LobbyState ) {
+                LobbyStateMessage state;
+                if ( deserializeLobbyState( event.message.payload, state ) ) {
+                    _lobbyState = std::move( state );
+                    _hasLobbyState = true;
+                    if ( !_spectator && _joined && _localColor == PlayerColor::NONE ) {
+                        for ( const LobbySlotInfo & slot : _lobbyState.slots ) {
+                            if ( slot.playerSlot == static_cast<int32_t>( _playerSlot ) && slot.color != 0 ) {
+                                _localColor = static_cast<PlayerColor>( slot.color );
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            else if ( event.message.type == MessageType::AITurnStart ) {
+                if ( event.message.payload.size() == 1 && Color::Count( static_cast<PlayerColorsSet>( event.message.payload.front() ) ) == 1 ) {
+                    _activeAITurnColor = static_cast<PlayerColor>( event.message.payload.front() );
+                }
+            }
+            else if ( event.message.type == MessageType::AITurnEnd ) {
+                _activeAITurnColor = PlayerColor::NONE;
+            }
             else if ( event.message.type == MessageType::TurnStart ) {
+                _activeAITurnColor = PlayerColor::NONE;
                 ++_turnStarts;
             }
             else if ( event.message.type == MessageType::ResolutionResult ) {

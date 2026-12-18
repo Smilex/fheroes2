@@ -26,6 +26,7 @@
 
 #include "maps_fileinfo.h"
 #include "players.h"
+#include "protocol.h"
 #include "settings.h"
 
 namespace Network
@@ -72,6 +73,7 @@ namespace Network
     void HostLobby::process()
     {
         _session.process();
+        refreshLobbyState();
     }
 
     const std::string & HostLobby::mapId() const
@@ -129,12 +131,14 @@ namespace Network
             slot.local = ( slot.color == _session.localColor() );
             if ( slot.local ) {
                 slot.occupied = true;
+                slot.playerSlot = 0;
                 slot.playerName = _playerName;
             }
             else {
                 for ( const JoinedPlayerInfo & info : joined ) {
                     if ( !info.spectator && info.color == slot.color ) {
                         slot.occupied = true;
+                        slot.playerSlot = static_cast<int32_t>( info.slot );
                         slot.playerName = info.name;
                         break;
                     }
@@ -145,6 +149,45 @@ namespace Network
         }
 
         return result;
+    }
+
+    void HostLobby::refreshLobbyState()
+    {
+        LobbyStateMessage state;
+        state.hostName = _playerName;
+
+        for ( const LobbySlot & slot : slots() ) {
+            LobbySlotInfo info;
+            info.color = static_cast<uint8_t>( slot.color );
+            info.human = slot.human;
+            info.humanAllowed = slot.humanAllowed;
+            info.aiAllowed = slot.aiAllowed;
+            info.occupied = slot.occupied;
+            info.playerSlot = slot.playerSlot;
+            info.team = slot.team;
+            info.playerName = slot.playerName;
+            state.slots.push_back( std::move( info ) );
+        }
+
+        const std::vector<uint8_t> payload = serializeLobbyState( state );
+        if ( payload.empty() ) {
+            return;
+        }
+
+        std::string signature( payload.begin(), payload.end() );
+        for ( const JoinedPlayerInfo & info : _session.joinedPlayerInfo() ) {
+            signature += std::to_string( info.slot );
+            signature += info.spectator ? 'S' : 'P';
+            signature += info.name;
+            signature += ';';
+        }
+
+        if ( signature == _lastLobbyStateSignature ) {
+            return;
+        }
+        if ( _session.broadcastLobbyState( state ) ) {
+            _lastLobbyStateSignature = std::move( signature );
+        }
     }
 
     bool HostLobby::allPlayersJoined() const
@@ -210,6 +253,7 @@ namespace Network
 
         _humanColors = newHumanColors;
         applyAlliances();
+        refreshLobbyState();
         return true;
     }
 
@@ -248,6 +292,7 @@ namespace Network
         }
 
         applyAlliances();
+        refreshLobbyState();
         return true;
     }
 
@@ -284,6 +329,7 @@ namespace Network
             return false;
         }
         applyAlliances();
+        refreshLobbyState();
         if ( !_session.syncWorldState() ) {
             return false;
         }
@@ -353,6 +399,16 @@ namespace Network
     bool ClientLobby::isWorldSynced() const
     {
         return _session.isWorldSynced();
+    }
+
+    bool ClientLobby::hasLobbyState() const
+    {
+        return _session.hasLobbyState();
+    }
+
+    const LobbyStateMessage & ClientLobby::lobbyState() const
+    {
+        return _session.lobbyState();
     }
 
     uint32_t ClientLobby::playerSlot() const

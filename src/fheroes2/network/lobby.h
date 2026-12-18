@@ -50,6 +50,7 @@ namespace Network
         bool aiAllowed{ false };
         bool local{ false };
         bool occupied{ false };
+        int32_t playerSlot{ -1 };
         std::string playerName;
         uint32_t team{ 1 };
     };
@@ -95,11 +96,13 @@ namespace Network
 
     private:
         void applyAlliances();
+        void refreshLobbyState();
 
         std::string _mapId;
         std::string _playerName;
         std::vector<PlayerColor> _humanColors;
         std::map<PlayerColor, uint32_t> _teams;
+        std::string _lastLobbyStateSignature;
         bool _started{ false };
         std::unique_ptr<Transport> _transport;
         HostGameSession _session;
@@ -129,6 +132,8 @@ namespace Network
         const std::string & rejectionReason() const;
         bool isSpectator() const;
         bool isWorldSynced() const;
+        bool hasLobbyState() const;
+        const LobbyStateMessage & lobbyState() const;
         uint32_t playerSlot() const;
         PlayerColor localColor() const;
         bool isReadyToStart() const;

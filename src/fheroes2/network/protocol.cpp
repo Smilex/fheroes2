@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+#include "color.h"
+
 namespace Network
 {
     namespace
@@ -91,7 +93,14 @@ namespace Network
 
         bool isValidMessageType( const uint8_t type )
         {
-            return type <= static_cast<uint8_t>( MessageType::LiveMoveStart );
+            return type <= static_cast<uint8_t>( MessageType::AITurnEnd );
+        }
+
+        bool isValidLobbyColor( const uint8_t color )
+        {
+            return color == static_cast<uint8_t>( PlayerColor::BLUE ) || color == static_cast<uint8_t>( PlayerColor::GREEN )
+                   || color == static_cast<uint8_t>( PlayerColor::RED ) || color == static_cast<uint8_t>( PlayerColor::YELLOW )
+                   || color == static_cast<uint8_t>( PlayerColor::ORANGE ) || color == static_cast<uint8_t>( PlayerColor::PURPLE );
         }
     }
 
@@ -224,6 +233,114 @@ namespace Network
         if ( !readString( data, offset, decoded.reason ) || offset != data.size() ) {
             return false;
         }
+        message = std::move( decoded );
+        return true;
+    }
+
+    std::vector<uint8_t> serializeLobbyState( const LobbyStateMessage & message )
+    {
+        if ( message.slots.size() > maxLobbySlots ) {
+            return {};
+        }
+
+        std::vector<uint8_t> out;
+        if ( !writeString( out, message.hostName ) ) {
+            return {};
+        }
+        writeU32( out, static_cast<uint32_t>( message.slots.size() ) );
+
+        for ( const LobbySlotInfo & slot : message.slots ) {
+            if ( !isValidLobbyColor( slot.color ) || slot.team < 1 || slot.team > maxLobbySlots || slot.playerSlot < -1
+                 || slot.playerSlot >= static_cast<int32_t>( maxLobbySlots ) ) {
+                return {};
+            }
+
+            out.push_back( slot.color );
+            const uint8_t flags = static_cast<uint8_t>( ( slot.human ? 1 : 0 ) | ( slot.humanAllowed ? 2 : 0 ) | ( slot.aiAllowed ? 4 : 0 )
+                                                       | ( slot.occupied ? 8 : 0 ) );
+            out.push_back( flags );
+            writeU32( out, static_cast<uint32_t>( slot.playerSlot ) );
+            writeU32( out, slot.team );
+            if ( !writeString( out, slot.playerName ) ) {
+                return {};
+            }
+        }
+
+        return out;
+    }
+
+    bool deserializeLobbyState( const std::vector<uint8_t> & data, LobbyStateMessage & message )
+    {
+        size_t offset = 0;
+        LobbyStateMessage decoded;
+        if ( !readString( data, offset, decoded.hostName ) ) {
+            return false;
+        }
+
+        uint32_t slotCount = 0;
+        if ( !readU32( data, offset, slotCount ) ) {
+            return false;
+        }
+        offset += 4;
+        if ( slotCount > maxLobbySlots ) {
+            return false;
+        }
+
+        decoded.slots.reserve( slotCount );
+        std::vector<uint8_t> seenColors;
+        seenColors.reserve( slotCount );
+
+        for ( uint32_t i = 0; i < slotCount; ++i ) {
+            if ( offset + 2 > data.size() ) {
+                return false;
+            }
+
+            LobbySlotInfo slot;
+            slot.color = data[offset++];
+            const uint8_t flags = data[offset++];
+            if ( !isValidLobbyColor( slot.color ) || ( flags & 0xF0 ) != 0 ) {
+                return false;
+            }
+            if ( std::find( seenColors.begin(), seenColors.end(), slot.color ) != seenColors.end() ) {
+                return false;
+            }
+            seenColors.push_back( slot.color );
+
+            slot.human = ( flags & 1 ) != 0;
+            slot.humanAllowed = ( flags & 2 ) != 0;
+            slot.aiAllowed = ( flags & 4 ) != 0;
+            slot.occupied = ( flags & 8 ) != 0;
+
+            uint32_t rawSlot = 0;
+            uint32_t team = 0;
+            if ( !readU32( data, offset, rawSlot ) || !readU32( data, offset + 4, team ) ) {
+                return false;
+            }
+            offset += 8;
+            if ( rawSlot == 0xFFFFFFFFU ) {
+                slot.playerSlot = -1;
+            }
+            else if ( rawSlot < maxLobbySlots ) {
+                slot.playerSlot = static_cast<int32_t>( rawSlot );
+            }
+            else {
+                return false;
+            }
+            if ( team < 1 || team > maxLobbySlots ) {
+                return false;
+            }
+            slot.team = team;
+
+            if ( !readString( data, offset, slot.playerName ) ) {
+                return false;
+            }
+            decoded.slots.push_back( std::move( slot ) );
+        }
+
+        if ( offset != data.size() ) {
+            return false;
+        }
+
         message = std::move( decoded );
         return true;
     }

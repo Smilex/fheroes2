@@ -1093,7 +1093,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 }
 
                 std::vector<TurnResolutionResult> networkResults;
-                if ( !networkHostSession->resolveTurn( networkResults, false, false ) ) {
+                if ( !networkHostSession->resolveTurn( networkResults, false, true ) ) {
                     res = fheroes2::GameMode::MAIN_MENU;
                     conf.SetCurrentColor( PlayerColor::NONE );
                     break;
@@ -1356,7 +1356,17 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     }
 #endif
 
-                    res = AI::Planner::Get().KingdomTurn( kingdom );
+                    if ( isNetworkHost ) {
+                        networkHostSession->broadcastAITurnStart( playerColor );
+                        networkHostSession->syncWorldStateIfChanged();
+                        const BattleTraceObserverScope observerScope( &networkHostSession->battleObserver() );
+                        res = AI::Planner::Get().KingdomTurn( kingdom );
+                        networkHostSession->syncWorldStateIfChanged();
+                        networkHostSession->broadcastAITurnEnd();
+                    }
+                    else {
+                        res = AI::Planner::Get().KingdomTurn( kingdom );
+                    }
                     // This function must return only game state related values.
                     assert( res != fheroes2::GameMode::CANCEL );
 
@@ -1490,6 +1500,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
     while ( true ) {
         while ( session->turnStarts() <= processedTurnStarts ) {
             const uint32_t updatesBefore = session->worldStateUpdates();
+            const PlayerColor aiTurnBefore = session->activeAITurnColor();
             session->process();
             if ( !session->isJoined() ) {
                 return fheroes2::GameMode::MAIN_MENU;
@@ -1504,7 +1515,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                 session->applyNextDeferredWorldState();
             }
             session->applyDeferredWorldStates();
-            if ( animatedUpdate || session->worldStateUpdates() != updatesBefore ) {
+            if ( animatedUpdate || session->worldStateUpdates() != updatesBefore || session->activeAITurnColor() != aiTurnBefore ) {
                 Settings::Get().SetCurrentColor( isSpectator ? PlayerColor::NONE : session->localColor() );
                 if ( !isSpectator ) {
                     Interface::GameArea::updateMapFogDirections();

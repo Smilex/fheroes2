@@ -27,7 +27,7 @@
 namespace Network
 {
     constexpr uint32_t protocolMagic = 0x46484E57U; // "FHNW"
-    constexpr uint16_t protocolVersion = 5;
+    constexpr uint16_t protocolVersion = 6;
     constexpr uint32_t maxProtocolPayloadSize = 16U * 1024U * 1024U;
     constexpr size_t maxProtocolStringSize = 256;
 
@@ -45,8 +45,13 @@ namespace Network
         WorldState,
         TurnStart,
         LiveMove,
-        LiveMoveStart
+        LiveMoveStart,
+        LobbyState,
+        AITurnStart,
+        AITurnEnd
     };
+
+    constexpr uint32_t maxLobbySlots = 6;
 
     struct ProtocolMessage
     {
@@ -74,6 +79,24 @@ namespace Network
         std::string reason;
     };
 
+    struct LobbySlotInfo
+    {
+        uint8_t color{ 0 };
+        bool human{ false };
+        bool humanAllowed{ false };
+        bool aiAllowed{ false };
+        bool occupied{ false };
+        int32_t playerSlot{ -1 };
+        uint32_t team{ 1 };
+        std::string playerName;
+    };
+
+    struct LobbyStateMessage
+    {
+        std::string hostName;
+        std::vector<LobbySlotInfo> slots;
+    };
+
     std::vector<uint8_t> serializeProtocolMessage( const ProtocolMessage & message );
     bool deserializeProtocolMessage( const std::vector<uint8_t> & data, ProtocolMessage & message );
 
@@ -85,4 +108,7 @@ namespace Network
 
     std::vector<uint8_t> serializeReject( const RejectMessage & message );
     bool deserializeReject( const std::vector<uint8_t> & data, RejectMessage & message );
+
+    std::vector<uint8_t> serializeLobbyState( const LobbyStateMessage & message );
+    bool deserializeLobbyState( const std::vector<uint8_t> & data, LobbyStateMessage & message );
 }

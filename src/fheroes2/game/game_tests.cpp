@@ -2563,6 +2563,63 @@ return false;
 return false;
         }
 
+        Network::LobbyStateMessage lobbyState;
+        lobbyState.hostName = "HostPlayer";
+        Network::LobbySlotInfo hostSlot;
+        hostSlot.color = static_cast<uint8_t>( PlayerColor::BLUE );
+        hostSlot.human = true;
+        hostSlot.humanAllowed = true;
+        hostSlot.aiAllowed = false;
+        hostSlot.occupied = true;
+        hostSlot.playerSlot = 0;
+        hostSlot.team = 1;
+        hostSlot.playerName = "HostPlayer";
+        lobbyState.slots.push_back( hostSlot );
+
+        Network::LobbySlotInfo openSlot;
+        openSlot.color = static_cast<uint8_t>( PlayerColor::GREEN );
+        openSlot.human = true;
+        openSlot.humanAllowed = true;
+        openSlot.aiAllowed = true;
+        openSlot.occupied = false;
+        openSlot.playerSlot = -1;
+        openSlot.team = 2;
+        lobbyState.slots.push_back( openSlot );
+
+        const std::vector<uint8_t> lobbyStateEncoded = Network::serializeLobbyState( lobbyState );
+        Network::LobbyStateMessage lobbyStateDecoded;
+        if ( lobbyStateEncoded.empty() || !Network::deserializeLobbyState( lobbyStateEncoded, lobbyStateDecoded )
+             || lobbyStateDecoded.hostName != lobbyState.hostName || lobbyStateDecoded.slots.size() != 2 ) {
+return false;
+        }
+        const Network::LobbySlotInfo & hostSlotDecoded = lobbyStateDecoded.slots[0];
+        const Network::LobbySlotInfo & openSlotDecoded = lobbyStateDecoded.slots[1];
+        if ( hostSlotDecoded.color != hostSlot.color || !hostSlotDecoded.human || !hostSlotDecoded.humanAllowed || hostSlotDecoded.aiAllowed
+             || !hostSlotDecoded.occupied || hostSlotDecoded.playerSlot != 0 || hostSlotDecoded.team != 1 || hostSlotDecoded.playerName != "HostPlayer" ) {
+return false;
+        }
+        if ( openSlotDecoded.color != openSlot.color || !openSlotDecoded.human || !openSlotDecoded.humanAllowed || !openSlotDecoded.aiAllowed
+             || openSlotDecoded.occupied || openSlotDecoded.playerSlot != -1 || openSlotDecoded.team != 2 || !openSlotDecoded.playerName.empty() ) {
+return false;
+        }
+
+        std::vector<uint8_t> invalidLobby = lobbyStateEncoded;
+        invalidLobby[16] = 0;
+        if ( Network::deserializeLobbyState( invalidLobby, lobbyStateDecoded )
+             || Network::deserializeLobbyState( std::vector<uint8_t>( lobbyStateEncoded.begin(), lobbyStateEncoded.end() - 1 ), lobbyStateDecoded ) ) {
+return false;
+        }
+        Network::LobbyStateMessage invalidLobbyMessage = lobbyState;
+        invalidLobbyMessage.slots[0].color = 0;
+        if ( !Network::serializeLobbyState( invalidLobbyMessage ).empty() ) {
+return false;
+        }
+        invalidLobbyMessage = lobbyState;
+        invalidLobbyMessage.slots[0].team = 0;
+        if ( !Network::serializeLobbyState( invalidLobbyMessage ).empty() ) {
+return false;
+        }
+
         // Session handshake, authority checks and messaging over loopback.
         Network::LoopbackNetwork network;
         auto hostTransport = network.createTransport();
@@ -4097,12 +4154,36 @@ return false;
             return false;
         }
 
-        // Alliance changes remain available after players join.
-        if ( !host.setTeam( addedHumanColor, 2 ) || !host.startGame() || !host.isStarted() ) {
+        for ( int i = 0; i < 8 && ( !client1.hasLobbyState() || !client2.hasLobbyState() ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( !client1.hasLobbyState() || !client2.hasLobbyState() || client1.lobbyState().hostName != "HostMulti"
+             || client1.lobbyState().slots.size() != 3 || client1.localColor() != expectedHumanColors[1]
+             || client2.localColor() != expectedHumanColors[2] ) {
+            return false;
+        }
+        bool sawSyncedTeam1 = false;
+        bool sawSyncedTeam2 = false;
+        for ( const Network::LobbySlotInfo & slot : client1.lobbyState().slots ) {
+            if ( slot.color == static_cast<uint8_t>( hostColor ) && slot.team == 1 && slot.playerSlot == 0 ) {
+                sawSyncedTeam1 = true;
+            }
+            if ( slot.color == static_cast<uint8_t>( addedHumanColor ) && slot.team == 2 ) {
+                sawSyncedTeam2 = true;
+            }
+        }
+        if ( !sawSyncedTeam1 || !sawSyncedTeam2 ) {
             return false;
         }
 
-        for ( int i = 0; i < 12 && ( !client1.isReadyToStart() || !client2.isReadyToStart() ); ++i ) {
+        // Alliance changes remain available after players join and are streamed
+        // to clients through updated lobby state.
+        if ( !host.setTeam( firstClientColor, 2 ) || !host.startGame() || !host.isStarted() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && ( !client1.isReadyToStart() || !client2.isReadyToStart() ); ++i ) {
             client1.process();
             client2.process();
         }
@@ -4110,8 +4191,8 @@ return false;
              || client2.localColor() != expectedHumanColors[2] ) {
             return false;
         }
-        if ( ( Players::Get( hostColor )->GetFriends() & addedHumanColor ) != 0
-             || ( Players::Get( firstClientColor )->GetFriends() & hostColor ) == 0 ) {
+        if ( ( Players::Get( hostColor )->GetFriends() & firstClientColor ) != 0
+             || ( Players::Get( firstClientColor )->GetFriends() & addedHumanColor ) == 0 ) {
             return false;
         }
 
@@ -4172,8 +4253,12 @@ return false;
 
         if ( host.mapId() != "test-map" || host.playerName() != "HostPlayer" || !host.allPlayersJoined() || host.isStarted() || !client.isJoined()
              || !badClient.isRejected() || badClient.rejectionReason() != "map mismatch" || client.playerSlot() != 1
-             || client.mapId() != "test-map" || client.localColor() != PlayerColor::NONE || !spectator.isSpectator() || spectator.playerSlot() != 0
-             || spectator.mapId() != "test-map" || spectator.localColor() != PlayerColor::NONE ) {
+             || client.mapId() != "test-map" || client.localColor() != humanColors[1] || !client.hasLobbyState()
+             || !spectator.isSpectator() || spectator.playerSlot() != 0 || spectator.mapId() != "test-map"
+             || spectator.localColor() != PlayerColor::NONE || !spectator.hasLobbyState() ) {
+            return false;
+        }
+        if ( client.lobbyState().hostName != "HostPlayer" || client.lobbyState().slots.empty() ) {
             return false;
         }
 
@@ -4225,6 +4310,99 @@ return false;
         client.shutdown();
         spectator.shutdown();
         badClient.shutdown();
+        host.shutdown();
+        return true;
+    }
+
+    bool testNetworkAITurnStream( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        auto spectatorTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport || !spectatorTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "ai-stream-map", humanColors );
+        Network::ClientGameSession client( *clientTransport, "ai-stream-map", "Alice", humanColors );
+        Network::ClientGameSession spectator( *spectatorTransport, "ai-stream-map", "Watcher", humanColors, false, false, true );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24690 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) || !spectator.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() || !spectator.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+            spectator.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !spectator.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && ( client.worldStateUpdates() == 0 || spectator.worldStateUpdates() == 0 ); ++i ) {
+            client.process();
+            spectator.process();
+        }
+        if ( client.worldStateUpdates() != 1 || spectator.worldStateUpdates() != 1 ) {
+            return false;
+        }
+
+        const PlayerColor aiColor = humanColors[1];
+        if ( !host.broadcastAITurnStart( aiColor ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && ( client.activeAITurnColor() != aiColor || spectator.activeAITurnColor() != aiColor ); ++i ) {
+            client.process();
+            spectator.process();
+        }
+        if ( client.activeAITurnColor() != aiColor || spectator.activeAITurnColor() != aiColor ) {
+            return false;
+        }
+
+        Funds funds;
+        funds.gold = 777;
+        World::Get().GetKingdom( humanColors[0] ).AddFundsResource( funds );
+        if ( !host.syncWorldStateIfChanged() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && ( client.worldStateUpdates() < 2 || spectator.worldStateUpdates() < 2 ); ++i ) {
+            client.process();
+            spectator.process();
+        }
+        if ( client.worldStateUpdates() != 2 || spectator.worldStateUpdates() != 2 ) {
+            return false;
+        }
+
+        if ( !host.syncWorldStateIfChanged() ) {
+            return false;
+        }
+        for ( int i = 0; i < 4; ++i ) {
+            client.process();
+            spectator.process();
+        }
+        if ( client.worldStateUpdates() != 2 || spectator.worldStateUpdates() != 2 ) {
+            return false;
+        }
+
+        if ( !host.broadcastAITurnEnd() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && ( client.activeAITurnColor() != PlayerColor::NONE || spectator.activeAITurnColor() != PlayerColor::NONE ); ++i ) {
+            client.process();
+            spectator.process();
+        }
+        if ( client.activeAITurnColor() != PlayerColor::NONE || spectator.activeAITurnColor() != PlayerColor::NONE ) {
+            return false;
+        }
+
+        spectator.shutdown();
+        client.shutdown();
         host.shutdown();
         return true;
     }
@@ -5651,6 +5829,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.ai.fog_movement_visibility", [&mapPath]() { return testAiFogMovementVisibility( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.multiplayer_lobby", [&mapPath]() { return testNetworkMultiplayerLobby( mapPath ); } },
+        { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },

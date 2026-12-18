@@ -44,6 +44,7 @@
 #include "game.h"
 #include "game_interface.h"
 #include "game_mode.h"
+#include "game_network.h"
 #include "game_over.h"
 #include "game_static.h"
 #include "ground.h"
@@ -810,6 +811,7 @@ fheroes2::GameMode AI::Planner::KingdomTurn( Kingdom & kingdom )
         }
 
         DEBUG_LOG( DBG_AI, DBG_INFO, hero->GetName() << " dug up the Ultimate Artifact at tile " << hero->GetIndex() )
+        Game::notifyNetworkHostAIUpdate();
 
         // If obtaining the Ultimate Artifact was a victory condition, the game ends
         if ( const fheroes2::GameMode gameState = GameOver::Result::Get().checkGameOver(); gameState != fheroes2::GameMode::CANCEL ) {
@@ -863,6 +865,7 @@ fheroes2::GameMode AI::Planner::KingdomTurn( Kingdom & kingdom )
             updateMapActionObjectCache( heroes.back()->GetKingdom(), heroes.back()->GetIndex() );
 
             ++availableHeroCount;
+            Game::notifyNetworkHostAIUpdate();
 
             continue;
         }
@@ -907,6 +910,7 @@ fheroes2::GameMode AI::Planner::KingdomTurn( Kingdom & kingdom )
         }
 
         CastleTurn( *entry.castle, entry.underThreat );
+        Game::notifyNetworkHostAIUpdate();
     }
 
     // For heroes in castles or towns, transfer their slowest troops to the garrison at the end of the turn to try to get a movement bonus on the next turn
@@ -921,6 +925,7 @@ fheroes2::GameMode AI::Planner::KingdomTurn( Kingdom & kingdom )
         transferSlowestTroopsToGarrison( hero, castle );
     }
 
+    Game::notifyNetworkHostAIUpdate();
     status.resetAITurnProgress();
 
     return fheroes2::GameMode::END_TURN;

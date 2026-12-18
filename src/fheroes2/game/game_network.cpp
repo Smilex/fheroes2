@@ -45,6 +45,7 @@
 #include "maps_tiles_helper.h"
 #include "math_base.h"
 #include "players.h"
+#include "protocol.h"
 #include "screen.h"
 #include "settings.h"
 #include "system.h"
@@ -356,7 +357,7 @@ namespace
     fheroes2::GameMode runClientLobbyUi( Network::ClientLobby & lobby, const bool autoStart )
     {
         fheroes2::Display & display = fheroes2::Display::instance();
-        fheroes2::StandardWindow background( 420, 300, true, display );
+        fheroes2::StandardWindow background( 560, 420, true, display );
         const fheroes2::Rect roi = background.activeArea();
 
         fheroes2::Button buttonOk;
@@ -365,7 +366,7 @@ namespace
         buttonOk.disable();
 
         bool redraw = true;
-        bool lastJoined = lobby.isJoined();
+        std::string lastSignature;
         LocalEvent & le = LocalEvent::Get();
         while ( le.HandleEvents() ) {
             lobby.process();
@@ -375,12 +376,6 @@ namespace
                 lobby.shutdown();
                 fheroes2::showStandardTextMessage( _( "Connection Rejected" ), reason, Dialog::OK );
                 return fheroes2::GameMode::MAIN_MENU;
-            }
-
-            const bool joined = lobby.isJoined();
-            if ( joined != lastJoined ) {
-                lastJoined = joined;
-                redraw = true;
             }
 
             const bool ready = lobby.isReadyToStart();
@@ -394,6 +389,28 @@ namespace
                 redraw = true;
             }
 
+            std::string signature;
+            signature += lobby.isJoined() ? 'J' : 'N';
+            signature += lobby.isWorldSynced() ? 'S' : 'W';
+            signature += lobby.isSpectator() ? 'X' : 'P';
+            signature += std::to_string( static_cast<int>( lobby.localColor() ) );
+            if ( lobby.hasLobbyState() ) {
+                signature += lobby.lobbyState().hostName;
+                for ( const Network::LobbySlotInfo & slot : lobby.lobbyState().slots ) {
+                    signature += std::to_string( slot.color );
+                    signature += slot.human ? 'H' : 'A';
+                    signature += slot.occupied ? 'O' : 'F';
+                    signature += std::to_string( slot.playerSlot );
+                    signature += std::to_string( slot.team );
+                    signature += slot.playerName;
+                    signature += ';';
+                }
+            }
+            if ( signature != lastSignature ) {
+                lastSignature = signature;
+                redraw = true;
+            }
+
             if ( autoStart && ready ) {
                 return fheroes2::GameMode::START_GAME;
             }
@@ -401,30 +418,79 @@ namespace
             if ( redraw ) {
                 background.render();
 
-                const fheroes2::Text title( lobby.isSpectator() ? _( "Joining as Spectator" ) : _( "Joining Network Game" ), fheroes2::FontType::normalYellow() );
-                title.draw( roi.x + 16, roi.y + 16, roi.width - 32, display );
+                const fheroes2::Text title( lobby.isSpectator() ? _( "Joining as Spectator" ) : _( "Joining Network Game" ),
+                                             fheroes2::FontType::normalYellow() );
+                title.draw( roi.x + 16, roi.y + 12, roi.width - 32, display );
 
                 const std::string mapLine = lobby.mapId().empty() ? _( "Map: waiting for host..." ) : std::string( _( "Map: " ) ) + lobby.mapId();
                 const fheroes2::Text mapText( mapLine, fheroes2::FontType::normalWhite() );
-                mapText.draw( roi.x + 16, roi.y + 46, roi.width - 32, display );
+                mapText.draw( roi.x + 16, roi.y + 34, roi.width - 32, display );
 
                 const fheroes2::Text nameText( std::string( _( "Player: " ) ) + lobby.playerName(), fheroes2::FontType::normalWhite() );
-                nameText.draw( roi.x + 16, roi.y + 68, roi.width - 32, display );
+                nameText.draw( roi.x + 16, roi.y + 54, roi.width - 32, display );
+
+                const fheroes2::Text rosterTitle( _( "Players:" ), fheroes2::FontType::normalYellow() );
+                rosterTitle.draw( roi.x + 16, roi.y + 80, roi.width - 32, display );
+
+                int32_t y = roi.y + 102;
+                if ( lobby.hasLobbyState() ) {
+                    for ( const Network::LobbySlotInfo & slot : lobby.lobbyState().slots ) {
+                        std::string occupant;
+                        if ( slot.occupied ) {
+                            occupant = slot.playerName;
+                            if ( slot.playerSlot == 0 ) {
+                                occupant += " (" + std::string( _( "Host" ) ) + ")";
+                            }
+                            else if ( !lobby.isSpectator() && slot.playerSlot == static_cast<int32_t>( lobby.playerSlot() ) ) {
+                                occupant += " (" + std::string( _( "You" ) ) + ")";
+                            }
+                        }
+                        else if ( slot.human ) {
+                            occupant = _( "Open" );
+                        }
+                        else {
+                            occupant = _( "Computer" );
+                        }
+
+                        fheroes2::Text line( Color::String( static_cast<PlayerColor>( slot.color ) ) + " - " + occupant, fheroes2::FontType::smallWhite() );
+                        line.fitToOneRow( 240 );
+                        line.draw( roi.x + 16, y, 240, display );
+
+                        const fheroes2::Text typeText( slot.human ? _( "Human" ) : _( "AI" ), fheroes2::FontType::smallWhite() );
+                        typeText.draw( roi.x + 280, y, 90, display );
+
+                        const fheroes2::Text teamText( std::string( _( "Team " ) ) + std::to_string( slot.team ), fheroes2::FontType::smallWhite() );
+                        teamText.draw( roi.x + 390, y, 100, display );
+
+                        y += 26;
+                    }
+                }
+                else {
+                    const fheroes2::Text waiting( _( "Waiting for host lobby state..." ), fheroes2::FontType::smallWhite() );
+                    waiting.draw( roi.x + 16, y, roi.width - 32, display );
+                }
+
+                const fheroes2::Text hint( _( "Matching teams are allies." ), fheroes2::FontType::smallYellow() );
+                hint.draw( roi.x + 16, roi.y + 258, roi.width - 32, display );
 
                 std::string statusText;
                 if ( !lobby.isJoined() ) {
                     statusText = _( "Connecting to host..." );
                 }
                 else if ( lobby.isSpectator() ) {
-                    statusText = lobby.isWorldSynced() ? _( "World synchronized. Press OK to spectate." ) : _( "Waiting for world state from host..." );
+                    statusText = lobby.isWorldSynced() ? _( "World synchronized. Press OK to spectate." ) : _( "Waiting for host to start..." );
+                }
+                else if ( lobby.localColor() != PlayerColor::NONE ) {
+                    const std::string suffix
+                        = lobby.isWorldSynced() ? std::string( _( "Press OK to start." ) ) : std::string( _( "Waiting for host to start..." ) );
+                    statusText = std::string( _( "Assigned color: " ) ) + Color::String( lobby.localColor() ) + ". " + suffix;
                 }
                 else {
-                    statusText = lobby.isWorldSynced() ? ( std::string( _( "Assigned color: " ) ) + Color::String( lobby.localColor() ) + ". Press OK to start." )
-                                                       : _( "Waiting for world state from host..." );
+                    statusText = lobby.isWorldSynced() ? _( "World synchronized. Waiting for host..." ) : _( "Waiting for host..." );
                 }
 
                 const fheroes2::Text status( statusText, fheroes2::FontType::normalWhite() );
-                status.draw( roi.x + 16, roi.y + 104, roi.width - 32, display );
+                status.draw( roi.x + 16, roi.y + 286, roi.width - 32, display );
 
                 buttonOk.draw();
                 buttonCancel.draw();
@@ -607,6 +673,16 @@ bool Game::requestNetworkLiveMove( const PlayerOrder & order )
         return session != nullptr && session->submitLiveMove( order );
     }
     return false;
+}
+
+void Game::notifyNetworkHostAIUpdate()
+{
+    if ( !Game::isNetworkHost() ) {
+        return;
+    }
+    if ( Network::HostGameSession * session = Game::activeNetworkHostSession() ) {
+        session->syncWorldStateIfChanged();
+    }
 }
 
 bool Game::parseNetworkCheat( const std::string & name, NetworkCheat & cheat )

@@ -76,6 +76,10 @@ namespace Network
         bool allPlayersJoined() const;
 
         bool syncWorldState();
+        bool syncWorldStateIfChanged();
+        bool broadcastLobbyState( const LobbyStateMessage & state );
+        bool broadcastAITurnStart( PlayerColor color );
+        bool broadcastAITurnEnd();
         bool requestOrders();
         void beginTurn();
         bool submitLocalOrders( const TurnOrders & orders );
@@ -113,6 +117,7 @@ namespace Network
         TurnOrders _localOrders;
         bool _hasLocalOrders{ false };
         std::vector<uint8_t> _turnStartState;
+        uint64_t _lastWorldStateHash{ 0 };
         uint64_t _battleSeed{ 0 };
         std::vector<Game::NetworkCheat> _activeCheats;
         struct PendingLiveMove
@@ -146,6 +151,9 @@ namespace Network
         const std::string & rejectionReason() const;
         bool isSpectator() const;
         const std::string & mapId() const;
+        bool hasLobbyState() const;
+        const LobbyStateMessage & lobbyState() const;
+        PlayerColor activeAITurnColor() const;
         bool isWorldSynced() const;
         uint32_t worldStateUpdates() const;
         uint32_t turnStarts() const;
@@ -170,6 +178,9 @@ namespace Network
         std::vector<PlayerColor> _humanColors;
         PlayerColor _localColor{ PlayerColor::NONE };
         uint32_t _playerSlot{ 0 };
+        bool _hasLobbyState{ false };
+        LobbyStateMessage _lobbyState;
+        PlayerColor _activeAITurnColor{ PlayerColor::NONE };
         bool _spectator{ false };
         bool _joined{ false };
         bool _worldSynced{ false };

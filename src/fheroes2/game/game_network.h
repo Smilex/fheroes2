@@ -51,6 +51,10 @@ namespace Game
     // already pending on the host.
     bool requestNetworkLiveMove( const PlayerOrder & order );
 
+    // Called by AI action/movement code on the host to stream authoritative
+    // intermediate world updates to network clients and spectators.
+    void notifyNetworkHostAIUpdate();
+
     struct NetworkLaunchOptions
     {
         enum class Mode : uint8_t

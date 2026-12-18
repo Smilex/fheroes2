@@ -1326,3 +1326,48 @@ no source edits before Step 0 map; no commits on master.
   Human/AI and Team controls.
 - Verification: default Make build 65 passed, 0 failed; GNS-enabled CMake build
   67 passed, 0 failed.
+
+## Live lobby state sync and streamed AI turns
+
+- Lobby state is now synchronized from host to clients:
+  - Protocol version 6 adds `LobbyState` with the host name and the full map
+    slot roster (color, human/AI, allowed toggles, occupied state, assigned
+    player slot, team and occupied player name).
+  - `HostLobby` broadcasts the state whenever roster/config/team changes or a
+    player/spectator joins/leaves; `setHumanSlot()` and `setTeam()` refresh it
+    immediately, and `startGame()` sends the final state before world sync.
+  - `ClientGameSession` / `ClientLobby` store the latest lobby state and derive
+    the client's assigned color as soon as the lobby state arrives, before game
+    start. The client lobby UI now shows all map slots, human/AI state, teams,
+    host/player/you labels, and the assigned color before world sync.
+- AI turns are streamed live to clients and spectators:
+  - Added `AITurnStart`/`AITurnEnd` messages and client-side active AI turn color
+    tracking; AI turn start/end markers frame authoritative intermediate world
+    updates.
+  - Host AI turns now activate the battle trace observer for the whole AI
+    `KingdomTurn`, streaming AI battle setup/entry/result events to clients and
+    spectators.
+  - `Game::notifyNetworkHostAIUpdate()` is called from AI hero movement/actions,
+    dimension door/summon boat, castle development, hero recruitment, ultimate
+    artifact pickup and turn completion; `HostGameSession::syncWorldStateIfChanged()`
+    broadcasts only changed authoritative states so clients/spectators see AI
+    progress during the AI phase and not just at the next day boundary.
+  - Host human-order resolution now broadcasts the post-resolution world state
+    (`resolveTurn(..., true)`) so the AI phase starts from a synchronized state.
+- Added/extended headless tests:
+  - `state.network.protocol_session`: `LobbyState` serialization round-trip and
+    malformed guards.
+  - `state.network.lobby`: early client color/lobby-state delivery and spectator
+    lobby-state delivery.
+  - `state.network.multiplayer_lobby`: synced roster/team state, live team
+    update delivery after join, and final alliance/world synchronization.
+  - `state.network.ai_turn_stream`: AI start/end framing, changed-state
+    broadcast deduplication, and client/spectator world-state updates while an
+    AI turn is active.
+- Interactive validation:
+  - A 3-player host plus two clients showed the full slot/team roster and
+    assigned color in the client lobby before the game started.
+  - A 2-human + 2-AI `4_dimensions.fh2m` game advanced both host and client to
+    Day 2 with AI turn streaming active.
+- Verification: default Make build 66 passed, 0 failed; GNS-enabled CMake build
+  68 passed, 0 failed.
