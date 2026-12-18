@@ -28,6 +28,7 @@
 #include "game_interface.h"
 #include "game_io.h"
 #include "game_mode.h"
+#include "game_network.h"
 #include "icn.h"
 #include "localevent.h"
 #include "screen.h"
@@ -106,7 +107,10 @@ namespace
                 return Interface::AdventureMap::Get().EventSaveGame();
             }
             else if ( le.MouseClickLeft( quickSaveButton.area() ) ) {
-                if ( !Game::QuickSave() ) {
+                if ( !Game::canSaveNetworkGame() ) {
+                    fheroes2::showStandardTextMessage( _( "Save Game" ), _( "Only the host can save a network game." ), Dialog::OK );
+                }
+                else if ( !Game::QuickSave() ) {
                     fheroes2::showStandardTextMessage( "", _( "There was an issue during saving." ), Dialog::OK );
                 }
 

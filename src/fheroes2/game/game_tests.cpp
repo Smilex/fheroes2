@@ -24,6 +24,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -75,6 +76,7 @@
 #include "settings.h"
 #include "skill.h"
 #include "spell.h"
+#include "system.h"
 #include "ui_dialog.h"
 #include "world.h"
 
@@ -3340,7 +3342,14 @@ return false;
         }
 
         Game::NetworkLaunchOptions defaultPlayers;
-        if ( !parseNetworkCli( { "--network-host=map.fh2m" }, defaultPlayers ) || defaultPlayers.humanPlayerCount != 2 ) {
+        if ( !parseNetworkCli( { "--network-host=map.fh2m" }, defaultPlayers ) || defaultPlayers.humanPlayerCount != 2 || defaultPlayers.loadSaveRequested ) {
+            return false;
+        }
+
+        Game::NetworkLaunchOptions loadOptions;
+        if ( !parseNetworkCli( { "--network-load", "savegame.savm", "--network-port", "25002" }, loadOptions )
+             || loadOptions.mode != Game::NetworkLaunchOptions::Mode::Host || loadOptions.mapQuery != "savegame.savm" || !loadOptions.loadSaveRequested
+             || loadOptions.port != 25002 ) {
             return false;
         }
 
@@ -3368,7 +3377,8 @@ return false;
              || parseNetworkCli( { "--network-host", "map", "--network-players", "1" }, invalid )
              || parseNetworkCli( { "--network-host", "map", "--network-players", "7" }, invalid )
              || parseNetworkCli( { "--network-host", "map", "--network-players", "abc" }, invalid )
-             || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-players", "3" }, invalid ) ) {
+             || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-players", "3" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-load", "save.savm" }, invalid ) ) {
             return false;
         }
 
@@ -4197,6 +4207,169 @@ return false;
         }
 
         extraClient.shutdown();
+        client2.shutdown();
+        client1.shutdown();
+        host.shutdown();
+        return true;
+    }
+
+    bool testNetworkSaveLoadLobby( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> initialHumanColors;
+        if ( !loadMapFixture( mapPath, initialHumanColors ) || initialHumanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        Settings & conf = Settings::Get();
+        const bool previousPriceOfLoyaltySupport = conf.isPriceOfLoyaltySupported();
+        conf.EnablePriceOfLoyaltySupport( true );
+        struct PriceOfLoyaltySupportRestorer
+        {
+            bool previous;
+
+            ~PriceOfLoyaltySupportRestorer()
+            {
+                Settings::Get().EnablePriceOfLoyaltySupport( previous );
+            }
+        };
+        const PriceOfLoyaltySupportRestorer priceOfLoyaltySupportRestorer{ previousPriceOfLoyaltySupport };
+
+        Maps::FileInfo & mapInfo = conf.getCurrentMapInfo();
+        Players & players = conf.GetPlayers();
+
+        PlayerColor addedHumanColor = PlayerColor::NONE;
+        for ( const PlayerColor color : PlayerColorsVector( Color::allPlayerColors() ) ) {
+            if ( Players::Get( color ) == nullptr ) {
+                addedHumanColor = color;
+                break;
+            }
+        }
+        if ( addedHumanColor == PlayerColor::NONE ) {
+            return false;
+        }
+
+        Player * addedPlayer = new Player( addedHumanColor );
+        addedPlayer->SetRace( Race::KNGT );
+        addedPlayer->SetControl( CONTROL_AI );
+        addedPlayer->SetFriends( static_cast<PlayerColorsSet>( addedHumanColor ) );
+        addedPlayer->SetPlay( true );
+        players.push_back( addedPlayer );
+        Players::Set( addedHumanColor, addedPlayer );
+        mapInfo.kingdomColors |= addedHumanColor;
+        mapInfo.colorsAvailableForHumans |= addedHumanColor;
+        mapInfo.colorsAvailableForComp |= addedHumanColor;
+
+        const PlayerColor hostColor = initialHumanColors[0];
+        const PlayerColor alliedColor = initialHumanColors[1];
+
+        Network::LoopbackNetwork network;
+        auto sourceTransport = network.createTransport();
+        if ( !sourceTransport ) {
+            return false;
+        }
+        {
+            Network::HostLobby sourceHost( std::move( sourceTransport ), "save-lobby-map", "HostSave", initialHumanColors );
+            if ( sourceHost.slots().size() != 3 || !sourceHost.setHumanSlot( addedHumanColor, true ) || !sourceHost.setTeam( hostColor, 1 )
+                 || !sourceHost.setTeam( alliedColor, 1 ) || !sourceHost.setTeam( addedHumanColor, 2 ) ) {
+                return false;
+            }
+        }
+
+        Funds funds;
+        funds.gold = 4321;
+        World::Get().GetKingdom( hostColor ).AddFundsResource( funds );
+        const int32_t savedGold = World::Get().GetKingdom( hostColor ).GetFunds().gold;
+        const uint32_t savedDay = World::Get().GetDay();
+        const uint32_t savedWeek = World::Get().GetWeek();
+        const uint32_t savedMonth = World::Get().GetMonth();
+
+        const std::string savePath = "/tmp/fh2_network_save_test.savm";
+        std::remove( savePath.c_str() );
+        if ( Game::GetSaveFileExtension( Game::TYPE_NETWORK ) != ".savm" || !Game::Save( savePath ) ) {
+            std::remove( savePath.c_str() );
+            return false;
+        }
+
+        // Mutate the live world and player relationships to ensure loading
+        // restores the saved state instead of keeping current values.
+        Funds extraGold;
+        extraGold.gold = 111;
+        World::Get().GetKingdom( hostColor ).AddFundsResource( extraGold );
+        Players::Get( hostColor )->SetFriends( static_cast<PlayerColorsSet>( hostColor ) );
+        Players::SetPlayerControl( addedHumanColor, CONTROL_AI );
+
+        const fheroes2::GameMode loadMode = Game::LoadNetworkSave( savePath );
+        std::remove( savePath.c_str() );
+        if ( loadMode != fheroes2::GameMode::START_GAME || !conf.LoadedGameVersion() || !conf.IsGameType( Game::TYPE_NETWORK ) ) {
+            return false;
+        }
+        if ( World::Get().GetKingdom( hostColor ).GetFunds().gold != savedGold || World::Get().GetDay() != savedDay || World::Get().GetWeek() != savedWeek
+             || World::Get().GetMonth() != savedMonth ) {
+            return false;
+        }
+
+        std::vector<PlayerColor> expectedHumanColors{ hostColor, alliedColor, addedHumanColor };
+        std::sort( expectedHumanColors.begin(), expectedHumanColors.end() );
+        const std::vector<PlayerColor> loadedHumanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN, true ) );
+        if ( loadedHumanColors != expectedHumanColors || loadedHumanColors.size() != 3 ) {
+            return false;
+        }
+        if ( ( Players::Get( hostColor )->GetFriends() & alliedColor ) == 0 || ( Players::Get( hostColor )->GetFriends() & addedHumanColor ) != 0 ) {
+            return false;
+        }
+
+        auto hostTransport = network.createTransport();
+        auto client1Transport = network.createTransport();
+        auto client2Transport = network.createTransport();
+        if ( !hostTransport || !client1Transport || !client2Transport ) {
+            return false;
+        }
+
+        const std::string mapId = System::GetFileName( conf.getCurrentMapInfo().filename );
+        Network::HostLobby host( std::move( hostTransport ), mapId, "HostReload", loadedHumanColors, true );
+        const std::vector<Network::LobbySlot> loadedSlots = host.slots();
+        uint32_t hostTeam = 0;
+        uint32_t allyTeam = 0;
+        uint32_t thirdTeam = 0;
+        for ( const Network::LobbySlot & slot : loadedSlots ) {
+            if ( slot.color == hostColor ) {
+                hostTeam = slot.team;
+            }
+            else if ( slot.color == alliedColor ) {
+                allyTeam = slot.team;
+            }
+            else if ( slot.color == addedHumanColor ) {
+                thirdTeam = slot.team;
+            }
+        }
+        if ( loadedSlots.size() != 3 || hostTeam == 0 || hostTeam != allyTeam || hostTeam == thirdTeam ) {
+            return false;
+        }
+
+        Network::ClientLobby client1( std::move( client1Transport ), std::string(), "ReloadA", std::vector<PlayerColor>() );
+        Network::ClientLobby client2( std::move( client2Transport ), std::string(), "ReloadB", std::vector<PlayerColor>() );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24692 };
+        if ( !host.start( endpoint ) || !client1.connect( endpoint ) || !client2.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 20 && ( !host.allPlayersJoined() || !client1.isJoined() || !client2.isJoined() ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( !host.allPlayersJoined() || !host.startGame() ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !client1.isReadyToStart() || !client2.isReadyToStart() ); ++i ) {
+            client1.process();
+            client2.process();
+        }
+        if ( !client1.isReadyToStart() || !client2.isReadyToStart() || client1.localColor() != expectedHumanColors[1]
+             || client2.localColor() != expectedHumanColors[2] || World::Get().GetKingdom( hostColor ).GetFunds().gold != savedGold ) {
+            return false;
+        }
+
         client2.shutdown();
         client1.shutdown();
         host.shutdown();
@@ -5829,6 +6002,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.ai.fog_movement_visibility", [&mapPath]() { return testAiFogMovementVisibility( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.multiplayer_lobby", [&mapPath]() { return testNetworkMultiplayerLobby( mapPath ); } },
+        { "state.network.save_load_lobby", [&mapPath]() { return testNetworkSaveLoadLobby( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS

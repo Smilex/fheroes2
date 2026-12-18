@@ -322,6 +322,110 @@ fheroes2::GameMode Game::Load( const std::string & filePath )
     return returnValue;
 }
 
+fheroes2::GameMode Game::LoadNetworkSave( const std::string & filePath )
+{
+    DEBUG_LOG( DBG_GAME, DBG_INFO, filePath )
+
+    const auto showGenericErrorMessage = []() { fheroes2::showStandardTextMessage( _( "Error" ), _( "The save file is corrupted." ), Dialog::OK ); };
+
+    StreamFile fileStream;
+    fileStream.setBigendian( true );
+
+    if ( !fileStream.open( filePath, "rb" ) ) {
+        DEBUG_LOG( DBG_GAME, DBG_WARN, "Error opening the file " << filePath )
+        showGenericErrorMessage();
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    uint16_t magicNumber = 0;
+    fileStream >> magicNumber;
+    if ( magicNumber != saveFileMagicNumber ) {
+        DEBUG_LOG( DBG_GAME, DBG_WARN, "Invalid file identifier in the file " << filePath )
+        showGenericErrorMessage();
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    std::string saveFileVersionStr;
+    uint16_t saveFileVersion = 0;
+    fileStream >> saveFileVersionStr >> saveFileVersion;
+    if ( fileStream.fail() ) {
+        showGenericErrorMessage();
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    if ( saveFileVersion > CURRENT_FORMAT_VERSION || saveFileVersion < LAST_SUPPORTED_FORMAT_VERSION ) {
+        std::string errorMessage( _( "Unsupported save format: " ) );
+        errorMessage += std::to_string( saveFileVersion );
+        errorMessage += ".\n";
+        errorMessage += _( "Current game version: " );
+        errorMessage += std::to_string( CURRENT_FORMAT_VERSION );
+        errorMessage += ".\n";
+        errorMessage += _( "Last supported version: " );
+        errorMessage += std::to_string( LAST_SUPPORTED_FORMAT_VERSION );
+        errorMessage += ".\n";
+        fheroes2::showStandardTextMessage( _( "Error" ), errorMessage, Dialog::OK );
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    SetVersionOfCurrentSaveFile( saveFileVersion );
+
+    HeaderSAV header;
+    fileStream >> header;
+    if ( fileStream.fail() ) {
+        showGenericErrorMessage();
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    const int32_t allowedSaveTypes = Game::TYPE_NETWORK | Game::TYPE_HOTSEAT | Game::TYPE_STANDARD;
+    if ( ( header.gameType & allowedSaveTypes ) == 0 || ( header.gameType & Game::TYPE_CAMPAIGN ) != 0 ) {
+        fheroes2::showStandardTextMessage( _( "Error" ), _( "This save file cannot be loaded into a network lobby." ), Dialog::OK );
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    Settings & conf = Settings::Get();
+    if ( ( header.requirements & HeaderSAV::REQUIRES_POL_RESOURCES ) && !conf.isPriceOfLoyaltySupported() ) {
+        fheroes2::showStandardTextMessage( _( "Error" ),
+                                           _( "This save file requires \"The Price of Loyalty\" game assets, but they have not been provided to the engine." ),
+                                           Dialog::OK );
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    RWStreamBuf dataStream;
+    dataStream.setBigendian( true );
+    if ( !Compression::unzipStream( fileStream, dataStream ) ) {
+        showGenericErrorMessage();
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    dataStream >> World::Get() >> conf >> GameOver::Result::Get();
+    if ( dataStream.fail() ) {
+        showGenericErrorMessage();
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    uint16_t endOfDataMarker = 0;
+    dataStream >> endOfDataMarker;
+    if ( dataStream.fail() || endOfDataMarker != saveFileMagicNumber ) {
+        showGenericErrorMessage();
+        return fheroes2::GameMode::CANCEL;
+    }
+
+    conf.getCurrentMapInfo().filename = Settings::GetLastFile( "maps", System::GetFileName( conf.getCurrentMapInfo().filename ) );
+    conf.SetGameType( Game::TYPE_NETWORK | Game::TYPE_LOADFILE );
+
+    if ( !conf.loadedFileLanguage().empty() && conf.loadedFileLanguage() != "en" && conf.loadedFileLanguage() != conf.getGameLanguage() ) {
+        std::string warningMessage( _( "This saved game is localized to '" ) );
+        warningMessage.append( fheroes2::getLanguageName( fheroes2::getLanguageFromAbbreviation( conf.loadedFileLanguage() ) ) );
+        warningMessage.append( _( "' language, but the current language of the game is '" ) );
+        warningMessage.append( fheroes2::getLanguageName( fheroes2::getLanguageFromAbbreviation( conf.getGameLanguage() ) ) );
+        warningMessage += "'.";
+        fheroes2::showStandardTextMessage( _( "Warning" ), warningMessage, Dialog::OK );
+    }
+
+    Game::SetLastSaveName( filePath );
+    return fheroes2::GameMode::START_GAME;
+}
+
 bool Game::LoadSAV2FileInfo( std::string filePath, Maps::FileInfo & fileInfo )
 {
     DEBUG_LOG( DBG_GAME, DBG_INFO, filePath )

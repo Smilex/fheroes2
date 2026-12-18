@@ -41,7 +41,8 @@ namespace Network
         }
     }
 
-    HostLobby::HostLobby( std::unique_ptr<Transport> transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors )
+    HostLobby::HostLobby( std::unique_ptr<Transport> transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors,
+                          const bool preserveSavedConfiguration )
         : _mapId( std::move( mapId ) )
         , _playerName( std::move( playerName ) )
         , _humanColors( normalizedColors( std::move( humanColors ) ) )
@@ -49,10 +50,32 @@ namespace Network
         , _session( *_transport, _mapId, _humanColors )
     {
         Players & players = Settings::Get().GetPlayers();
-        uint32_t nextTeam = 1;
-        for ( const Player * player : players ) {
-            if ( player != nullptr ) {
-                _teams[player->GetColor()] = nextTeam++;
+        if ( preserveSavedConfiguration ) {
+            // Rebuild team assignments from the saved player friendships so
+            // alliances survive saving and loading into the lobby.
+            std::map<PlayerColorsSet, uint32_t> friendMaskToTeam;
+            uint32_t nextTeam = 1;
+            for ( const Player * player : players ) {
+                if ( player == nullptr ) {
+                    continue;
+                }
+                PlayerColorsSet mask = player->GetFriends();
+                if ( mask == 0 ) {
+                    mask = static_cast<PlayerColorsSet>( player->GetColor() );
+                }
+                const auto [iter, inserted] = friendMaskToTeam.emplace( mask, nextTeam );
+                if ( inserted ) {
+                    ++nextTeam;
+                }
+                _teams[player->GetColor()] = iter->second;
+            }
+        }
+        else {
+            uint32_t nextTeam = 1;
+            for ( const Player * player : players ) {
+                if ( player != nullptr ) {
+                    _teams[player->GetColor()] = nextTeam++;
+                }
             }
         }
         applyAlliances();

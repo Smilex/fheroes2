@@ -32,8 +32,10 @@
 #include "color.h"
 #include "cursor.h"
 #include "dialog.h"
+#include "dir.h"
 #include "game.h" // IWYU pragma: associated
 #include "game_hotkeys.h"
+#include "game_io.h"
 #include "game_mainmenu_ui.h"
 #include "game_mode.h"
 #include "gns_transport.h"
@@ -76,7 +78,8 @@ namespace
     void printNetworkCommandLineUsage()
     {
         std::cerr << "Network options:\n"
-                  << "  --network-host <map>        Host a game with the selected map (filename or map name)\n"
+                  << "  --network-host <map|save>   Host a game with a map or saved game file\n"
+                  << "  --network-load <save>       Host a game loaded from a save file\n"
                   << "  --network-join <address>    Join a host (address or address:port)\n"
                   << "  --network-port <port>       Optional port (default 24567)\n"
                   << "  --network-name <name>       Optional player name\n"
@@ -121,6 +124,32 @@ namespace
         return false;
     }
 
+    bool findSaveForCli( const std::string & query, std::string & foundPath )
+    {
+        const auto checkFile = [&foundPath]( const std::string & candidate ) {
+            if ( System::IsFile( candidate ) ) {
+                foundPath = candidate;
+                return true;
+            }
+            return false;
+        };
+
+        if ( checkFile( query ) || checkFile( System::concatPath( Game::GetSaveDir(), query ) ) ) {
+            return true;
+        }
+
+        if ( query.find( '.' ) == std::string::npos ) {
+            for ( const char * extension : { ".savm", ".savh", ".sav" } ) {
+                const std::string withExtension = query + extension;
+                if ( checkFile( withExtension ) || checkFile( System::concatPath( Game::GetSaveDir(), withExtension ) ) ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     bool askText( const char * prompt, std::string & value, const size_t limit )
     {
         return Dialog::inputString( fheroes2::Text{}, fheroes2::Text{ prompt, fheroes2::FontType::normalWhite() }, value, limit, false, {} );
@@ -138,6 +167,41 @@ namespace
 
         const fheroes2::Rect roi = background.activeArea();
         const fheroes2::Text title( _( "Network Game" ), fheroes2::FontType::normalYellow() );
+        title.draw( roi.x, roi.y + 10, roi.width, fheroes2::Display::instance() );
+
+        background.renderSymmetricButtons( buttons, titleHeight, true );
+        fheroes2::validateFadeInAndRender();
+
+        LocalEvent & le = LocalEvent::Get();
+        while ( le.HandleEvents() ) {
+            buttons.drawOnState( le );
+
+            for ( size_t i = 0; i < buttons.getButtonsCount(); ++i ) {
+                if ( le.MouseClickLeft( buttons.button( i ).area() ) ) {
+                    return static_cast<int>( i );
+                }
+            }
+
+            if ( HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_CANCEL ) ) {
+                return 2;
+            }
+        }
+
+        return 2;
+    }
+
+    int chooseHostGameSource()
+    {
+        std::vector<const char *> texts{ fheroes2::getSupportedText( gettext_noop( "NEW GAME" ), fheroes2::FontType::buttonReleasedWhite() ),
+                                         fheroes2::getSupportedText( gettext_noop( "LOAD GAME" ), fheroes2::FontType::buttonReleasedWhite() ),
+                                         fheroes2::getSupportedText( gettext_noop( "CANCEL" ), fheroes2::FontType::buttonReleasedWhite() ) };
+        fheroes2::ButtonGroup buttons( texts );
+
+        const int32_t titleHeight = 44;
+        fheroes2::StandardWindow background( buttons, true, titleHeight );
+
+        const fheroes2::Rect roi = background.activeArea();
+        const fheroes2::Text title( _( "Host Network Game" ), fheroes2::FontType::normalYellow() );
         title.draw( roi.x, roi.y + 10, roi.width, fheroes2::Display::instance() );
 
         background.renderSymmetricButtons( buttons, titleHeight, true );
@@ -544,43 +608,81 @@ fheroes2::GameMode Game::NetworkMenu()
 
     std::string mapId;
     std::vector<PlayerColor> humanColors;
+    bool loadedFromSave = false;
     if ( isHost ) {
         if ( useCli ) {
+            std::string savePath;
             Maps::FileInfo mapInfo;
-            if ( !findMapForCli( launch.mapQuery, mapInfo ) ) {
-                fheroes2::showStandardTextMessage( _( "Network Game" ), std::string( _( "Map not found: " ) ) + launch.mapQuery, Dialog::OK );
-                return fheroes2::GameMode::MAIN_MENU;
-            }
+            const bool foundMap = !launch.loadSaveRequested && findMapForCli( launch.mapQuery, mapInfo );
+            const bool foundSave = !foundMap && findSaveForCli( launch.mapQuery, savePath );
+            if ( foundMap ) {
+                const int forcedHumans = Color::Count( mapInfo.HumanOnlyColors() & mapInfo.kingdomColors );
+                const int availableHumans = Color::Count( mapInfo.colorsAvailableForHumans & mapInfo.kingdomColors );
+                const int minHumans = std::max( 2, forcedHumans );
+                if ( launch.humanPlayerCount < minHumans || launch.humanPlayerCount > availableHumans ) {
+                    fheroes2::showStandardTextMessage( _( "Network Game" ),
+                                                       std::string( _( "This map supports between " ) ) + std::to_string( minHumans ) + " and "
+                                                           + std::to_string( availableHumans ) + " human players.",
+                                                       Dialog::OK );
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
 
-            const int forcedHumans = Color::Count( mapInfo.HumanOnlyColors() & mapInfo.kingdomColors );
-            const int availableHumans = Color::Count( mapInfo.colorsAvailableForHumans & mapInfo.kingdomColors );
-            const int minHumans = std::max( 2, forcedHumans );
-            if ( launch.humanPlayerCount < minHumans || launch.humanPlayerCount > availableHumans ) {
-                fheroes2::showStandardTextMessage( _( "Network Game" ),
-                                                   std::string( _( "This map supports between " ) ) + std::to_string( minHumans ) + " and "
-                                                       + std::to_string( availableHumans ) + " human players.",
-                                                   Dialog::OK );
-                return fheroes2::GameMode::MAIN_MENU;
+                const fheroes2::GameMode loadResult = Game::LoadNetworkScenario( mapInfo, launch.humanPlayerCount );
+                if ( loadResult != fheroes2::GameMode::START_GAME ) {
+                    return loadResult;
+                }
             }
-
-            const fheroes2::GameMode loadResult = Game::LoadNetworkScenario( mapInfo, launch.humanPlayerCount );
-            if ( loadResult != fheroes2::GameMode::START_GAME ) {
-                return loadResult;
+            else if ( foundSave ) {
+                const fheroes2::GameMode loadResult = Game::LoadNetworkSave( savePath );
+                if ( loadResult != fheroes2::GameMode::START_GAME ) {
+                    return loadResult;
+                }
+                loadedFromSave = true;
+            }
+            else {
+                fheroes2::showStandardTextMessage( _( "Network Game" ), std::string( _( "Map or save file not found: " ) ) + launch.mapQuery, Dialog::OK );
+                return fheroes2::GameMode::MAIN_MENU;
             }
 
             humanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN, true ) );
-            if ( humanColors.size() < 2 ) {
+            if ( humanColors.empty() ) {
+                fheroes2::showStandardTextMessage( _( "Network Game" ), _( "The save file does not contain any human players." ), Dialog::OK );
                 return fheroes2::GameMode::MAIN_MENU;
             }
         }
         else {
-            const fheroes2::GameMode mapResult = Game::SelectNetworkScenario();
-            if ( mapResult != fheroes2::GameMode::START_GAME ) {
-                return mapResult;
+            const int source = chooseHostGameSource();
+            if ( source == 2 ) {
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+
+            if ( source == 0 ) {
+                const fheroes2::GameMode mapResult = Game::SelectNetworkScenario();
+                if ( mapResult != fheroes2::GameMode::START_GAME ) {
+                    return mapResult;
+                }
+            }
+            else {
+                if ( ListFiles::IsEmpty( GetSaveDir(), GetSaveFileExtension( Game::TYPE_NETWORK ) ) ) {
+                    fheroes2::showStandardTextMessage( _( "Load Game" ), _( "No save files to load." ), Dialog::OK );
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
+
+                const std::string saveFile = Dialog::SelectFileLoad();
+                if ( saveFile.empty() ) {
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
+
+                const fheroes2::GameMode loadResult = Game::LoadNetworkSave( saveFile );
+                if ( loadResult != fheroes2::GameMode::START_GAME ) {
+                    return loadResult;
+                }
+                loadedFromSave = true;
             }
 
             humanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN, true ) );
-            if ( humanColors.size() < 2 ) {
+            if ( humanColors.empty() ) {
+                fheroes2::showStandardTextMessage( _( "Network Game" ), _( "The save file does not contain any human players." ), Dialog::OK );
                 return fheroes2::GameMode::MAIN_MENU;
             }
         }
@@ -617,7 +719,7 @@ fheroes2::GameMode Game::NetworkMenu()
     }
 
     if ( isHost ) {
-        auto lobby = std::make_unique<Network::HostLobby>( std::move( transport ), mapId, playerName, humanColors );
+        auto lobby = std::make_unique<Network::HostLobby>( std::move( transport ), mapId, playerName, humanColors, loadedFromSave );
         if ( !lobby->start( Network::Endpoint{ "", port } ) ) {
             fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Unable to listen for connections." ), Dialog::OK );
             return fheroes2::GameMode::MAIN_MENU;
@@ -817,6 +919,22 @@ bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunch
             continue;
         }
 
+        result = extractValue( i, arg, "--network-load", value );
+        if ( result != 0 ) {
+            if ( parsed.mode != NetworkLaunchOptions::Mode::None || result < 0 || value.empty() ) {
+                std::cerr << "Invalid or duplicate --network-load value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.mode = NetworkLaunchOptions::Mode::Host;
+            parsed.mapQuery = std::move( value );
+            parsed.loadSaveRequested = true;
+            if ( arg == "--network-load" ) {
+                ++i;
+            }
+            continue;
+        }
+
         result = extractValue( i, arg, "--network-join", value );
         if ( result != 0 ) {
             if ( parsed.mode != NetworkLaunchOptions::Mode::None || result < 0 || value.empty() ) {
@@ -972,6 +1090,11 @@ bool Game::isNetworkHost()
 bool Game::isNetworkClient()
 {
     return networkSessionHolder().clientLobby != nullptr;
+}
+
+bool Game::canSaveNetworkGame()
+{
+    return !( Settings::Get().IsGameType( Game::TYPE_NETWORK ) && Game::isNetworkClient() );
 }
 
 Network::HostGameSession * Game::activeNetworkHostSession()

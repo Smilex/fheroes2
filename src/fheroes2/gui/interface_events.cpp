@@ -418,6 +418,11 @@ fheroes2::GameMode Interface::AdventureMap::EventNewGame() const
 
 fheroes2::GameMode Interface::AdventureMap::EventSaveGame() const
 {
+    if ( !Game::canSaveNetworkGame() ) {
+        fheroes2::showStandardTextMessage( _( "Save Game" ), _( "Only the host can save a network game." ), Dialog::OK );
+        return fheroes2::GameMode::CANCEL;
+    }
+
     while ( true ) {
         const std::string filename = Dialog::SelectFileSave();
         if ( filename.empty() ) {

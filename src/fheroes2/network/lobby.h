@@ -62,7 +62,8 @@ namespace Network
     class HostLobby final
     {
     public:
-        HostLobby( std::unique_ptr<Transport> transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors );
+        HostLobby( std::unique_ptr<Transport> transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors,
+                   bool preserveSavedConfiguration = false );
         ~HostLobby();
 
         HostLobby( const HostLobby & ) = delete;

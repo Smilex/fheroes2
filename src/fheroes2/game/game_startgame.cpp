@@ -1827,7 +1827,10 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     EventSaveGame();
                 }
                 else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_QUICK_SAVE ) ) {
-                    if ( !Game::QuickSave() ) {
+                    if ( !Game::canSaveNetworkGame() ) {
+                        fheroes2::showStandardTextMessage( _( "Save Game" ), _( "Only the host can save a network game." ), Dialog::OK );
+                    }
+                    else if ( !Game::QuickSave() ) {
                         fheroes2::showStandardTextMessage( "", _( "There was an issue during saving." ), Dialog::OK );
                     }
                 }

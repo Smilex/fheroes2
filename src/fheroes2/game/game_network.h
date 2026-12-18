@@ -66,6 +66,7 @@ namespace Game
 
         Mode mode{ Mode::None };
         std::string mapQuery;
+        bool loadSaveRequested{ false };
         std::string address;
         uint16_t port{ 24567 };
         std::string playerName;
@@ -83,6 +84,9 @@ namespace Game
 
     bool isNetworkHost();
     bool isNetworkClient();
+    // Returns false when the current client is connected to a network game
+    // and therefore must not save the host-authoritative state locally.
+    bool canSaveNetworkGame();
     Network::HostGameSession * activeNetworkHostSession();
     Network::ClientGameSession * activeNetworkClientSession();
     void clearNetworkSession();

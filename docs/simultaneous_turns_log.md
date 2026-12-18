@@ -1371,3 +1371,40 @@ no source edits before Step 0 map; no commits on master.
     Day 2 with AI turn streaming active.
 - Verification: default Make build 66 passed, 0 failed; GNS-enabled CMake build
   68 passed, 0 failed.
+
+## Network save/load into multiplayer lobby
+
+- Network saves:
+  - Host can save network games through the normal in-game File menu /
+    save hotkey; saves use the network `.savm` extension and include the full
+    authoritative World, Settings, players/alliances and GameOver state.
+  - Clients cannot save the local copy; they receive a clear host-only message
+    for Save Game / Quick Save actions.
+- Loading into multiplayer lobby:
+  - Added `Game::LoadNetworkSave()` to load network, hotseat or standard saves
+    into a network host state, convert the loaded Settings to
+    `TYPE_NETWORK | TYPE_LOADFILE`, restore the saved map identity and resume
+    on the saved day rather than starting a new day.
+  - Network host UI now offers New Game / Load Game before map selection; Load
+    Game picks a `.savm` file and opens the lobby with the saved human slots,
+    saved AI/human controls and saved team/alliance assignments preserved.
+  - `HostLobby` has a preserve-saved-configuration mode that rebuilds teams
+    from the saved player friendship masks instead of resetting all players to
+    separate teams.
+- Host command line:
+  - `--network-host <map-or-save>` now auto-detects a save file when it is not
+    a map, so a savegame can be passed directly to the host command line.
+  - Added explicit `--network-load <savegame>` alias for forcing save loading.
+- Added `state.network.save_load_lobby` covering:
+  - creating a network `.savm` save with three human slots and saved alliances,
+  - mutating live state and reloading via `Game::LoadNetworkSave()`,
+  - verifying saved gold/day/week/month, human slots and friendships restore,
+  - recreating the lobby with preserved teams and syncing the loaded state to
+    two joining clients.
+  - Extended `state.network.cli_options` for `--network-load` parsing and
+    validation.
+- Interactive validation: host launched with `--network-host /tmp/...savm`
+  and one client joined/auto-started into the saved game state with the saved
+  gold/day preserved.
+- Verification: default Make build 67 passed, 0 failed; GNS-enabled CMake build
+  69 passed, 0 failed.

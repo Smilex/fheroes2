@@ -55,6 +55,12 @@ namespace Game
     // Returns GameMode::CANCEL in case of failure.
     fheroes2::GameMode Load( const std::string & filePath );
 
+    // Loads a network/hotseat/standard save for hosting or joining a
+    // multiplayer lobby. The loaded Settings are converted to a network game
+    // with TYPE_LOADFILE set so the lobby resumes the saved state instead of
+    // starting a new day. Returns GameMode::CANCEL on failure.
+    fheroes2::GameMode LoadNetworkSave( const std::string & filePath );
+
     bool LoadSAV2FileInfo( std::string filePath, Maps::FileInfo & fileInfo );
 
     bool SaveCompletedCampaignScenario();
