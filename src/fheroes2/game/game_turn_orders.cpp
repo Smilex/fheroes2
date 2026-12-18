@@ -24,11 +24,18 @@
 #include <cassert>
 #include <utility>
 
+#include "army.h"
+#include "army_troop.h"
+#include "artifact.h"
+#include "castle.h"
 #include "direction.h"
 #include "game.h"
 #include "heroes.h"
+#include "kingdom.h"
 #include "maps.h"
 #include "maps_tiles.h"
+#include "save_format_version.h"
+#include "serialize.h"
 #include "settings.h"
 #include "world.h"
 
@@ -139,6 +146,192 @@ bool removeHeroMoveOrder( TurnOrders & orders, const int32_t heroId )
     }
 
     return false;
+}
+
+namespace
+{
+    TurnOrders * activeOrders = nullptr;
+
+    void appendRecordedOrder( PlayerOrder && order )
+    {
+        if ( activeOrders == nullptr ) {
+            return;
+        }
+
+        activeOrders->orders.push_back( std::move( order ) );
+    }
+
+    std::vector<uint8_t> serializePayload( const Army & army )
+    {
+        RWStreamBuf buffer;
+        buffer.setBigendian( true );
+        buffer << army;
+        if ( buffer.fail() ) {
+            return {};
+        }
+        return buffer.getRaw( 0 );
+    }
+
+    std::vector<uint8_t> serializePayload( const BagArtifacts & artifacts )
+    {
+        RWStreamBuf buffer;
+        buffer.setBigendian( true );
+        buffer << artifacts;
+        if ( buffer.fail() ) {
+            return {};
+        }
+        return buffer.getRaw( 0 );
+    }
+
+    void setPayloadOrder( PlayerOrder & order, std::vector<uint8_t> payload )
+    {
+        if ( payload.empty() ) {
+            return;
+        }
+        order.payload = std::move( payload );
+    }
+}
+
+void setActiveOrderCollection( TurnOrders * orders )
+{
+    activeOrders = orders;
+}
+
+TurnOrders * activeOrderCollection()
+{
+    return activeOrders;
+}
+
+void recordCastleBuildOrder( const Castle & castle, const uint32_t buildingType )
+{
+    if ( activeOrders == nullptr ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::BuildCastle;
+    order.tileIndex = castle.GetIndex();
+    order.objectIndex = static_cast<int32_t>( buildingType );
+    appendRecordedOrder( std::move( order ) );
+}
+
+void recordCastleRecruitMonsterOrder( const Castle & castle, const Troop & troop )
+{
+    if ( activeOrders == nullptr ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::RecruitCastleMonster;
+    order.tileIndex = castle.GetIndex();
+    order.objectIndex = troop.GetID();
+    order.count = troop.GetCount();
+    appendRecordedOrder( std::move( order ) );
+}
+
+void recordCastleRecruitHeroOrder( const Castle & castle, const Heroes & hero )
+{
+    if ( activeOrders == nullptr ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::RecruitCastleHero;
+    order.tileIndex = castle.GetIndex();
+    order.targetIndex = hero.GetID();
+    appendRecordedOrder( std::move( order ) );
+}
+
+void recordCastleBuyBoatOrder( const Castle & castle )
+{
+    if ( activeOrders == nullptr ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::BuyCastleBoat;
+    order.tileIndex = castle.GetIndex();
+    appendRecordedOrder( std::move( order ) );
+}
+
+void recordHeroBuySpellBookOrder( const Heroes & hero, const Castle & castle )
+{
+    if ( activeOrders == nullptr ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::BuySpellBook;
+    order.heroId = hero.GetID();
+    order.tileIndex = castle.GetIndex();
+    appendRecordedOrder( std::move( order ) );
+}
+
+void recordMarketplaceTradeOrder( const Kingdom & kingdom, const int resourceFrom, const int resourceTo, const uint32_t countSell, const uint32_t countBuy )
+{
+    if ( activeOrders == nullptr || kingdom.GetColor() != activeOrders->color ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::MarketplaceTrade;
+    order.objectIndex = resourceFrom;
+    order.secondaryIndex = resourceTo;
+    order.count = countSell;
+    order.count2 = countBuy;
+    appendRecordedOrder( std::move( order ) );
+}
+
+void recordHeroDismissOrder( const Heroes & hero, const int reason )
+{
+    if ( activeOrders == nullptr ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::DismissHero;
+    order.heroId = hero.GetID();
+    order.count = static_cast<uint32_t>( reason );
+    appendRecordedOrder( std::move( order ) );
+}
+
+void recordCastleArmyStateOrder( const Castle & castle )
+{
+    if ( activeOrders == nullptr ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::SetCastleArmy;
+    order.tileIndex = castle.GetIndex();
+    setPayloadOrder( order, serializePayload( castle.GetArmy() ) );
+    appendRecordedOrder( std::move( order ) );
+}
+
+void recordHeroArmyStateOrder( const Heroes & hero )
+{
+    if ( activeOrders == nullptr ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::SetHeroArmy;
+    order.heroId = hero.GetID();
+    setPayloadOrder( order, serializePayload( hero.GetArmy() ) );
+    appendRecordedOrder( std::move( order ) );
+}
+
+void recordHeroArtifactsStateOrder( const Heroes & hero )
+{
+    if ( activeOrders == nullptr ) {
+        return;
+    }
+
+    PlayerOrder order;
+    order.type = OrderType::SetHeroArtifacts;
+    order.heroId = hero.GetID();
+    setPayloadOrder( order, serializePayload( hero.GetBagArtifacts() ) );
+    appendRecordedOrder( std::move( order ) );
 }
 
 bool isSimultaneousTurnMode( const Settings & conf )

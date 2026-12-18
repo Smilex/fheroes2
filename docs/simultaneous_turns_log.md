@@ -309,3 +309,46 @@ no source edits before Step 0 map; no commits on master.
   transfers, dismiss/patrol), event/choice dialogs during resolution, and
   interactive battles. Those still mutate World immediately during an order
   window and must be converted before true network multiplayer.
+
+## Order model phase 2 — castle/hero management orders + deferred sandbox
+
+- Added simultaneous-window sandboxing:
+  - `StartGame()` snapshots the post-day-start state with
+    `Game::SerializeWorldState()` before the two human order windows.
+  - Before player 1's window and before resolution, the snapshot is restored
+    with `Game::DeserializeWorldState()`, discarding temporary preview
+    mutations made by dialogs during the previous window. Both players
+    therefore collect against the same pre-turn World state, and resolution
+    replays recorded orders from that pristine state.
+  - `setActiveOrderCollection()`/`activeOrderCollection()` in
+    `game_turn_orders` provide the recording context while a deferred window
+    is active. Sequential immediate play leaves it null (dialogs still apply
+    immediately there).
+- Added management order types in `game_turn_orders.h/.cpp`:
+  `BuildCastle`, `RecruitCastleMonster`, `RecruitCastleHero`,
+  `BuyCastleBoat`, `BuySpellBook`, `MarketplaceTrade`, `DismissHero`,
+  `SetHeroArmy`, `SetHeroArtifacts`, `SetCastleArmy`.
+  - Recording hooks added in `Castle::BuyBuilding`, `Castle::RecruitMonster`,
+    `Castle::RecruitHero`, `Castle::BuyBoat`, `Heroes::BuySpellBook`,
+    `Heroes::Dismiss`, `Dialog::Marketplace` trade, castle/hero army bars
+    (`castle_dialog.cpp`, `heroes_dialog.cpp`, `castle_town.cpp`,
+    `kingdom_overview.cpp`), and hero artifact bars.
+  - Army/artifact edits are stored as serialized `Army` / `BagArtifacts`
+    payloads in `PlayerOrder::payload`; `BuySpellBook` accepts an optional
+    confirmation flag so replay is quiet.
+  - `applyManagementOrder()` in `game_startgame.cpp` dispatches these through
+    the same mutation methods (`BuyBuilding`, `RecruitMonster`, `RecruitHero`,
+    `BuyBoat`, `BuySpellBook`, `Dismiss`, funds deltas, deserialize state).
+- Headless verification:
+  - `./fheroes2 --state-hash-selftest maps/7_deserts.fh2m`:
+    `round-trip`, `repeat-run`, `order collection`, and
+    `hero action order` all `PASS`.
+  - `./fheroes2 --simultaneous-turns-selftest maps/7_deserts.fh2m`:
+    blocked-path `PASS`; scripted turns 1-3 `PASS`;
+    `marketplace trade order (record + restore + replay): PASS`;
+    `castle army state order (serialize + restore + replay): PASS`;
+    `hero army state order (serialize + restore + replay): PASS`.
+- Still NOT orders (next work): resolution-time choice dialogs (chests,
+  monster joining, level-up skills, meetings, object actions), interactive
+  battles, and sequential-mode dialog orders (sequential currently applies
+  dialog changes immediately without recording).

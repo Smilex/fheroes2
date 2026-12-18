@@ -33,6 +33,7 @@
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
 #include "game_hotkeys.h"
+#include "game_turn_orders.h"
 #include "icn.h"
 #include "image.h"
 #include "kingdom.h"
@@ -641,6 +642,7 @@ void Dialog::Marketplace( Kingdom & kingdom, bool fromTradingPost )
         if ( buttonTrade.isEnabled() && le.MouseClickLeft( buttonTrade.area() ) && count_sell && count_buy ) {
             kingdom.OddFundsResource( Funds( resourceFrom, count_sell ) );
             kingdom.AddFundsResource( Funds( resourceTo, count_buy ) );
+            recordMarketplaceTradeOrder( kingdom, resourceFrom, resourceTo, count_sell, count_buy );
 
             firstExchange = false;
 

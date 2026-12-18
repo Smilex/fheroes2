@@ -79,6 +79,8 @@
 #include "players.h"
 #include "resource.h"
 #include "screen.h"
+#include "save_format_version.h"
+#include "serialize.h"
 #include "settings.h"
 #include "spell.h"
 #include "tools.h"
@@ -96,6 +98,111 @@ namespace
     {
         return ( player1->isControlHuman() && !player2->isControlHuman() )
                || ( ( player1->isControlHuman() == player2->isControlHuman() ) && ( player1->GetColor() < player2->GetColor() ) );
+    }
+
+    Castle * findOrderCastle( const int32_t tileIndex )
+    {
+        if ( !Maps::isValidAbsIndex( tileIndex ) ) {
+            return nullptr;
+        }
+
+        return world.getCastle( Maps::GetPoint( tileIndex ) );
+    }
+
+    template <typename T, typename Reader>
+    bool readOrderPayload( const std::vector<uint8_t> & payload, T & target, Reader && reader )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        const uint16_t previousVersion = Game::GetVersionOfCurrentSaveFile();
+        Game::SetVersionOfCurrentSaveFile( CURRENT_FORMAT_VERSION );
+        reader( stream, target );
+        Game::SetVersionOfCurrentSaveFile( previousVersion );
+
+        return !stream.fail();
+    }
+
+    fheroes2::GameMode applyManagementOrder( const PlayerOrder & order, const PlayerColor playerColor )
+    {
+        switch ( order.type ) {
+        case OrderType::BuildCastle:
+            if ( Castle * castle = findOrderCastle( order.tileIndex ); castle != nullptr ) {
+                castle->BuyBuilding( static_cast<uint32_t>( order.objectIndex ) );
+            }
+            break;
+
+        case OrderType::RecruitCastleMonster:
+            if ( Castle * castle = findOrderCastle( order.tileIndex ); castle != nullptr ) {
+                castle->RecruitMonster( Troop( Monster( order.objectIndex ), order.count ), false );
+            }
+            break;
+
+        case OrderType::RecruitCastleHero:
+            if ( Castle * castle = findOrderCastle( order.tileIndex ); castle != nullptr ) {
+                if ( Heroes * hero = world.GetHeroes( order.targetIndex ); hero != nullptr ) {
+                    castle->RecruitHero( hero );
+                }
+            }
+            break;
+
+        case OrderType::BuyCastleBoat:
+            if ( Castle * castle = findOrderCastle( order.tileIndex ); castle != nullptr ) {
+                castle->BuyBoat();
+            }
+            break;
+
+        case OrderType::BuySpellBook:
+            if ( Castle * castle = findOrderCastle( order.tileIndex ); castle != nullptr ) {
+                if ( Heroes * hero = world.GetHeroes( order.heroId ); hero != nullptr ) {
+                    hero->BuySpellBook( *castle, false );
+                }
+            }
+            break;
+
+        case OrderType::MarketplaceTrade: {
+            Kingdom & kingdom = world.GetKingdom( playerColor );
+            const Funds paymentFrom( order.objectIndex, order.count );
+            if ( kingdom.AllowPayment( paymentFrom ) ) {
+                kingdom.OddFundsResource( paymentFrom );
+                kingdom.AddFundsResource( Funds( order.secondaryIndex, order.count2 ) );
+            }
+            break;
+        }
+
+        case OrderType::DismissHero:
+            if ( Heroes * hero = world.GetHeroes( order.heroId ); hero != nullptr && hero->isActive() ) {
+                hero->Dismiss( static_cast<int>( order.count ) );
+            }
+            break;
+
+        case OrderType::SetHeroArmy:
+            if ( Heroes * hero = world.GetHeroes( order.heroId ); hero != nullptr ) {
+                readOrderPayload( order.payload, hero->GetArmy(), []( ROStreamBuf & stream, Army & army ) { stream >> army; } );
+            }
+            break;
+
+        case OrderType::SetHeroArtifacts:
+            if ( Heroes * hero = world.GetHeroes( order.heroId ); hero != nullptr ) {
+                readOrderPayload( order.payload, hero->GetBagArtifacts(), []( ROStreamBuf & stream, BagArtifacts & artifacts ) { stream >> artifacts; } );
+            }
+            break;
+
+        case OrderType::SetCastleArmy:
+            if ( Castle * castle = findOrderCastle( order.tileIndex ); castle != nullptr ) {
+                readOrderPayload( order.payload, castle->GetArmy(), []( ROStreamBuf & stream, Army & army ) { stream >> army; } );
+            }
+            break;
+
+        default:
+            break;
+        }
+
+        return fheroes2::GameMode::CANCEL;
     }
 
     fheroes2::GameMode applyHeroActionOrder( Heroes & hero, const PlayerOrder & order )
@@ -904,14 +1011,40 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 Game::AutoSave();
             }
 
-            std::vector<HumanWindow> humanWindows;
+            const std::vector<uint8_t> preOrderState = Game::SerializeWorldState();
 
+            std::vector<PlayerColor> simultaneousHumanColors;
             for ( const Player * player : sortedPlayers ) {
-                if ( player == nullptr || player->GetControl() != CONTROL_HUMAN ) {
-                    continue;
+                if ( player != nullptr && player->GetControl() == CONTROL_HUMAN ) {
+                    simultaneousHumanColors.push_back( player->GetColor() );
+                }
+            }
+
+            const auto restorePreOrderState = [&]() {
+                setActiveOrderCollection( nullptr );
+
+                if ( preOrderState.empty() ) {
+                    return;
                 }
 
-                const PlayerColor playerColor = player->GetColor();
+                Game::DeserializeWorldState( preOrderState );
+
+                if ( isHotSeatGame ) {
+                    _iconsPanel.hideIcons( ICON_ANY );
+                    _statusPanel.Reset();
+                    reset();
+                }
+            };
+
+            std::vector<HumanWindow> humanWindows;
+
+            for ( const PlayerColor playerColor : simultaneousHumanColors ) {
+                if ( !humanWindows.empty() ) {
+                    // Discard temporary preview mutations from the previous player's window so both
+                    // players collect orders against the same pre-turn World state.
+                    restorePreOrderState();
+                }
+
                 Kingdom & kingdom = world.GetKingdom( playerColor );
                 if ( !kingdom.isPlay() ) {
                     continue;
@@ -966,6 +1099,12 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 
             // Resolve in fixed player-index order: first human window (player 0), then second (player 1).
             if ( res == fheroes2::GameMode::END_TURN ) {
+                // Discard temporary dialog preview changes from the last collection window.
+                restorePreOrderState();
+
+                sortedPlayers = conf.GetPlayers().getVector();
+                std::sort( sortedPlayers.begin(), sortedPlayers.end(), SortPlayers );
+
                 for ( HumanWindow & window : humanWindows ) {
                     if ( !window.orders.empty() ) {
                         conf.SetCurrentColor( window.orders.color );
@@ -1248,6 +1387,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
     _activeOrders = &orders;
     _ordersAreDeferred = isOrderCollectionOnly;
     _resolveOrdersRequested = false;
+    setActiveOrderCollection( isOrderCollectionOnly ? &orders : nullptr );
 
     if ( isLoadedFromSave ) {
         updateFocus();
@@ -1364,6 +1504,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
             if ( player->isAIAutoControlMode() ) {
                 _activeOrders = nullptr;
                 _ordersAreDeferred = false;
+                setActiveOrderCollection( nullptr );
                 return fheroes2::GameMode::END_TURN;
             }
         }
@@ -1861,6 +2002,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
 
     _activeOrders = nullptr;
     _ordersAreDeferred = false;
+    setActiveOrderCollection( nullptr );
 
     return res;
 }
@@ -1890,6 +2032,16 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
     };
 
     for ( const PlayerOrder & order : orders.orders ) {
+        if ( order.type != OrderType::MoveHero && order.type != OrderType::DefaultHeroAction && order.type != OrderType::DigArtifact
+             && order.type != OrderType::CastSpell && order.type != OrderType::ToggleSleep ) {
+            const fheroes2::GameMode managementResult = applyManagementOrder( order, orders.color );
+            if ( managementResult != fheroes2::GameMode::CANCEL ) {
+                return managementResult;
+            }
+
+            continue;
+        }
+
         Heroes * hero = world.GetHeroes( order.heroId );
         if ( hero == nullptr || hero->GetColor() != orders.color || !hero->isActive() ) {
             continue;
@@ -2084,6 +2236,16 @@ fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResol
     GameOver::Result & gameResult = GameOver::Result::Get();
 
     for ( const PlayerOrder & order : orders.orders ) {
+        if ( order.type != OrderType::MoveHero && order.type != OrderType::DefaultHeroAction && order.type != OrderType::DigArtifact
+             && order.type != OrderType::CastSpell && order.type != OrderType::ToggleSleep ) {
+            const fheroes2::GameMode managementResult = applyManagementOrder( order, orders.color );
+            if ( managementResult != fheroes2::GameMode::CANCEL ) {
+                return managementResult;
+            }
+
+            continue;
+        }
+
         Heroes * hero = world.GetHeroes( order.heroId );
         if ( hero == nullptr || hero->GetColor() != orders.color || !hero->isActive() ) {
             continue;

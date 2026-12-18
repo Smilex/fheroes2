@@ -498,7 +498,7 @@ public:
     void ActionAfterBattle() override;
     void ActionPreBattle() override;
 
-    bool BuySpellBook( const Castle & castle );
+    bool BuySpellBook( const Castle & castle, const bool askConfirmation = true );
 
     const Route::Path & GetPath() const
     {

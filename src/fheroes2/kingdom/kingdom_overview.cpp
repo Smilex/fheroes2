@@ -38,6 +38,7 @@
 #include "cursor.h"
 #include "dialog.h"
 #include "game.h"
+#include "game_turn_orders.h"
 #include "game_assets.h"
 #include "game_hotkeys.h"
 #include "game_interface.h"
@@ -301,6 +302,11 @@ namespace
             if ( row.artifactsBar->isSelected() ) {
                 row.artifactsBar->ResetSelected();
             }
+
+            if ( row.hero != nullptr ) {
+                recordHeroArmyStateOrder( *row.hero );
+            }
+
             return true;
         }
 
@@ -308,6 +314,11 @@ namespace
             if ( row.armyBar->isSelected() ) {
                 row.armyBar->ResetSelected();
             }
+
+            if ( row.hero != nullptr ) {
+                recordHeroArtifactsStateOrder( *row.hero );
+            }
+
             return true;
         }
 
@@ -583,6 +594,14 @@ namespace
             if ( row.heroArmyBar && row.heroArmyBar->isSelected() ) {
                 row.heroArmyBar->ResetSelected();
             }
+
+            if ( row.castle != nullptr ) {
+                recordCastleArmyStateOrder( *row.castle );
+                if ( Heroes * hero = world.GetHero( *row.castle ); hero != nullptr ) {
+                    recordHeroArmyStateOrder( *hero );
+                }
+            }
+
             return true;
         }
 
@@ -591,6 +610,14 @@ namespace
             if ( row.garrisonArmyBar && row.garrisonArmyBar->isSelected() ) {
                 row.garrisonArmyBar->ResetSelected();
             }
+
+            if ( row.castle != nullptr ) {
+                recordCastleArmyStateOrder( *row.castle );
+                if ( Heroes * hero = world.GetHero( *row.castle ); hero != nullptr ) {
+                    recordHeroArmyStateOrder( *hero );
+                }
+            }
+
             return true;
         }
 

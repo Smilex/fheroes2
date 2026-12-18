@@ -43,6 +43,7 @@
 #include "game_assets.h"
 #include "game_delays.h"
 #include "game_hotkeys.h"
+#include "game_turn_orders.h"
 #include "game_interface.h"
 #include "heroes.h"
 #include "heroes_base.h"
@@ -408,6 +409,11 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
                     || ( le.isMouseCursorPosInArea( bottomArmyBar.GetArea() ) && bottomArmyBar.QueueEventProcessing( topArmyBar, &statusMessage ) ) ) )
              || ( !bottomArmyBar.isValid() && le.isMouseCursorPosInArea( topArmyBar.GetArea() ) && topArmyBar.QueueEventProcessing( &statusMessage ) ) ) {
             isRedrawNeeded = true;
+
+            recordCastleArmyStateOrder( *this );
+            if ( hero != nullptr ) {
+                recordHeroArmyStateOrder( *hero );
+            }
         }
 
         // Update status bar. It doesn't depend on animation status.
@@ -560,6 +566,9 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
                 bottomArmyBar.Redraw( display );
 
                 display.render( fheroes2::getBoundaryRect( topArmyBar.GetArea(), bottomArmyBar.GetArea() ) );
+
+                recordCastleArmyStateOrder( *this );
+                recordHeroArmyStateOrder( *hero );
             }
 
             needRedraw = needRedraw || updateStatusBar();
@@ -595,6 +604,9 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
                     if ( bottomArmyBar.isSelected() ) {
                         bottomArmyBar.ResetSelected();
                     }
+
+                    recordCastleArmyStateOrder( *this );
+                    recordHeroArmyStateOrder( *hero );
 
                     needRedraw = true;
                 }

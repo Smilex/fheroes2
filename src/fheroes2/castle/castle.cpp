@@ -43,6 +43,7 @@
 #include "game_assets.h"
 #include "game_io.h"
 #include "game_static.h"
+#include "game_turn_orders.h"
 #include "ground.h"
 #include "heroes.h"
 #include "heroes_base.h"
@@ -1019,6 +1020,8 @@ Heroes * Castle::RecruitHero( Heroes * hero )
 
     DEBUG_LOG( DBG_GAME, DBG_INFO, _name << ", recruit: " << hero->GetName() )
 
+    recordCastleRecruitHeroOrder( *this, *hero );
+
     return hero;
 }
 
@@ -1086,6 +1089,8 @@ bool Castle::RecruitMonster( const Troop & troop, bool showDialog )
     _dwelling[dwellingIndex] -= count;
 
     DEBUG_LOG( DBG_GAME, DBG_TRACE, _name << " recruit: " << troop.GetMultiName() << "(" << count << ")" )
+
+    recordCastleRecruitMonsterOrder( *this, Troop( troop.GetMonster(), count ) );
 
     return true;
 }
@@ -1320,6 +1325,8 @@ bool Castle::BuyBuilding( const uint32_t buildingType )
     ResetModes( ALLOW_TO_BUILD_TODAY );
 
     DEBUG_LOG( DBG_GAME, DBG_INFO, _name << " build " << GetStringBuilding( buildingType, _race ) )
+
+    recordCastleBuildOrder( *this, buildingType );
     return true;
 }
 
@@ -2153,13 +2160,15 @@ bool Castle::BuyBoat() const
         return false;
     }
 
-    if ( isControlHuman() ) {
+    if ( isControlHuman() && !Game::isHeadlessMode() ) {
         AudioManager::PlaySound( M82::BUILDTWN );
     }
 
     Kingdom & kingdom = GetKingdom();
     kingdom.OddFundsResource( PaymentConditions::BuyBoat() );
     world.getTile( index ).setBoat( Direction::RIGHT, kingdom.GetColor() );
+
+    recordCastleBuyBoatOrder( *this );
 
     return true;
 }

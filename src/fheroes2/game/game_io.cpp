@@ -41,6 +41,9 @@
 #include "game_over.h"
 #include "game_turn_orders.h"
 #include "logging.h"
+#include "army.h"
+#include "castle.h"
+#include "resource.h"
 #include "heroes.h"
 #include "kingdom.h"
 #include "maps.h"
@@ -1003,5 +1006,128 @@ bool Game::RunSimultaneousTurnsSelfTest( const std::string & mapPath )
         }
     }
 
-    return scriptedTurnsOk;
+    if ( !scriptedTurnsOk ) {
+        return false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Management order test: temporary dialog-style mutation is recorded as an
+    // order, discarded by restoring the pre-turn snapshot, and replayed to the
+    // same final state.
+    // ---------------------------------------------------------------------
+    if ( !loadFreshState() ) {
+        return false;
+    }
+
+    const std::vector<PlayerColor> managementColors = getHumanColors();
+
+    // Kingdom management order test (marketplace trade).
+    Kingdom & tradeKingdom = currentWorld.GetKingdom( managementColors[0] );
+    tradeKingdom.AddFundsResource( Funds( Resource::WOOD, 100000 ) );
+
+    const uint64_t preTradeHash = Game::HashWorldState();
+    const std::vector<uint8_t> preTradeState = Game::SerializeWorldState();
+
+    TurnOrders tradeOrders;
+    tradeOrders.color = managementColors[0];
+    setActiveOrderCollection( &tradeOrders );
+    tradeKingdom.OddFundsResource( Funds( Resource::WOOD, 1 ) );
+    tradeKingdom.AddFundsResource( Funds( Resource::GOLD, 7 ) );
+    recordMarketplaceTradeOrder( tradeKingdom, Resource::WOOD, Resource::GOLD, 1, 7 );
+    setActiveOrderCollection( nullptr );
+
+    const uint64_t postTradeHash = Game::HashWorldState();
+    const bool tradeRecorded = !tradeOrders.empty() && ( postTradeHash != preTradeHash );
+
+    TurnResolutionResult tradeResult;
+    const bool tradeRestored = Game::DeserializeWorldState( preTradeState );
+    const fheroes2::GameMode tradeMode = Game::ResolveTurnOrders( tradeOrders, tradeResult, false );
+    const bool tradeReplayOk = tradeRestored && ( tradeMode == fheroes2::GameMode::CANCEL ) && ( Game::HashWorldState() == postTradeHash );
+
+    std::cout << "marketplace trade order (record + restore + replay): " << ( tradeRecorded && tradeReplayOk ? "PASS" : "FAIL" ) << '\n';
+
+    if ( !tradeRecorded || !tradeReplayOk ) {
+        return false;
+    }
+
+    // Castle army state order test (serialized payload).
+    Castle * armyCastle = nullptr;
+    for ( const PlayerColor color : managementColors ) {
+        for ( Castle * castle : currentWorld.GetKingdom( color ).GetCastles() ) {
+            if ( castle != nullptr && castle->GetArmy().GetTroop( 0 ) != nullptr && castle->GetArmy().GetTroop( 0 )->isValid() ) {
+                armyCastle = castle;
+                break;
+            }
+        }
+        if ( armyCastle != nullptr ) {
+            break;
+        }
+    }
+
+    if ( armyCastle == nullptr ) {
+        std::cerr << "No castle with an army available for the castle army order test." << std::endl;
+        return false;
+    }
+
+    const std::vector<uint8_t> preCastleArmyState = Game::SerializeWorldState();
+    armyCastle->GetArmy().GetTroop( 0 )->SetCount( armyCastle->GetArmy().GetTroop( 0 )->GetCount() + 1 );
+
+    TurnOrders castleArmyOrders;
+    castleArmyOrders.color = armyCastle->GetColor();
+    setActiveOrderCollection( &castleArmyOrders );
+    recordCastleArmyStateOrder( *armyCastle );
+    setActiveOrderCollection( nullptr );
+
+    const uint64_t postCastleArmyHash = Game::HashWorldState();
+
+    TurnResolutionResult castleArmyResult;
+    const bool castleArmyRestored = Game::DeserializeWorldState( preCastleArmyState );
+    const fheroes2::GameMode castleArmyMode = Game::ResolveTurnOrders( castleArmyOrders, castleArmyResult, false );
+    const bool castleArmyReplayOk = castleArmyRestored && ( castleArmyMode == fheroes2::GameMode::CANCEL ) && ( Game::HashWorldState() == postCastleArmyHash );
+
+    std::cout << "castle army state order (serialize + restore + replay): " << ( castleArmyReplayOk ? "PASS" : "FAIL" ) << '\n';
+
+    if ( !castleArmyReplayOk ) {
+        return false;
+    }
+
+    // Army state order test (serialized payload).
+    Heroes * armyHero = nullptr;
+    for ( const PlayerColor color : managementColors ) {
+        for ( Heroes * hero : currentWorld.GetKingdom( color ).GetHeroes() ) {
+            if ( hero != nullptr && hero->isActive() && hero->GetArmy().GetTroop( 0 ) != nullptr && hero->GetArmy().GetTroop( 0 )->isValid() ) {
+                armyHero = hero;
+                break;
+            }
+        }
+        if ( armyHero != nullptr ) {
+            break;
+        }
+    }
+
+    if ( armyHero == nullptr ) {
+        std::cerr << "No hero with an army available for the army order test." << std::endl;
+        return false;
+    }
+
+    const std::vector<uint8_t> preArmyState = Game::SerializeWorldState();
+    const uint32_t originalCount = armyHero->GetArmy().GetTroop( 0 )->GetCount();
+    armyHero->GetArmy().GetTroop( 0 )->SetCount( originalCount + 1 );
+
+    TurnOrders armyOrders;
+    armyOrders.color = armyHero->GetColor();
+    setActiveOrderCollection( &armyOrders );
+    recordHeroArmyStateOrder( *armyHero );
+    setActiveOrderCollection( nullptr );
+
+    const uint64_t postArmyHash = Game::HashWorldState();
+
+    TurnResolutionResult armyResult;
+    const bool armyRestored = Game::DeserializeWorldState( preArmyState );
+    const fheroes2::GameMode armyMode = Game::ResolveTurnOrders( armyOrders, armyResult, false );
+    const bool armyReplayOk = armyRestored && ( armyMode == fheroes2::GameMode::CANCEL ) && ( Game::HashWorldState() == postArmyHash );
+
+    std::cout << "hero army state order (serialize + restore + replay): " << ( armyReplayOk ? "PASS" : "FAIL" ) << '\n';
+
+    return armyReplayOk;
 }

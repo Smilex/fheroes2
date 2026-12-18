@@ -39,6 +39,7 @@
 #include "dialog_selectitems.h"
 #include "game_assets.h"
 #include "game_hotkeys.h"
+#include "game_turn_orders.h"
 #include "game_interface.h"
 #include "heroes.h" // IWYU pragma: associated
 #include "heroes_base.h"
@@ -454,6 +455,8 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
             moraleIndicator.Redraw();
             luckIndicator.Redraw();
 
+            recordHeroArmyStateOrder( *this );
+
             needRedraw = true;
         }
 
@@ -463,6 +466,8 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
                 selectArmy.ResetSelected();
             }
             selectArtifacts.Redraw( display );
+
+            recordHeroArtifactsStateOrder( *this );
 
             if ( isEditor ) {
                 // Artifacts affect many hero stats.
@@ -581,11 +586,13 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
             cursorFormat.setPosition( army1_pt.x, army1_pt.y );
             needRedraw = true;
             _army.SetSpreadFormation( true );
+            recordHeroArmyStateOrder( *this );
         }
         else if ( !readonly && !isEditor && le.MouseClickLeft( rectGroupedArmyFormat ) && _army.isSpreadFormation() ) {
             cursorFormat.setPosition( army2_pt.x, army2_pt.y );
             needRedraw = true;
             _army.SetSpreadFormation( false );
+            recordHeroArmyStateOrder( *this );
         }
         else if ( le.isMouseCursorPosInArea( secskill_bar.GetArea() ) && secskill_bar.QueueEventProcessing( &message ) ) {
             if ( isEditor ) {

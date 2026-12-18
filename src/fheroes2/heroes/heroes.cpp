@@ -46,6 +46,7 @@
 #include "game_auto_playtest.h"
 #include "game_io.h"
 #include "game_static.h"
+#include "game_turn_orders.h"
 #include "ground.h"
 #include "icn.h"
 #include "image.h"
@@ -1605,7 +1606,7 @@ uint32_t Heroes::getExperienceMaxValue()
     return 2990600;
 }
 
-bool Heroes::BuySpellBook( const Castle & castle )
+bool Heroes::BuySpellBook( const Castle & castle, const bool askConfirmation )
 {
     if ( HaveSpellBook() || PlayerColor::NONE == GetColor() || castle.GetLevelMageGuild() < 1 ) {
         return false;
@@ -1618,7 +1619,7 @@ bool Heroes::BuySpellBook( const Castle & castle )
     StringReplace( header, "%{gold}", payment.gold );
 
     if ( !kingdom.AllowPayment( payment ) ) {
-        if ( isControlHuman() ) {
+        if ( askConfirmation && isControlHuman() && !Game::isHeadlessMode() ) {
             header.append( " " );
             header.append( _( "Unfortunately, you seem to be a little short of cash at the moment." ) );
 
@@ -1628,7 +1629,7 @@ bool Heroes::BuySpellBook( const Castle & castle )
         return false;
     }
 
-    if ( isControlHuman() ) {
+    if ( askConfirmation && isControlHuman() && !Game::isHeadlessMode() ) {
         header.append( " " );
         header.append( _( "Do you wish to buy one?" ) );
 
@@ -1642,6 +1643,8 @@ bool Heroes::BuySpellBook( const Castle & castle )
         kingdom.OddFundsResource( payment );
 
         castle.trainHeroInMageGuild( *this );
+
+        recordHeroBuySpellBookOrder( *this, castle );
 
         return true;
     }
@@ -1998,6 +2001,8 @@ void Heroes::Dismiss( const int reason )
             kingdom.appendSurrenderedHero( *this );
         }
     }
+
+    recordHeroDismissOrder( *this, reason );
 }
 
 int Heroes::GetControl() const

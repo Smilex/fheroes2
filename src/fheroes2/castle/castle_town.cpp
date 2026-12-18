@@ -36,6 +36,7 @@
 #include "dialog.h"
 #include "game_assets.h"
 #include "game_hotkeys.h"
+#include "game_turn_orders.h"
 #include "heroes.h"
 #include "heroes_base.h"
 #include "heroes_recruits.h"
@@ -729,11 +730,13 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
                 cursorFormat.setPosition( pointSpreadArmyFormat.x, pointSpreadArmyFormat.y );
                 display.render( armyFormatRenderRect );
                 _army.SetSpreadFormation( true );
+                recordCastleArmyStateOrder( *this );
             }
             else if ( le.MouseClickLeft( rectGroupedArmyFormat ) && _army.isSpreadFormation() ) {
                 cursorFormat.setPosition( pointGroupedArmyFormat.x, pointGroupedArmyFormat.y );
                 display.render( armyFormatRenderRect );
                 _army.SetSpreadFormation( false );
+                recordCastleArmyStateOrder( *this );
             }
             else if ( le.isMouseRightButtonPressedInArea( rectSpreadArmyFormat ) ) {
                 fheroes2::showStandardTextMessage( _( "Spread Formation" ), descriptionSpreadArmyFormat, Dialog::ZERO );

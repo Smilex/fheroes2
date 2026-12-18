@@ -28,8 +28,12 @@
 #include "mp2.h"
 #include "route.h"
 
+class Army;
+class Castle;
 class Heroes;
+class Kingdom;
 class Settings;
+class Troop;
 
 // Every player decision that can change the game world must be represented as
 // an explicit order. Orders are collected without mutating the World and are
@@ -40,7 +44,17 @@ enum class OrderType : uint8_t
     DefaultHeroAction,
     DigArtifact,
     CastSpell,
-    ToggleSleep
+    ToggleSleep,
+    BuildCastle,
+    RecruitCastleMonster,
+    RecruitCastleHero,
+    BuyCastleBoat,
+    BuySpellBook,
+    MarketplaceTrade,
+    DismissHero,
+    SetHeroArmy,
+    SetHeroArtifacts,
+    SetCastleArmy
 };
 
 struct PlayerOrder
@@ -60,6 +74,14 @@ struct PlayerOrder
     // Planned path for MoveHero orders.
     std::list<Route::Step> path;
     bool pathShown{ true };
+
+    int32_t objectIndex{ -1 };
+    int32_t secondaryIndex{ -1 };
+    uint32_t count{ 0 };
+    uint32_t count2{ 0 };
+
+    // Serialized sub-state (army or artifact bag) for management orders.
+    std::vector<uint8_t> payload;
 
     // Destination object snapshot used to detect changed/blocked move targets.
     MP2::MapObjectType destinationObjectType{ MP2::OBJ_NONE };
@@ -109,3 +131,19 @@ bool isSimultaneousTurnMode( const Settings & conf );
 // usable path prefix (possibly truncated when blocked); sets 'blocked' to true
 // when any part of the planned path is no longer valid.
 std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const PlayerOrder & order, bool & blocked );
+
+// Active deferred-order collection context. While non-null, UI management
+// methods record orders in addition to applying temporary preview changes.
+void setActiveOrderCollection( TurnOrders * orders );
+TurnOrders * activeOrderCollection();
+
+void recordCastleBuildOrder( const Castle & castle, const uint32_t buildingType );
+void recordCastleRecruitMonsterOrder( const Castle & castle, const Troop & troop );
+void recordCastleRecruitHeroOrder( const Castle & castle, const Heroes & hero );
+void recordCastleBuyBoatOrder( const Castle & castle );
+void recordHeroBuySpellBookOrder( const Heroes & hero, const Castle & castle );
+void recordMarketplaceTradeOrder( const Kingdom & kingdom, const int resourceFrom, const int resourceTo, const uint32_t countSell, const uint32_t countBuy );
+void recordHeroDismissOrder( const Heroes & hero, const int reason );
+void recordCastleArmyStateOrder( const Castle & castle );
+void recordHeroArmyStateOrder( const Heroes & hero );
+void recordHeroArtifactsStateOrder( const Heroes & hero );
