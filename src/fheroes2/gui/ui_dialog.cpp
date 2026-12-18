@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -36,6 +37,7 @@
 #include "game_assets.h"
 #include "game_delays.h"
 #include "game_hotkeys.h"
+#include "game_turn_orders.h"
 #include "heroes_indicator.h"
 #include "icn.h"
 #include "localevent.h"
@@ -92,6 +94,10 @@ namespace fheroes2
 {
     int showMessage( const TextBase & header, const TextBase & body, const int buttons, const std::vector<const DialogElement *> & elements /* = {} */ )
     {
+        if ( const std::optional<int> automatedResult = tryResolveDialogButtons( buttons ) ) {
+            return *automatedResult;
+        }
+
         outputInTextSupportMode( header, body, buttons );
 
         const bool isProperDialog = ( buttons != 0 );
@@ -246,6 +252,8 @@ namespace fheroes2
                 display.render( pos );
             }
         }
+
+        recordDialogButtonDecision( buttons, result );
 
         return result;
     }

@@ -35,6 +35,7 @@
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
+#include "game_turn_orders.h"
 #include "game_hotkeys.h"
 #include "icn.h"
 #include "image.h"
@@ -252,6 +253,17 @@ namespace
 
 Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available, const bool allowDowngradedMonster, const int32_t windowOffsetY )
 {
+    DecisionOrder decision;
+    if ( consumeResolutionDecision( DecisionType::RecruitMonster, decision ) ) {
+        if ( decision.count == 0 || decision.objectIndex < 0 ) {
+            return Troop( monster0, 0 );
+        }
+        return Troop( Monster( decision.objectIndex ), decision.count );
+    }
+    if ( isResolutionDecisionAutomationActive() ) {
+        return Troop( monster0, 0 );
+    }
+
     const bool isEvilInterface = Settings::Get().isEvilInterfaceEnabled();
 
     fheroes2::Display & display = fheroes2::Display::instance();
@@ -663,6 +675,12 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
     }
 
     display.updateNextRenderRoi( roi );
+
+    DecisionOrder recorded;
+    recorded.type = DecisionType::RecruitMonster;
+    recorded.objectIndex = monster.GetID();
+    recorded.count = result;
+    recordResolutionDecision( recorded );
 
     return { monster, result };
 }

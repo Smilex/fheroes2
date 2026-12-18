@@ -28,6 +28,7 @@
 #include "army_troop.h"
 #include "artifact.h"
 #include "castle.h"
+#include "dialog.h"
 #include "direction.h"
 #include "game.h"
 #include "heroes.h"
@@ -59,6 +60,121 @@ const PlayerOrder * TurnOrders::findHeroMove( const int32_t heroId ) const
     }
 
     return nullptr;
+}
+
+namespace
+{
+    TurnResolutionResult * activeResolutionResult = nullptr;
+    const std::vector<DecisionOrder> * providedResolutionDecisions = nullptr;
+    size_t providedDecisionIndex = 0;
+
+    bool isButtonChoice( const int buttons )
+    {
+        return ( buttons & ( Dialog::YES | Dialog::NO | Dialog::CANCEL ) ) != 0;
+    }
+
+    int defaultHeadlessButtonAnswer( const int buttons )
+    {
+        if ( buttons & Dialog::CANCEL ) {
+            return Dialog::CANCEL;
+        }
+        if ( buttons & Dialog::NO ) {
+            return Dialog::NO;
+        }
+        if ( buttons & Dialog::OK ) {
+            return Dialog::OK;
+        }
+        return buttons & Dialog::BUTTONS;
+    }
+}
+
+ResolutionDecisionScope::ResolutionDecisionScope( TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions )
+{
+    activeResolutionResult = &result;
+    providedResolutionDecisions = providedDecisions;
+    providedDecisionIndex = 0;
+}
+
+ResolutionDecisionScope::~ResolutionDecisionScope()
+{
+    activeResolutionResult = nullptr;
+    providedResolutionDecisions = nullptr;
+    providedDecisionIndex = 0;
+}
+
+std::optional<int> tryResolveDialogButtons( const int buttons )
+{
+    if ( buttons == 0 ) {
+        if ( activeResolutionResult != nullptr || Game::isHeadlessMode() ) {
+            return 0;
+        }
+        return std::nullopt;
+    }
+
+    if ( !isButtonChoice( buttons ) ) {
+        if ( activeResolutionResult == nullptr && !Game::isHeadlessMode() ) {
+            return std::nullopt;
+        }
+
+        return defaultHeadlessButtonAnswer( buttons );
+    }
+
+    if ( providedResolutionDecisions != nullptr && providedDecisionIndex < providedResolutionDecisions->size() ) {
+        const DecisionOrder & decision = ( *providedResolutionDecisions )[providedDecisionIndex++];
+        if ( activeResolutionResult != nullptr ) {
+            activeResolutionResult->decisions.push_back( decision );
+        }
+
+        if ( decision.type == DecisionType::ButtonChoice && ( decision.value & buttons ) != 0 ) {
+            return decision.value;
+        }
+    }
+
+    if ( Game::isHeadlessMode() ) {
+        return defaultHeadlessButtonAnswer( buttons );
+    }
+
+    return std::nullopt;
+}
+
+void recordDialogButtonDecision( const int buttons, const int result )
+{
+    if ( activeResolutionResult == nullptr || !isButtonChoice( buttons ) ) {
+        return;
+    }
+
+    DecisionOrder decision;
+    decision.type = DecisionType::ButtonChoice;
+    decision.value = result;
+    activeResolutionResult->decisions.push_back( decision );
+}
+
+bool consumeResolutionDecision( const DecisionType type, DecisionOrder & decision )
+{
+    if ( providedResolutionDecisions != nullptr && providedDecisionIndex < providedResolutionDecisions->size() ) {
+        const DecisionOrder & provided = ( *providedResolutionDecisions )[providedDecisionIndex++];
+        if ( provided.type == type ) {
+            decision = provided;
+            if ( activeResolutionResult != nullptr ) {
+                activeResolutionResult->decisions.push_back( provided );
+            }
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void recordResolutionDecision( const DecisionOrder & decision )
+{
+    if ( activeResolutionResult != nullptr ) {
+        activeResolutionResult->decisions.push_back( decision );
+    }
+}
+
+bool isResolutionDecisionAutomationActive()
+{
+    return Game::isHeadlessMode() || ( providedResolutionDecisions != nullptr && providedDecisionIndex < providedResolutionDecisions->size() );
 }
 
 bool TurnResolutionResult::isPathBlocked( const int32_t heroId ) const

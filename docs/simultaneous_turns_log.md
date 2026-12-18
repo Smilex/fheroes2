@@ -368,3 +368,34 @@ no source edits before Step 0 map; no commits on master.
 - Still NOT orders / next work: resolution-time choice dialogs (chests,
   monster joining, level-up skills, meetings, object actions), interactive
   battles, and sequential-mode dialog actions remaining direct local mutations.
+
+## Order model phase 4 — resolution decision orders
+
+- Added explicit resolution-time `DecisionOrder` representation and
+  `ResolutionDecisionScope` in `game_turn_orders.h/.cpp`:
+  - `TurnResolutionResult` now records `decisions`.
+  - `tryResolveDialogButtons()` consumes supplied decision orders in headless /
+    automated runs (or suppresses UI for informational dialogs) and
+    `recordDialogButtonDecision()` records interactive choices.
+  - `consumeResolutionDecision()` / `recordResolutionDecision()` support
+    count/skill/monster-recruit decisions.
+- Wrapped standard dialogs (`fheroes2::showMessage` in `ui_dialog.cpp`) and
+  custom choice dialogs through the decision-order layer:
+  `Dialog::SelectCount`, `Dialog::ArmyJoinWithCost`,
+  `Dialog::RecruitMonster`, `Dialog::LevelUpSelectSkill`,
+  `Dialog::SelectSkillFromArena`. `Dialog::ArmyJoinFree` already goes through
+  `showStandardTextMessage`.
+  - Headless runs without a provided decision queue return safe default
+    responses instead of blocking/crashing; callers can pass
+    `providedDecisions` to `Game::ResolveTurnOrders` for scripted choices.
+- Launch check: confirmed original assets are present under
+  `~/.fheroes2` and `~/Library/Application Support/fheroes2`; `./fheroes2`
+  launches and stays running (no missing-assets dialog). Visual/input
+  automation is not available in this terminal session.
+- Headless verification:
+  - `resolution decision order: PASS` (button choice + `SelectCount` consumed
+    from provided decisions and recorded into `TurnResolutionResult`).
+  - All prior harness checks still pass.
+- Still TODO: remaining resolution decisions (`Heroes::MeetingDialog`, artifact
+  selection in movement actions, battle UI), sequential-mode dialog actions,
+  and full battle command ordering.

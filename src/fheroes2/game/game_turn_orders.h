@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <cstdint>
 #include <list>
 #include <vector>
@@ -111,12 +112,54 @@ struct TurnOrders
     const PlayerOrder * findHeroMove( const int32_t heroId ) const;
 };
 
+enum class DecisionType : uint8_t
+{
+    ButtonChoice,
+    IntegerChoice,
+    MonsterJoin,
+    RecruitMonster
+};
+
+struct DecisionOrder
+{
+    DecisionType type{ DecisionType::ButtonChoice };
+    int32_t value{ 0 };
+    int32_t objectIndex{ -1 };
+    uint32_t count{ 0 };
+    bool accepted{ false };
+};
+
 struct TurnResolutionResult
 {
     std::vector<int32_t> blockedHeroIds;
+    std::vector<DecisionOrder> decisions;
 
     bool isPathBlocked( const int32_t heroId ) const;
 };
+
+// Resolution-time decisions are represented as explicit orders. Interactive
+// resolution records the chosen values into TurnResolutionResult::decisions;
+// headless/provided decisions consume the supplied queue instead of showing UI.
+class ResolutionDecisionScope final
+{
+public:
+    explicit ResolutionDecisionScope( TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions = nullptr );
+    ~ResolutionDecisionScope();
+
+    ResolutionDecisionScope( const ResolutionDecisionScope & ) = delete;
+    ResolutionDecisionScope & operator=( const ResolutionDecisionScope & ) = delete;
+};
+
+// Returns an answer immediately when resolution is running headless or with
+// provided decisions; returns nullopt when interactive UI should be shown.
+std::optional<int> tryResolveDialogButtons( const int buttons );
+
+// Records an interactive dialog choice into the active resolution result.
+void recordDialogButtonDecision( const int buttons, const int result );
+
+bool consumeResolutionDecision( const DecisionType type, DecisionOrder & decision );
+void recordResolutionDecision( const DecisionOrder & decision );
+bool isResolutionDecisionAutomationActive();
 
 // Computes and stores a planned move for the hero without changing World or
 // hero state. Replaces an existing move order for the same hero.

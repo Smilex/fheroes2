@@ -32,6 +32,7 @@
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
+#include "game_turn_orders.h"
 #include "game_delays.h"
 #include "icn.h"
 #include "image.h"
@@ -79,6 +80,15 @@ namespace
 bool Dialog::SelectCount( std::string header, const int32_t min, const int32_t max, int32_t & selectedValue, const int32_t step,
                           const fheroes2::DialogElement * topUiElement, const fheroes2::DialogElement * bottomUiElement )
 {
+    DecisionOrder decision;
+    if ( consumeResolutionDecision( DecisionType::IntegerChoice, decision ) ) {
+        selectedValue = std::clamp( decision.value, min, max );
+        return decision.accepted;
+    }
+    if ( isResolutionDecisionAutomationActive() ) {
+        return false;
+    }
+
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 
     const fheroes2::Text headerText( std::move( header ), fheroes2::FontType::normalWhite() );
@@ -220,6 +230,12 @@ bool Dialog::SelectCount( std::string header, const int32_t min, const int32_t m
     }
 
     selectedValue = ( result == Dialog::OK ) ? valueSelectionElement.getValue() : 0;
+
+    DecisionOrder recorded;
+    recorded.type = DecisionType::IntegerChoice;
+    recorded.value = selectedValue;
+    recorded.accepted = ( result == Dialog::OK );
+    recordResolutionDecision( recorded );
 
     return result == Dialog::OK;
 }

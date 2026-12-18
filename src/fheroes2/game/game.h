@@ -31,6 +31,7 @@
 #include "game_mode.h"
 
 class Players;
+struct DecisionOrder;
 struct TurnOrders;
 struct TurnResolutionResult;
 class Heroes;
@@ -67,7 +68,8 @@ namespace Game
     // Single entry point for applying one player's collected turn orders.
     // In interactive mode it animates movement; in headless mode it executes the
     // same gameplay movement/action calls without display/UI interaction.
-    fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive = true );
+    fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive = true,
+                                          const std::vector<DecisionOrder> * providedDecisions = nullptr );
 
     fheroes2::GameMode MainMenu( const bool isFirstGameRun );
     fheroes2::GameMode NewGame( const bool isProbablyDemoVersion );

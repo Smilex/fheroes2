@@ -2016,8 +2016,10 @@ const PlayerOrder * Interface::AdventureMap::findActivePlayerOrder( const Heroes
     return _activeOrders->findHeroMove( hero.GetID() );
 }
 
-fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result )
+fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions )
 {
+    const ResolutionDecisionScope decisionScope( result, providedDecisions );
+
     Settings & conf = Settings::Get();
     GameOver::Result & gameResult = GameOver::Result::Get();
     LocalEvent & le = LocalEvent::Get();
@@ -2227,11 +2229,13 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
     return fheroes2::GameMode::CANCEL;
 }
 
-fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive )
+fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive, const std::vector<DecisionOrder> * providedDecisions )
 {
     if ( interactive ) {
-        return Interface::AdventureMap::Get().ResolveTurnOrders( orders, result );
+        return Interface::AdventureMap::Get().ResolveTurnOrders( orders, result, providedDecisions );
     }
+
+    const ResolutionDecisionScope decisionScope( result, providedDecisions );
 
     GameOver::Result & gameResult = GameOver::Result::Get();
 

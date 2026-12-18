@@ -37,6 +37,7 @@
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
+#include "game_turn_orders.h"
 #include "game_delays.h"
 #include "game_hotkeys.h"
 #include "icn.h"
@@ -735,6 +736,11 @@ int Dialog::ArmyJoinWithCost( const Troop & troop, const uint32_t join, const ui
 {
     assert( join > 0 );
 
+    const int decideButtons = Dialog::YES | Dialog::NO;
+    if ( const std::optional<int> automatedResult = tryResolveDialogButtons( decideButtons ) ) {
+        return *automatedResult;
+    }
+
     fheroes2::Display & display = fheroes2::Display::instance();
 
     // setup cursor
@@ -790,6 +796,8 @@ int Dialog::ArmyJoinWithCost( const Troop & troop, const uint32_t join, const ui
     while ( result == Dialog::ZERO && le.HandleEvents() ) {
         result = btnGroup.processEvents();
     }
+
+    recordDialogButtonDecision( decideButtons, result );
 
     return result;
 }

@@ -618,7 +618,36 @@ bool Game::RunStateHashSelfTest( const std::string & mapPath )
     }
     std::cout << "turn order serialization: " << ( orderSerializationOk ? "PASS" : "FAIL" ) << '\n';
 
-    return roundTripOk && repeatRunOk && collectionNoMutation && actionOrderOk && orderSerializationOk;
+    bool decisionOrderOk = false;
+    {
+        TurnResolutionResult decisionResult;
+        std::vector<DecisionOrder> providedDecisions;
+        DecisionOrder yesDecision;
+        yesDecision.type = DecisionType::ButtonChoice;
+        yesDecision.value = Dialog::YES;
+        providedDecisions.push_back( yesDecision );
+
+        DecisionOrder countDecision;
+        countDecision.type = DecisionType::IntegerChoice;
+        countDecision.value = 7;
+        countDecision.accepted = true;
+        providedDecisions.push_back( countDecision );
+
+        const ResolutionDecisionScope decisionScope( decisionResult, &providedDecisions );
+        const int choice = fheroes2::showStandardTextMessage( "test", "yes or no", Dialog::YES | Dialog::NO );
+        const int acknowledgement = fheroes2::showStandardTextMessage( "test", "ok", Dialog::OK );
+        int32_t selectedCount = 0;
+        const bool countAccepted = Dialog::SelectCount( "test count", 1, 10, selectedCount );
+
+        decisionOrderOk = ( choice == Dialog::YES ) && ( acknowledgement == Dialog::OK ) && countAccepted && ( selectedCount == 7 )
+                          && ( decisionResult.decisions.size() == 2 ) && ( decisionResult.decisions[0].type == DecisionType::ButtonChoice )
+                          && ( decisionResult.decisions[0].value == Dialog::YES ) && ( decisionResult.decisions[1].type == DecisionType::IntegerChoice )
+                          && ( decisionResult.decisions[1].value == 7 );
+    }
+
+    std::cout << "resolution decision order: " << ( decisionOrderOk ? "PASS" : "FAIL" ) << '\n';
+
+    return roundTripOk && repeatRunOk && collectionNoMutation && actionOrderOk && orderSerializationOk && decisionOrderOk;
 }
 
 std::string Game::GetSaveFileBaseName()

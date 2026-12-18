@@ -27,6 +27,7 @@
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
+#include "game_turn_orders.h"
 #include "game_hotkeys.h"
 #include "icn.h"
 #include "image.h"
@@ -101,6 +102,14 @@ namespace
 
 int Dialog::SelectSkillFromArena()
 {
+    DecisionOrder decision;
+    if ( consumeResolutionDecision( DecisionType::IntegerChoice, decision ) ) {
+        return decision.value;
+    }
+    if ( isResolutionDecisionAutomationActive() ) {
+        return Skill::Primary::ATTACK;
+    }
+
     fheroes2::Display & display = fheroes2::Display::instance();
     const int system = Settings::Get().isEvilInterfaceEnabled() ? ICN::SYSTEME : ICN::SYSTEM;
 
@@ -210,6 +219,12 @@ int Dialog::SelectSkillFromArena()
         if ( Game::HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_OKAY ) || le.MouseClickLeft( buttonOk.area() ) )
             break;
     }
+
+    DecisionOrder recorded;
+    recorded.type = DecisionType::IntegerChoice;
+    recorded.value = res;
+    recorded.accepted = true;
+    recordResolutionDecision( recorded );
 
     return res;
 }

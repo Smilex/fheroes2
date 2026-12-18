@@ -149,7 +149,7 @@ namespace Interface
         // Applies collected orders through the same hero path/movement/action code path
         // used by interactive input, with animation. Prefer Game::ResolveTurnOrders()
         // as the single external entry point.
-        fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result );
+        fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions = nullptr );
 
         // Returns the planned move for a hero in the currently active order collection, if any.
         const PlayerOrder * findActivePlayerOrder( const Heroes & hero ) const;

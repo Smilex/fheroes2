@@ -28,6 +28,7 @@
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
+#include "game_turn_orders.h"
 #include "game_hotkeys.h"
 #include "heroes.h"
 #include "icn.h"
@@ -212,14 +213,38 @@ namespace
 
 int Dialog::LevelUpSelectSkill( const std::string & name, const int primarySkillType, const Skill::Secondary & sec1, const Skill::Secondary & sec2, Heroes & hero )
 {
-    if ( Skill::Secondary::UNKNOWN == sec1.Skill() && Skill::Secondary::UNKNOWN == sec2.Skill() ) {
-        DialogPrimaryOnly( name, primarySkillType );
+    DecisionOrder decision;
+    if ( consumeResolutionDecision( DecisionType::IntegerChoice, decision ) ) {
+        return decision.value;
+    }
+
+    if ( isResolutionDecisionAutomationActive() ) {
+        if ( sec1.Skill() != Skill::Secondary::UNKNOWN ) {
+            return sec1.Skill();
+        }
+        if ( sec2.Skill() != Skill::Secondary::UNKNOWN ) {
+            return sec2.Skill();
+        }
         return Skill::Secondary::UNKNOWN;
     }
 
-    if ( Skill::Secondary::UNKNOWN == sec1.Skill() || Skill::Secondary::UNKNOWN == sec2.Skill() ) {
-        return DialogOneSecondary( hero, name, primarySkillType, ( Skill::Secondary::UNKNOWN == sec2.Skill() ? sec1 : sec2 ) );
+    int result = Skill::Secondary::UNKNOWN;
+
+    if ( Skill::Secondary::UNKNOWN == sec1.Skill() && Skill::Secondary::UNKNOWN == sec2.Skill() ) {
+        DialogPrimaryOnly( name, primarySkillType );
+    }
+    else if ( Skill::Secondary::UNKNOWN == sec1.Skill() || Skill::Secondary::UNKNOWN == sec2.Skill() ) {
+        result = DialogOneSecondary( hero, name, primarySkillType, ( Skill::Secondary::UNKNOWN == sec2.Skill() ? sec1 : sec2 ) );
+    }
+    else {
+        result = DialogSelectSecondary( name, primarySkillType, sec1, sec2, hero );
     }
 
-    return DialogSelectSecondary( name, primarySkillType, sec1, sec2, hero );
+    DecisionOrder recorded;
+    recorded.type = DecisionType::IntegerChoice;
+    recorded.value = result;
+    recorded.accepted = true;
+    recordResolutionDecision( recorded );
+
+    return result;
 }
