@@ -443,6 +443,9 @@ void Heroes::MeetingDialog( Heroes & otherHero )
 
     // message loop
     while ( le.HandleEvents() ) {
+        const DecisionOrder armyStateBefore = makeMeetingStateDecision( *this, otherHero, false );
+        const DecisionOrder artifactStateBefore = makeMeetingStateDecision( *this, otherHero, true );
+
         buttonExit.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonExit.area() ) );
 
         if ( le.isMouseLeftButtonPressedInArea( moveArmyToHero2.area() ) || HotKeyHoldEvent( Game::HotKeyEvent::DEFAULT_RIGHT ) ) {
@@ -486,6 +489,11 @@ void Heroes::MeetingDialog( Heroes & otherHero )
         // selector troops event
         if ( ( le.isMouseCursorPosInArea( selectArmy1.GetArea() ) && selectArmy1.QueueEventProcessing( selectArmy2 ) )
              || ( le.isMouseCursorPosInArea( selectArmy2.GetArea() ) && selectArmy2.QueueEventProcessing( selectArmy1 ) ) ) {
+            const DecisionOrder armyStateAfter = makeMeetingStateDecision( *this, otherHero, false );
+            if ( armyStateAfter.payload != armyStateBefore.payload ) {
+                recordResolutionDecision( armyStateAfter );
+            }
+
             if ( selectArtifacts1.isSelected() )
                 selectArtifacts1.ResetSelected();
             else if ( selectArtifacts2.isSelected() )
@@ -530,6 +538,11 @@ void Heroes::MeetingDialog( Heroes & otherHero )
             moraleIndicator2.Redraw();
             luckIndicator1.Redraw();
             luckIndicator2.Redraw();
+
+            const DecisionOrder artifactStateAfter = makeMeetingStateDecision( *this, otherHero, true );
+            if ( artifactStateAfter.payload != artifactStateBefore.payload ) {
+                recordResolutionDecision( artifactStateAfter );
+            }
 
             display.render();
         }

@@ -165,6 +165,110 @@ namespace
             std::swap( *firstBagIter, *secondBagIter );
         }
     }
+
+    std::vector<uint8_t> serializeMeetingArmies( const Heroes & first, const Heroes & second )
+    {
+        RWStreamBuf buffer;
+        buffer.setBigendian( true );
+        buffer << first.GetArmy() << second.GetArmy();
+
+        if ( buffer.fail() ) {
+            return {};
+        }
+
+        return buffer.getRaw( 0 );
+    }
+
+    std::vector<uint8_t> serializeMeetingArtifacts( const Heroes & first, const Heroes & second )
+    {
+        RWStreamBuf buffer;
+        buffer.setBigendian( true );
+        buffer << first.GetBagArtifacts() << second.GetBagArtifacts();
+
+        if ( buffer.fail() ) {
+            return {};
+        }
+
+        return buffer.getRaw( 0 );
+    }
+
+    bool validateMeetingArmiesPayload( const std::vector<uint8_t> & payload, Heroes & first, Heroes & second )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        const uint16_t previousVersion = Game::GetVersionOfCurrentSaveFile();
+        Game::SetVersionOfCurrentSaveFile( CURRENT_FORMAT_VERSION );
+
+        Army firstArmy( &first );
+        Army secondArmy( &second );
+        stream >> firstArmy >> secondArmy;
+
+        Game::SetVersionOfCurrentSaveFile( previousVersion );
+
+        return !stream.fail() && stream.getRaw( 0 ).empty();
+    }
+
+    bool applyMeetingArmiesPayload( const std::vector<uint8_t> & payload, Heroes & first, Heroes & second )
+    {
+        if ( !validateMeetingArmiesPayload( payload, first, second ) ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        const uint16_t previousVersion = Game::GetVersionOfCurrentSaveFile();
+        Game::SetVersionOfCurrentSaveFile( CURRENT_FORMAT_VERSION );
+
+        stream >> first.GetArmy() >> second.GetArmy();
+
+        Game::SetVersionOfCurrentSaveFile( previousVersion );
+
+        return !stream.fail();
+    }
+
+    bool applyMeetingArtifactsPayload( const std::vector<uint8_t> & payload, Heroes & first, Heroes & second )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        BagArtifacts firstBag;
+        BagArtifacts secondBag;
+
+        const auto readBag = [&stream]( BagArtifacts & bag ) {
+            uint32_t count = 0;
+            stream >> count;
+            if ( stream.fail() || count != BagArtifacts::maxCapacity ) {
+                return false;
+            }
+
+            for ( uint32_t i = 0; i < count; ++i ) {
+                stream >> bag[i];
+                if ( stream.fail() ) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+
+        if ( !readBag( firstBag ) || !readBag( secondBag ) || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+
+        first.GetBagArtifacts() = std::move( firstBag );
+        second.GetBagArtifacts() = std::move( secondBag );
+        return true;
+    }
 }
 
 ResolutionDecisionScope::ResolutionDecisionScope( TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions )
@@ -290,6 +394,15 @@ DecisionOrder makeMeetingActionDecision( const MeetingAction action, const uint3
     return decision;
 }
 
+DecisionOrder makeMeetingStateDecision( const Heroes & first, const Heroes & second, const bool artifacts )
+{
+    DecisionOrder decision;
+    decision.type = DecisionType::MeetingAction;
+    decision.value = static_cast<int32_t>( artifacts ? MeetingAction::SyncArtifacts : MeetingAction::SyncArmies );
+    decision.payload = artifacts ? serializeMeetingArtifacts( first, second ) : serializeMeetingArmies( first, second );
+    return decision;
+}
+
 bool applyMeetingAction( Heroes & first, Heroes & second, const DecisionOrder & decision )
 {
     if ( decision.type != DecisionType::MeetingAction || &first == &second ) {
@@ -326,6 +439,10 @@ bool applyMeetingAction( Heroes & first, Heroes & second, const DecisionOrder & 
     case MeetingAction::SwapArtifacts:
         swapMeetingArtifacts( first.GetBagArtifacts(), second.GetBagArtifacts() );
         return true;
+    case MeetingAction::SyncArmies:
+        return applyMeetingArmiesPayload( decision.payload, first, second );
+    case MeetingAction::SyncArtifacts:
+        return applyMeetingArtifactsPayload( decision.payload, first, second );
     default:
         break;
     }

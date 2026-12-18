@@ -131,7 +131,9 @@ enum class MeetingAction : int32_t
     SwapArmies,
     MoveArtifactsToFirst,
     MoveArtifactsToSecond,
-    SwapArtifacts
+    SwapArtifacts,
+    SyncArmies,
+    SyncArtifacts
 };
 
 struct DecisionOrder
@@ -143,6 +145,7 @@ struct DecisionOrder
     uint32_t count{ 0 };
     uint32_t count2{ 0 };
     bool accepted{ false };
+    std::vector<uint8_t> payload;
 };
 
 struct TurnResolutionResult
@@ -179,6 +182,7 @@ void recordResolutionDecision( const DecisionOrder & decision );
 bool isResolutionDecisionAutomationActive();
 
 DecisionOrder makeMeetingActionDecision( const MeetingAction action, const uint32_t keepMonsterId = 0 );
+DecisionOrder makeMeetingStateDecision( const Heroes & first, const Heroes & second, const bool artifacts );
 bool applyMeetingAction( Heroes & first, Heroes & second, const DecisionOrder & decision );
 bool executeMeetingAction( Heroes & first, Heroes & second, const DecisionOrder & decision );
 

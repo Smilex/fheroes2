@@ -881,6 +881,129 @@ namespace
                && replayResult.decisions[1].value == static_cast<int32_t>( MeetingAction::MoveArtifactsToSecond );
     }
 
+    bool testMeetingSlotSyncDecisions( const std::string & mapPath )
+    {
+        for ( const bool artifacts : { false, true } ) {
+            std::vector<PlayerColor> humanColors;
+            if ( !loadMapFixture( mapPath, humanColors ) ) {
+                return false;
+            }
+
+            Heroes * first = nullptr;
+            Heroes * second = nullptr;
+            if ( !findMeetingHeroes( humanColors, first, second ) ) {
+                return false;
+            }
+
+            configureMeetingHeroes( *first, *second );
+
+            const int32_t firstId = first->GetID();
+            const int32_t secondId = second->GetID();
+            const PlayerColor playerColor = first->GetColor();
+            const int32_t secondIndex = second->GetIndex();
+            const std::vector<uint8_t> preState = Game::SerializeWorldState();
+            const uint64_t preHash = Game::HashWorldState();
+
+            // Simulate individual per-slot bar mutations from the meeting dialog.
+            if ( artifacts ) {
+                std::swap( first->GetBagArtifacts()[1], second->GetBagArtifacts()[0] );
+            }
+            else {
+                Army::SwapTroops( *first->GetArmy().GetTroop( 0 ), *second->GetArmy().GetTroop( 0 ) );
+            }
+
+            const DecisionOrder syncDecision = makeMeetingStateDecision( *first, *second, artifacts );
+            const uint64_t targetHash = Game::HashWorldState();
+            const int32_t expectedAction = static_cast<int32_t>( artifacts ? MeetingAction::SyncArtifacts : MeetingAction::SyncArmies );
+            if ( syncDecision.type != DecisionType::MeetingAction || syncDecision.value != expectedAction || syncDecision.payload.empty()
+                 || targetHash == preHash ) {
+                return false;
+            }
+
+            if ( !Game::DeserializeWorldState( preState ) ) {
+                return false;
+            }
+
+            Heroes * restoredFirst = World::Get().GetHeroes( firstId );
+            Heroes * restoredSecond = World::Get().GetHeroes( secondId );
+            if ( restoredFirst == nullptr || restoredSecond == nullptr || restoredSecond->GetIndex() != secondIndex ) {
+                return false;
+            }
+
+            TurnOrders orders;
+            orders.color = playerColor;
+            if ( !collectHeroActionOrder( orders, *restoredFirst, OrderType::DefaultHeroAction, restoredSecond->GetIndex() ) ) {
+                return false;
+            }
+
+            std::vector<DecisionOrder> provided{ syncDecision };
+            TurnResolutionResult result;
+            if ( Game::ResolveTurnOrders( orders, result, false, &provided ) != fheroes2::GameMode::CANCEL ) {
+                return false;
+            }
+
+            const uint64_t postHash = Game::HashWorldState();
+            const Heroes * firstAfter = World::Get().GetHeroes( firstId );
+            const Heroes * secondAfter = World::Get().GetHeroes( secondId );
+            if ( firstAfter == nullptr || secondAfter == nullptr || postHash == preHash || result.decisions.size() != 1
+                 || result.decisions[0].type != DecisionType::MeetingAction || result.decisions[0].value != expectedAction
+                 || result.decisions[0].payload != syncDecision.payload ) {
+                return false;
+            }
+
+            const bool stateApplied = artifacts
+                                          ? ( firstAfter->GetBagArtifacts().isPresentArtifact( Artifact( Artifact::MAGIC_BOOK ) )
+                                              && firstAfter->GetBagArtifacts().isPresentArtifact( Artifact( Artifact::GAMBLER_LUCKY_COIN ) )
+                                              && !firstAfter->GetBagArtifacts().isPresentArtifact( Artifact( Artifact::ULTIMATE_SWORD ) )
+                                              && secondAfter->GetBagArtifacts().isPresentArtifact( Artifact( Artifact::ULTIMATE_SWORD ) )
+                                              && !secondAfter->GetBagArtifacts().isPresentArtifact( Artifact( Artifact::GAMBLER_LUCKY_COIN ) ) )
+                                          : ( firstAfter->GetArmy().GetCountMonsters( Monster( Monster::ARCHER ) ) == 7
+                                              && secondAfter->GetArmy().GetCountMonsters( Monster( Monster::PEASANT ) ) == 10 );
+            if ( !stateApplied ) {
+                return false;
+            }
+
+            if ( !Game::DeserializeWorldState( preState ) ) {
+                return false;
+            }
+
+            std::vector<DecisionOrder> replayProvided{ syncDecision };
+            TurnResolutionResult replayResult;
+            if ( Game::ResolveTurnOrders( orders, replayResult, false, &replayProvided ) != fheroes2::GameMode::CANCEL
+                 || Game::HashWorldState() != postHash || replayResult.decisions.size() != 1
+                 || replayResult.decisions[0].payload != syncDecision.payload ) {
+                return false;
+            }
+
+            if ( !Game::DeserializeWorldState( preState ) ) {
+                return false;
+            }
+            Heroes * recFirst = World::Get().GetHeroes( firstId );
+            Heroes * recSecond = World::Get().GetHeroes( secondId );
+            if ( recFirst == nullptr || recSecond == nullptr ) {
+                return false;
+            }
+            if ( artifacts ) {
+                std::swap( recFirst->GetBagArtifacts()[1], recSecond->GetBagArtifacts()[0] );
+            }
+            else {
+                Army::SwapTroops( *recFirst->GetArmy().GetTroop( 0 ), *recSecond->GetArmy().GetTroop( 0 ) );
+            }
+            const DecisionOrder recordedDecision = makeMeetingStateDecision( *recFirst, *recSecond, artifacts );
+            TurnResolutionResult recordedResult;
+            {
+                const ResolutionDecisionScope scope( recordedResult, nullptr );
+                recordResolutionDecision( recordedDecision );
+            }
+            if ( recordedResult.decisions.size() != 1 || recordedResult.decisions[0].value != expectedAction
+                 || recordedResult.decisions[0].payload != syncDecision.payload ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     bool testMeetingDecisionNegativePaths( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -910,6 +1033,34 @@ namespace
         }
 
         if ( applyMeetingAction( *first, *first, makeMeetingActionDecision( MeetingAction::SwapArmies ) ) || Game::HashWorldState() != initialHash ) {
+            return false;
+        }
+
+        DecisionOrder emptyArmies = makeMeetingActionDecision( MeetingAction::SyncArmies );
+        if ( applyMeetingAction( *first, *second, emptyArmies ) || Game::HashWorldState() != initialHash ) {
+            return false;
+        }
+
+        DecisionOrder truncateArmies = makeMeetingStateDecision( *first, *second, false );
+        truncateArmies.payload.pop_back();
+        if ( applyMeetingAction( *first, *second, truncateArmies ) || Game::HashWorldState() != initialHash ) {
+            return false;
+        }
+
+        DecisionOrder trailingArmies = makeMeetingStateDecision( *first, *second, false );
+        trailingArmies.payload.push_back( 0 );
+        if ( applyMeetingAction( *first, *second, trailingArmies ) || Game::HashWorldState() != initialHash ) {
+            return false;
+        }
+
+        DecisionOrder emptyArtifacts = makeMeetingActionDecision( MeetingAction::SyncArtifacts );
+        if ( applyMeetingAction( *first, *second, emptyArtifacts ) || Game::HashWorldState() != initialHash ) {
+            return false;
+        }
+
+        DecisionOrder corruptArtifacts = makeMeetingActionDecision( MeetingAction::SyncArtifacts );
+        corruptArtifacts.payload = { 0xFF, 0xFF, 0xFF, 0xFF };
+        if ( applyMeetingAction( *first, *second, corruptArtifacts ) || Game::HashWorldState() != initialHash ) {
             return false;
         }
 
@@ -2684,6 +2835,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.decision.level_up_skill", [&mapPath]() { return testDecisionLevelUpSkill( mapPath ); } },
         { "state.decision.negative_guards", [&mapPath]() { return testDecisionNegativeGuards( mapPath ); } },
         { "state.decision.meeting_actions", [&mapPath]() { return testMeetingDecisionActions( mapPath ); } },
+        { "state.decision.meeting_slot_sync", [&mapPath]() { return testMeetingSlotSyncDecisions( mapPath ); } },
         { "state.decision.meeting_sequence", [&mapPath]() { return testMeetingDecisionSequence( mapPath ); } },
         { "state.decision.meeting_negative_paths", [&mapPath]() { return testMeetingDecisionNegativePaths( mapPath ); } },
         { "simultaneous.blocked_occupied_tile", [&mapPath]() { return testBlockedOccupiedTile( mapPath ); } },

@@ -549,3 +549,23 @@ no source edits before Step 0 map; no commits on master.
     recording helper.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 44 passed,
   0 failed, 0 filtered out.
+
+## Meeting per-slot bar decisions
+
+- Added `MeetingAction::SyncArmies` and `MeetingAction::SyncArtifacts` with
+  serialized two-hero payloads to capture individual per-slot army/artifact bar
+  operations (drag/swap/merge, set assembly) as explicit decisions.
+- `Heroes::MeetingDialog()` now snapshots army/artifact state before and after
+  bar event processing. When a bar mutation changes state, it records a
+  `SyncArmies` or `SyncArtifacts` decision into the resolution decision log;
+  automated/headless resolution applies these payloads before/alongside the
+  existing high-level meeting actions.
+- Payload validation rejects empty, truncated, trailing-byte, wrong-size and
+  malformed state payloads without mutating either hero.
+- Added `state.decision.meeting_slot_sync`: simulates an individual troop-slot
+  swap and an individual artifact-slot swap, verifies decision payloads and
+  exact resulting hero state through a real meeting resolution, replays from a
+  snapshot, and checks the interactive recording path.
+- Extended meeting negative tests with invalid/truncated/trailing sync payloads.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 45 passed,
+  0 failed, 0 filtered out.
