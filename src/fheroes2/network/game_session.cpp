@@ -293,10 +293,15 @@ namespace Network
         return _battleObserver;
     }
 
-    ClientGameSession::ClientGameSession( Transport & transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors )
+    ClientGameSession::ClientGameSession( Transport & transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors,
+                                          const bool enableSpectatorPlayback, const bool showSpectatorInterface )
         : _session( transport, std::move( mapId ), std::move( playerName ) )
         , _humanColors( normalizedHumanColors( std::move( humanColors ) ) )
-    {}
+    {
+        if ( enableSpectatorPlayback ) {
+            _spectatorStream = std::make_unique<BattleSpectatorStream>( showSpectatorInterface );
+        }
+    }
 
     ClientGameSession::~ClientGameSession() = default;
 
@@ -369,6 +374,11 @@ namespace Network
         return events;
     }
 
+    const BattleSpectatorStream * ClientGameSession::spectatorStream() const
+    {
+        return _spectatorStream.get();
+    }
+
     void ClientGameSession::process()
     {
         _session.process();
@@ -407,6 +417,9 @@ namespace Network
             else if ( event.message.type == MessageType::BattleEvent ) {
                 Battle::TraceEvent battleEvent;
                 if ( deserializeBattleEventPayload( event.message.payload, battleEvent ) ) {
+                    if ( _spectatorStream ) {
+                        _spectatorStream->feed( battleEvent );
+                    }
                     _battleEvents.push_back( std::move( battleEvent ) );
                 }
             }

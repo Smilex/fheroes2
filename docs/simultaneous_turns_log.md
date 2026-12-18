@@ -885,3 +885,24 @@ no source edits before Step 0 map; no commits on master.
   - `state.network.gns_game_flow`: PASS,
   - full GNS-enabled suite: 57 passed, 0 failed.
 - Default Make build without GNS remains 55 passed, 0 failed.
+
+## Client-side battle spectator stream consumption
+
+- Added `network/spectator_stream.h/.cpp`:
+  - `BattleSpectatorStream` consumes decoded `Battle::TraceEvent` frames.
+  - `Setup` creates a `Battle::SpectatorSession` from the event snapshot.
+  - `Entry` frames are fed incrementally to the spectator session and counted.
+  - `Result` frames finalize the stream and retain the authoritative result.
+  - exposes active/finished/result state, received entry count, authoritative
+    result and simulated Arena result for UI/summary consistency checks.
+- Extended `ClientGameSession` with optional spectator playback:
+  - constructor can enable a `BattleSpectatorStream` with headless or visible
+    interface mode,
+  - received `BattleEvent` messages are decoded and optionally forwarded to the
+    spectator stream while still being queued for other consumers,
+  - `spectatorStream()` exposes session playback/result state.
+- Extended `state.network.game_flow` to verify that client-side battle events
+  drive a completed spectator playback whose authoritative and simulated
+  results match the host battle result.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 55 passed,
+  0 failed, 0 filtered out.

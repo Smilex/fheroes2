@@ -3151,7 +3151,7 @@ return false;
         }
 
         Network::HostGameSession host( *hostTransport, "test-map", humanColors );
-        Network::ClientGameSession client( *clientTransport, "test-map", "Alice", humanColors );
+        Network::ClientGameSession client( *clientTransport, "test-map", "Alice", humanColors, true, false );
         Network::ClientGameSession badClient( *badTransport, "wrong-map", "Bob", humanColors );
 
         const Network::Endpoint endpoint{ "127.0.0.1", 24680 };
@@ -3304,6 +3304,13 @@ return false;
             }
         }
         if ( !sawEntry ) {
+            return false;
+        }
+
+        const Network::BattleSpectatorStream * spectator = client.spectatorStream();
+        if ( spectator == nullptr || !spectator->isFinished() || !spectator->hasResult() || spectator->receivedEntryCount() == 0
+             || spectator->result().attacker != battleResult.attacker || spectator->result().defender != battleResult.defender
+             || spectator->simulatedResult().attacker != battleResult.attacker || spectator->simulatedResult().defender != battleResult.defender ) {
             return false;
         }
 

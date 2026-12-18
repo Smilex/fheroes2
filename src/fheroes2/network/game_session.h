@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <map>
 #include <string>
 #include <vector>
@@ -29,6 +30,7 @@
 #include "color.h"
 #include "game_turn_orders.h"
 #include "session.h"
+#include "spectator_stream.h"
 #include "transport.h"
 
 namespace Network
@@ -88,7 +90,8 @@ namespace Network
     class ClientGameSession final
     {
     public:
-        ClientGameSession( Transport & transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors );
+        ClientGameSession( Transport & transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors,
+                           bool enableSpectatorPlayback = false, bool showSpectatorInterface = false );
         ~ClientGameSession();
 
         ClientGameSession( const ClientGameSession & ) = delete;
@@ -110,6 +113,8 @@ namespace Network
         std::vector<TurnResolutionResult> takeResolutionResults();
         std::vector<Battle::TraceEvent> takeBattleEvents();
 
+        const BattleSpectatorStream * spectatorStream() const;
+
     private:
         void handleSessionEvent( const SessionEvent & event );
 
@@ -122,5 +127,6 @@ namespace Network
         uint32_t _worldStateUpdates{ 0 };
         std::vector<TurnResolutionResult> _resolutionResults;
         std::vector<Battle::TraceEvent> _battleEvents;
+        std::unique_ptr<BattleSpectatorStream> _spectatorStream;
     };
 }
