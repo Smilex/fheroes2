@@ -80,6 +80,7 @@
 #include "resource.h"
 #include "screen.h"
 #include "settings.h"
+#include "spell.h"
 #include "tools.h"
 #include "translations.h"
 #include "ui_dialog.h"
@@ -95,6 +96,63 @@ namespace
     {
         return ( player1->isControlHuman() && !player2->isControlHuman() )
                || ( ( player1->isControlHuman() == player2->isControlHuman() ) && ( player1->GetColor() < player2->GetColor() ) );
+    }
+
+    fheroes2::GameMode applyHeroActionOrder( Heroes & hero, const PlayerOrder & order )
+    {
+        assert( order.type != OrderType::MoveHero );
+
+        GameOver::Result & gameResult = GameOver::Result::Get();
+        const bool isHeadless = Game::isHeadlessMode();
+
+        switch ( order.type ) {
+        case OrderType::DefaultHeroAction:
+            if ( Maps::isValidAbsIndex( order.tileIndex ) ) {
+                hero.Action( order.tileIndex );
+
+                if ( !isHeadless ) {
+                    Interface::AdventureMap & interface = Interface::AdventureMap::Get();
+                    interface.ResetFocus( GameFocus::HEROES, true );
+                    interface.RedrawFocus();
+                }
+
+                if ( hero.isAction() ) {
+                    hero.ResetAction();
+
+                    return gameResult.checkGameOver();
+                }
+            }
+
+            return fheroes2::GameMode::CANCEL;
+
+        case OrderType::DigArtifact:
+            hero.ActionDigArtifact();
+
+            return gameResult.checkGameOver();
+
+        case OrderType::CastSpell:
+            if ( hero.ActionSpellCast( Spell( order.spellId ), order.targetIndex ) && !isHeadless ) {
+                Interface::AdventureMap & interface = Interface::AdventureMap::Get();
+                interface.ResetFocus( GameFocus::HEROES, true );
+                interface.RedrawFocus();
+            }
+
+            return fheroes2::GameMode::CANCEL;
+
+        case OrderType::ToggleSleep:
+            hero.Modes( Heroes::SLEEPER ) ? hero.ResetModes( Heroes::SLEEPER ) : hero.SetModes( Heroes::SLEEPER );
+
+            if ( !isHeadless ) {
+                Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS );
+            }
+
+            return fheroes2::GameMode::CANCEL;
+
+        default:
+            break;
+        }
+
+        return fheroes2::GameMode::CANCEL;
     }
 
     // Get colors value of players to use in fog directions update.
@@ -1025,11 +1083,11 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 
                             if ( const Heroes * focusedHero = GetFocusHeroes(); focusedHero != nullptr ) {
                                 const int32_t focusedHeroId = focusedHero->GetID();
-                                auto orderIter = std::find_if( humanOrders.heroMoves.begin(), humanOrders.heroMoves.end(),
-                                                               [focusedHeroId]( const HeroMoveOrder & order ) { return order.heroId == focusedHeroId; } );
-                                if ( orderIter != humanOrders.heroMoves.end() ) {
-                                    immediateOrders.heroMoves.push_back( std::move( *orderIter ) );
-                                    humanOrders.heroMoves.erase( orderIter );
+                                auto orderIter = std::find_if( humanOrders.orders.begin(), humanOrders.orders.end(),
+                                                               [focusedHeroId]( const PlayerOrder & order ) { return order.heroId == focusedHeroId; } );
+                                if ( orderIter != humanOrders.orders.end() ) {
+                                    immediateOrders.orders.push_back( std::move( *orderIter ) );
+                                    humanOrders.orders.erase( orderIter );
                                 }
                             }
 
@@ -1807,7 +1865,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
     return res;
 }
 
-const HeroMoveOrder * Interface::AdventureMap::findActiveHeroMoveOrder( const Heroes & hero ) const
+const PlayerOrder * Interface::AdventureMap::findActivePlayerOrder( const Heroes & hero ) const
 {
     if ( _activeOrders == nullptr ) {
         return nullptr;
@@ -1831,9 +1889,23 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
         _gameArea.SetUpdateCursor();
     };
 
-    for ( const HeroMoveOrder & order : orders.heroMoves ) {
+    for ( const PlayerOrder & order : orders.orders ) {
         Heroes * hero = world.GetHeroes( order.heroId );
         if ( hero == nullptr || hero->GetColor() != orders.color || !hero->isActive() ) {
+            continue;
+        }
+
+        if ( order.type != OrderType::MoveHero ) {
+            const fheroes2::GameMode actionResult = applyHeroActionOrder( *hero, order );
+            if ( actionResult != fheroes2::GameMode::CANCEL ) {
+                return actionResult;
+            }
+
+            if ( needRedraw() ) {
+                redraw( 0 );
+                validateFadeInAndRender();
+            }
+
             continue;
         }
 
@@ -2011,9 +2083,18 @@ fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResol
 
     GameOver::Result & gameResult = GameOver::Result::Get();
 
-    for ( const HeroMoveOrder & order : orders.heroMoves ) {
+    for ( const PlayerOrder & order : orders.orders ) {
         Heroes * hero = world.GetHeroes( order.heroId );
         if ( hero == nullptr || hero->GetColor() != orders.color || !hero->isActive() ) {
+            continue;
+        }
+
+        if ( order.type != OrderType::MoveHero ) {
+            const fheroes2::GameMode actionResult = applyHeroActionOrder( *hero, order );
+            if ( actionResult != fheroes2::GameMode::CANCEL ) {
+                return actionResult;
+            }
+
             continue;
         }
 

@@ -536,6 +536,8 @@ bool Game::RunStateHashSelfTest( const std::string & mapPath )
     }
 
     bool collectionOrderCreated = false;
+    int32_t collectedHeroId = -1;
+    PlayerColor collectedHeroColor = PlayerColor::NONE;
     const uint64_t beforeOrderHash = Game::HashWorldState();
 
     for ( const PlayerColor color : PlayerColorsVector( humanColors ) ) {
@@ -550,6 +552,8 @@ bool Game::RunStateHashSelfTest( const std::string & mapPath )
             for ( size_t tileIndex = 0; tileIndex < currentWorld.getSize(); ++tileIndex ) {
                 if ( collectHeroMoveOrder( orders, *hero, static_cast<int32_t>( tileIndex ) ) ) {
                     collectionOrderCreated = true;
+                    collectedHeroId = hero->GetID();
+                    collectedHeroColor = color;
                     break;
                 }
             }
@@ -568,7 +572,28 @@ bool Game::RunStateHashSelfTest( const std::string & mapPath )
     const bool collectionNoMutation = collectionOrderCreated && beforeOrderHash == afterOrderHash;
     std::cout << "order collection (no world mutation): " << ( collectionNoMutation ? "PASS" : "FAIL" ) << '\n';
 
-    return roundTripOk && repeatRunOk && collectionNoMutation;
+    bool actionOrderOk = false;
+    if ( collectionNoMutation ) {
+        Heroes * hero = currentWorld.GetHeroes( collectedHeroId );
+        if ( hero != nullptr ) {
+            const bool wasSleeping = hero->Modes( Heroes::SLEEPER );
+
+            TurnOrders actionOrders;
+            actionOrders.color = collectedHeroColor;
+            const uint64_t beforeActionHash = Game::HashWorldState();
+            const bool actionCollected = collectHeroActionOrder( actionOrders, *hero, OrderType::ToggleSleep );
+            const bool actionCollectionNoMutation = actionCollected && ( Game::HashWorldState() == beforeActionHash );
+
+            TurnResolutionResult actionResult;
+            const fheroes2::GameMode actionMode = Game::ResolveTurnOrders( actionOrders, actionResult, false );
+            const bool toggled = ( hero->Modes( Heroes::SLEEPER ) != wasSleeping );
+
+            actionOrderOk = actionCollectionNoMutation && ( actionMode == fheroes2::GameMode::CANCEL ) && toggled;
+        }
+    }
+    std::cout << "hero action order (collect + resolve): " << ( actionOrderOk ? "PASS" : "FAIL" ) << '\n';
+
+    return roundTripOk && repeatRunOk && collectionNoMutation && actionOrderOk;
 }
 
 std::string Game::GetSaveFileBaseName()
@@ -693,8 +718,8 @@ bool Game::RunSimultaneousTurnsSelfTest( const std::string & mapPath )
         return tile.getMainObjectType() == MP2::OBJ_NONE;
     };
 
-    const auto orderIsSafe = [&isSafeTile]( const Heroes & hero, const HeroMoveOrder & order ) {
-        if ( order.path.empty() || !isSafeTile( order.destinationIndex ) ) {
+    const auto orderIsSafe = [&isSafeTile]( const Heroes & hero, const PlayerOrder & order ) {
+        if ( order.path.empty() || !isSafeTile( order.tileIndex ) ) {
             return false;
         }
 
@@ -773,7 +798,7 @@ bool Game::RunSimultaneousTurnsSelfTest( const std::string & mapPath )
                 continue;
             }
 
-            const HeroMoveOrder * order = candidate.findHeroMove( hero.GetID() );
+            const PlayerOrder * order = candidate.findHeroMove( hero.GetID() );
             if ( order == nullptr || !orderIsSafe( hero, *order ) ) {
                 continue;
             }
@@ -839,7 +864,7 @@ bool Game::RunSimultaneousTurnsSelfTest( const std::string & mapPath )
         return false;
     }
 
-    const HeroMoveOrder * const player1Order = player1Orders.findHeroMove( player1Hero->GetID() );
+    const PlayerOrder * const player1Order = player1Orders.findHeroMove( player1Hero->GetID() );
     if ( player1Order == nullptr || player1Order->path.size() < 2 ) {
         std::cerr << "Expected player 1 contested path to have at least two steps." << std::endl;
         return false;

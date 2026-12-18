@@ -271,3 +271,41 @@ no source edits before Step 0 map; no commits on master.
   the same outputs (`round-trip/repeat-run/order collection: PASS`;
   `blocked-path: PASS`; 3 scripted simultaneous turns `PASS`). Interactive
   immediate movement and sleeping-hero movement still need human GUI playtest.
+
+## Order model phase 1 — unified hero action orders
+
+- Replaced the move-only order vector with a unified ordered stream:
+  `OrderType` (`MoveHero`, `DefaultHeroAction`, `DigArtifact`, `CastSpell`,
+  `ToggleSleep`) + `PlayerOrder` in `game_turn_orders.h/.cpp`. A player's
+  orders now preserve submission order and are dispatched sequentially by
+  `Game::ResolveTurnOrders()`.
+- Converted remaining direct hero adventure-map input mutations to order
+  collection:
+  - Default hero action / revisit object (`OrderType::DefaultHeroAction`) via
+    `EventDefaultAction`.
+  - Dig for Ultimate Artifact (`OrderType::DigArtifact`) via
+    `EventDigArtifact`; read-only validation was split into
+    `Heroes::CanDigArtifact()` and execution into `Heroes::ActionDigArtifact()`
+    (headless-safe).
+  - Adventure spell casting (`OrderType::CastSpell`) via `EventCastSpell`;
+    Dimension Door and Town Portal target selection now happens during
+    collection and target tile is stored in the order. `Heroes::ActionSpellCast`
+    accepts an optional pre-selected target index.
+  - Hero sleep toggle (`OrderType::ToggleSleep`) via
+    `EventSwitchHeroSleeping`.
+  - Sequential single-player/turn confirmation still resolves the focused
+    hero's pending orders immediately outside the input loop; simultaneous mode
+    defers them.
+- Headless verification:
+  - `./fheroes2 --state-hash-selftest maps/7_deserts.fh2m`:
+    `round-trip: PASS`, `repeat-run: PASS`,
+    `order collection (no world mutation): PASS`,
+    `hero action order (collect + resolve): PASS`.
+  - `./fheroes2 --simultaneous-turns-selftest maps/7_deserts.fh2m`:
+    `blocked-path (occupied tile): PASS`; scripted simultaneous turns 1-3
+    `PASS`.
+- Still NOT orders (next work): castle/hero dialog mutations (building,
+  recruitment, spell book/mage guild, marketplace/well/tavern, army/artifact
+  transfers, dismiss/patrol), event/choice dialogs during resolution, and
+  interactive battles. Those still mutate World immediately during an order
+  window and must be converted before true network multiplayer.

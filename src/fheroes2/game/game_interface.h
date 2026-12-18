@@ -152,7 +152,7 @@ namespace Interface
         fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result );
 
         // Returns the planned move for a hero in the currently active order collection, if any.
-        const HeroMoveOrder * findActiveHeroMoveOrder( const Heroes & hero ) const;
+        const PlayerOrder * findActivePlayerOrder( const Heroes & hero ) const;
 
         void mouseCursorAreaClickLeft( const int32_t tileIndex ) override;
         void mouseCursorAreaPressRight( const int32_t tileIndex ) const override;

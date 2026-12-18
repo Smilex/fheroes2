@@ -31,14 +31,37 @@
 class Heroes;
 class Settings;
 
-// A single human player's planned hero movement for one turn. Storing the path
-// here keeps order collection independent from the World state.
-struct HeroMoveOrder
+// Every player decision that can change the game world must be represented as
+// an explicit order. Orders are collected without mutating the World and are
+// applied later in sequence by Game::ResolveTurnOrders().
+enum class OrderType : uint8_t
 {
+    MoveHero,
+    DefaultHeroAction,
+    DigArtifact,
+    CastSpell,
+    ToggleSleep
+};
+
+struct PlayerOrder
+{
+    OrderType type{ OrderType::MoveHero };
+
     int32_t heroId{ -1 };
-    int32_t destinationIndex{ -1 };
+
+    // Move destination or action tile index.
+    int32_t tileIndex{ -1 };
+
+    // Spell id for CastSpell orders.
+    int32_t spellId{ -1 };
+    // Optional pre-selected spell target tile index (for targeted adventure spells).
+    int32_t targetIndex{ -1 };
+
+    // Planned path for MoveHero orders.
     std::list<Route::Step> path;
     bool pathShown{ true };
+
+    // Destination object snapshot used to detect changed/blocked move targets.
     MP2::MapObjectType destinationObjectType{ MP2::OBJ_NONE };
     PlayerColor destinationObjectOwner{ PlayerColor::NONE };
 };
@@ -46,20 +69,21 @@ struct HeroMoveOrder
 struct TurnOrders
 {
     PlayerColor color{ PlayerColor::NONE };
-    std::vector<HeroMoveOrder> heroMoves;
+    std::vector<PlayerOrder> orders;
 
     void clear()
     {
-        heroMoves.clear();
+        orders.clear();
     }
 
     bool empty() const
     {
-        return heroMoves.empty();
+        return orders.empty();
     }
 
-    HeroMoveOrder * findHeroMove( const int32_t heroId );
-    const HeroMoveOrder * findHeroMove( const int32_t heroId ) const;
+    // Returns the latest planned hero move for the given hero, if any.
+    PlayerOrder * findHeroMove( const int32_t heroId );
+    const PlayerOrder * findHeroMove( const int32_t heroId ) const;
 };
 
 struct TurnResolutionResult
@@ -70,8 +94,12 @@ struct TurnResolutionResult
 };
 
 // Computes and stores a planned move for the hero without changing World or
-// hero state. Replaces an existing order for the same hero.
+// hero state. Replaces an existing move order for the same hero.
 bool collectHeroMoveOrder( TurnOrders & orders, const Heroes & hero, const int32_t destinationIndex );
+
+// Queues a non-movement hero action. Collecting the action never mutates World.
+bool collectHeroActionOrder( TurnOrders & orders, const Heroes & hero, const OrderType type, const int32_t tileIndex = -1, const int32_t spellId = -1,
+                             const int32_t targetIndex = -1 );
 
 bool removeHeroMoveOrder( TurnOrders & orders, const int32_t heroId );
 
@@ -80,4 +108,4 @@ bool isSimultaneousTurnMode( const Settings & conf );
 // Validates a planned hero move against the current World state. Returns the
 // usable path prefix (possibly truncated when blocked); sets 'blocked' to true
 // when any part of the planned path is no longer valid.
-std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const HeroMoveOrder & order, bool & blocked );
+std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const PlayerOrder & order, bool & blocked );

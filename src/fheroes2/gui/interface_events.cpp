@@ -36,6 +36,7 @@
 #include "audio_manager.h"
 #include "castle.h"
 #include "dialog.h"
+#include "dialog_selectitems.h"
 #include "dialog_system_options.h"
 #include "direction.h"
 #include "game.h"
@@ -84,8 +85,8 @@ void Interface::AdventureMap::ShowPathOrStartMoveHero( Heroes * hero, const int3
     assert( !hero->Modes( Heroes::ENABLEMOVE ) );
 
     if ( _activeOrders != nullptr ) {
-        const HeroMoveOrder * existing = _activeOrders->findHeroMove( hero->GetID() );
-        if ( existing != nullptr && existing->destinationIndex == destinationIdx ) {
+        const PlayerOrder * existing = _activeOrders->findHeroMove( hero->GetID() );
+        if ( existing != nullptr && existing->tileIndex == destinationIdx ) {
             if ( !_ordersAreDeferred && !existing->path.empty() && hero->MayStillMove( false, true ) ) {
                 _resolveOrdersRequested = true;
             }
@@ -95,7 +96,7 @@ void Interface::AdventureMap::ShowPathOrStartMoveHero( Heroes * hero, const int3
 
         if ( collectHeroMoveOrder( *_activeOrders, *hero, destinationIdx ) ) {
             DEBUG_LOG( DBG_GAME, DBG_TRACE,
-                       hero->GetName() << ", distance: " << world.getDistance( *hero, destinationIdx ) << ", orders: " << _activeOrders->heroMoves.size() )
+                       hero->GetName() << ", distance: " << world.getDistance( *hero, destinationIdx ) << ", orders: " << _activeOrders->orders.size() )
         }
 
         _gameArea.SetRedraw();
@@ -204,7 +205,7 @@ fheroes2::GameMode Interface::AdventureMap::EventHeroMovement()
 {
     if ( Heroes * hero = GetFocusHeroes(); hero ) {
         if ( _activeOrders != nullptr ) {
-            const HeroMoveOrder * order = _activeOrders->findHeroMove( hero->GetID() );
+            const PlayerOrder * order = _activeOrders->findHeroMove( hero->GetID() );
             if ( order != nullptr && !order->path.empty() ) {
                 if ( _ordersAreDeferred ) {
                     // The order is already queued and will be resolved after the order collection phase.
@@ -281,12 +282,38 @@ void Interface::AdventureMap::EventCastSpell()
         return;
     }
 
-    hero->ActionSpellCast( spell );
+    if ( _activeOrders == nullptr ) {
+        hero->ActionSpellCast( spell );
 
-    // The spell will consume the hero's spell points (and perhaps also movement points) and can move the
-    // hero to another location, so we may have to update the terrain music theme and environment sounds
-    ResetFocus( GameFocus::HEROES, true );
-    RedrawFocus();
+        ResetFocus( GameFocus::HEROES, true );
+        RedrawFocus();
+
+        return;
+    }
+
+    // Collect all target choices during order collection without mutating World.
+    int32_t targetIndex = -1;
+    if ( spell == Spell::DIMENSIONDOOR ) {
+        targetIndex = GetDimensionDoorDestination( hero->GetIndex(), Spell::CalculateDimensionDoorDistance(), hero->isShipMaster() );
+        if ( !Maps::isValidAbsIndex( targetIndex ) ) {
+            return;
+        }
+    }
+    else if ( spell == Spell::TOWNPORTAL ) {
+        targetIndex = Dialog::selectKingdomCastle( hero->GetKingdom(), true, _( "Town Portal" ), _( "Select town to port to." ) );
+        if ( targetIndex < 0 ) {
+            return;
+        }
+    }
+
+    if ( collectHeroActionOrder( *_activeOrders, *hero, OrderType::CastSpell, -1, spell.GetID(), targetIndex ) ) {
+        _gameArea.SetRedraw();
+        _buttonsPanel.setRedraw();
+
+        if ( !_ordersAreDeferred ) {
+            _resolveOrdersRequested = true;
+        }
+    }
 }
 
 fheroes2::GameMode Interface::AdventureMap::EventEndTurn() const
@@ -447,12 +474,27 @@ void Interface::AdventureMap::EventSwitchHeroSleeping()
 {
     Heroes * hero = GetFocusHeroes();
 
-    if ( hero ) {
-        hero->Modes( Heroes::SLEEPER ) ? hero->ResetModes( Heroes::SLEEPER ) : hero->SetModes( Heroes::SLEEPER );
-
-        setRedraw( REDRAW_HEROES );
-        _buttonsPanel.setRedraw();
+    if ( hero == nullptr ) {
+        return;
     }
+
+    if ( _activeOrders != nullptr ) {
+        if ( collectHeroActionOrder( *_activeOrders, *hero, OrderType::ToggleSleep ) ) {
+            setRedraw( REDRAW_HEROES );
+            _buttonsPanel.setRedraw();
+
+            if ( !_ordersAreDeferred ) {
+                _resolveOrdersRequested = true;
+            }
+        }
+
+        return;
+    }
+
+    hero->Modes( Heroes::SLEEPER ) ? hero->ResetModes( Heroes::SLEEPER ) : hero->SetModes( Heroes::SLEEPER );
+
+    setRedraw( REDRAW_HEROES );
+    _buttonsPanel.setRedraw();
 }
 
 fheroes2::GameMode Interface::AdventureMap::EventDigArtifact()
@@ -463,65 +505,29 @@ fheroes2::GameMode Interface::AdventureMap::EventDigArtifact()
         return fheroes2::GameMode::CANCEL;
     }
 
-    if ( hero->isShipMaster() ) {
-        fheroes2::showStandardTextMessage( "", _( "Try looking on land!!!" ), Dialog::OK );
-        return fheroes2::GameMode::CANCEL;
-    }
-
-    if ( hero->GetBagArtifacts().isFull() ) {
-        fheroes2::showStandardTextMessage(
-            "", _( "Searching for the Ultimate Artifact is fruitless. Your hero could not carry it even if he found it - all his artifact slots are full." ),
-            Dialog::OK );
-        return fheroes2::GameMode::CANCEL;
-    }
-
-    if ( hero->GetMaxMovePoints() > hero->GetMovePoints() ) {
-        fheroes2::showStandardTextMessage( "", _( "Digging for artifacts requires a whole day, try again tomorrow." ), Dialog::OK );
-        return fheroes2::GameMode::CANCEL;
-    }
-
-    // Original Editor allows to put an Ultimate Artifact on an invalid tile. So checking tile index solves this issue.
-    const UltimateArtifact & ultimateArtifact = world.GetUltimateArtifact();
-    if ( world.getTile( hero->GetIndex() ).isSuitableForUltimateArtifact() || ( ultimateArtifact.getPosition() == hero->GetIndex() && !ultimateArtifact.isFound() ) ) {
-        AudioManager::PlaySound( M82::DIGSOUND );
-
-        hero->ResetMovePoints();
-        hero->GetPath().Reset();
-
-        if ( world.DiggingForUltimateArtifact( hero->GetCenter() ) ) {
-            const AudioManager::MusicRestorer musicRestorer;
-
-            if ( Settings::Get().MusicMIDI() ) {
-                AudioManager::PlaySound( M82::TREASURE );
-            }
-            else {
-                AudioManager::PlayMusic( MUS::ULTIMATE_ARTIFACT, Music::PlaybackMode::PLAY_ONCE );
-            }
-
-            const Artifact & ultimate = ultimateArtifact.GetArtifact();
-
-            if ( !hero->PickupArtifact( ultimate ) ) {
-                assert( 0 );
-            }
-
-            std::string msg( _( "After spending many hours digging here, you have uncovered the %{artifact}." ) );
-            StringReplace( msg, "%{artifact}", ultimate.GetName() );
-
-            const fheroes2::ArtifactDialogElement artifactUI( ultimate.GetID() );
-            fheroes2::showStandardTextMessage( _( "Congratulations!" ), std::move( msg ), Dialog::OK, { &artifactUI } );
-        }
-        else {
-            fheroes2::showStandardTextMessage( "", _( "Nothing here. Where could it be?" ), Dialog::OK );
+    std::string errorMessage;
+    if ( !hero->CanDigArtifact( errorMessage ) ) {
+        if ( !Game::isHeadlessMode() ) {
+            fheroes2::showStandardTextMessage( "", std::move( errorMessage ), Dialog::OK );
         }
 
-        redraw( REDRAW_HEROES | REDRAW_BUTTONS );
-        fheroes2::Display::instance().render();
+        return fheroes2::GameMode::CANCEL;
+    }
 
-        // check if the game is over due to conditions related to the ultimate artifact
+    if ( _activeOrders == nullptr ) {
+        hero->ActionDigArtifact();
+
         return GameOver::Result::Get().checkGameOver();
     }
 
-    fheroes2::showStandardTextMessage( "", _( "Try searching on clear ground." ), Dialog::OK );
+    if ( collectHeroActionOrder( *_activeOrders, *hero, OrderType::DigArtifact, hero->GetIndex() ) ) {
+        _gameArea.SetRedraw();
+        _buttonsPanel.setRedraw();
+
+        if ( !_ordersAreDeferred ) {
+            _resolveOrdersRequested = true;
+        }
+    }
 
     return fheroes2::GameMode::CANCEL;
 }
@@ -529,7 +535,11 @@ fheroes2::GameMode Interface::AdventureMap::EventDigArtifact()
 fheroes2::GameMode Interface::AdventureMap::EventDefaultAction()
 {
     if ( Heroes * hero = GetFocusHeroes(); hero ) {
-        if ( MP2::isRevisitAllowedForObject( hero->getObjectTypeUnderHero(), hero->isShipMaster() ) ) {
+        if ( !MP2::isRevisitAllowedForObject( hero->getObjectTypeUnderHero(), hero->isShipMaster() ) ) {
+            return fheroes2::GameMode::CANCEL;
+        }
+
+        if ( _activeOrders == nullptr ) {
             hero->Action( hero->GetIndex() );
 
             // The action object can alter the status of the hero (e.g. Stables or Well) or
@@ -544,9 +554,23 @@ fheroes2::GameMode Interface::AdventureMap::EventDefaultAction()
 
                 return GameOver::Result::Get().checkGameOver();
             }
+
+            return fheroes2::GameMode::CANCEL;
         }
+
+        if ( collectHeroActionOrder( *_activeOrders, *hero, OrderType::DefaultHeroAction, hero->GetIndex() ) ) {
+            _gameArea.SetRedraw();
+            _buttonsPanel.setRedraw();
+
+            if ( !_ordersAreDeferred ) {
+                _resolveOrdersRequested = true;
+            }
+        }
+
+        return fheroes2::GameMode::CANCEL;
     }
-    else if ( Castle * castle = GetFocusCastle(); castle ) {
+
+    if ( Castle * castle = GetFocusCastle(); castle ) {
         Game::OpenCastleDialog( *castle );
     }
 

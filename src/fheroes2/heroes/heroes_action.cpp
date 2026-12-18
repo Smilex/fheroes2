@@ -4111,3 +4111,80 @@ void Heroes::Action( const int tileIndex )
         break;
     }
 }
+
+bool Heroes::CanDigArtifact( std::string & errorMessage ) const
+{
+    if ( isShipMaster() ) {
+        errorMessage = _( "Try looking on land!!!" );
+        return false;
+    }
+
+    if ( GetBagArtifacts().isFull() ) {
+        errorMessage = _( "Searching for the Ultimate Artifact is fruitless. Your hero could not carry it even if he found it - all his artifact slots are full." );
+        return false;
+    }
+
+    if ( GetMaxMovePoints() > GetMovePoints() ) {
+        errorMessage = _( "Digging for artifacts requires a whole day, try again tomorrow." );
+        return false;
+    }
+
+    // Original Editor allows to put an Ultimate Artifact on an invalid tile. So checking tile index solves this issue.
+    const UltimateArtifact & ultimateArtifact = world.GetUltimateArtifact();
+    if ( world.getTile( GetIndex() ).isSuitableForUltimateArtifact() || ( ultimateArtifact.getPosition() == GetIndex() && !ultimateArtifact.isFound() ) ) {
+        errorMessage.clear();
+        return true;
+    }
+
+    errorMessage = _( "Try searching on clear ground." );
+    return false;
+}
+
+void Heroes::ActionDigArtifact()
+{
+    const bool isHeadless = Game::isHeadlessMode();
+
+    if ( !isHeadless ) {
+        AudioManager::PlaySound( M82::DIGSOUND );
+    }
+
+    ResetMovePoints();
+    GetPath().Reset();
+
+    if ( world.DiggingForUltimateArtifact( GetCenter() ) ) {
+        if ( !isHeadless ) {
+            const AudioManager::MusicRestorer musicRestorer;
+
+            if ( Settings::Get().MusicMIDI() ) {
+                AudioManager::PlaySound( M82::TREASURE );
+            }
+            else {
+                AudioManager::PlayMusic( MUS::ULTIMATE_ARTIFACT, Music::PlaybackMode::PLAY_ONCE );
+            }
+        }
+
+        const UltimateArtifact & ultimateArtifact = world.GetUltimateArtifact();
+        const Artifact & ultimate = ultimateArtifact.GetArtifact();
+
+        if ( !PickupArtifact( ultimate ) ) {
+            assert( 0 );
+        }
+
+        if ( !isHeadless ) {
+            std::string msg( _( "After spending many hours digging here, you have uncovered the %{artifact}." ) );
+            StringReplace( msg, "%{artifact}", ultimate.GetName() );
+
+            const fheroes2::ArtifactDialogElement artifactUI( ultimate.GetID() );
+            fheroes2::showStandardTextMessage( _( "Congratulations!" ), std::move( msg ), Dialog::OK, { &artifactUI } );
+        }
+    }
+    else if ( !isHeadless ) {
+        fheroes2::showStandardTextMessage( "", _( "Nothing here. Where could it be?" ), Dialog::OK );
+    }
+
+    if ( !isHeadless ) {
+        Interface::AdventureMap & I = Interface::AdventureMap::Get();
+        I.redraw( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS );
+        fheroes2::Display::instance().render();
+    }
+}

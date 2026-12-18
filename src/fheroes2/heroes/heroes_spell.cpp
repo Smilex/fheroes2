@@ -181,7 +181,7 @@ namespace
         return true;
     }
 
-    bool ActionSpellDimensionDoor( Heroes & hero )
+    bool ActionSpellDimensionDoor( Heroes & hero, const int32_t targetIndex )
     {
         Interface::AdventureMap & I = Interface::AdventureMap::Get();
 
@@ -196,7 +196,10 @@ namespace
         const int32_t src = hero.GetIndex();
         assert( Maps::isValidAbsIndex( src ) );
 
-        const int32_t dst = I.GetDimensionDoorDestination( src, Spell::CalculateDimensionDoorDistance(), hero.isShipMaster() );
+        int32_t dst = targetIndex;
+        if ( !Maps::isValidAbsIndex( dst ) ) {
+            dst = I.GetDimensionDoorDestination( src, Spell::CalculateDimensionDoorDistance(), hero.isShipMaster() );
+        }
         if ( !Maps::isValidAbsIndex( dst ) ) {
             return false;
         }
@@ -252,17 +255,25 @@ namespace
         return true;
     }
 
-    bool ActionSpellTownPortal( Heroes & hero )
+    bool ActionSpellTownPortal( Heroes & hero, const int32_t targetIndex )
     {
         assert( !hero.isShipMaster() );
 
-        const int32_t townPositionIndex = Dialog::selectKingdomCastle( hero.GetKingdom(), true, _( "Town Portal" ), _( "Select town to port to." ) );
+        int32_t townPositionIndex = targetIndex;
+        if ( townPositionIndex < 0 ) {
+            townPositionIndex = Dialog::selectKingdomCastle( hero.GetKingdom(), true, _( "Town Portal" ), _( "Select town to port to." ) );
+        }
 
         if ( townPositionIndex == -1 ) {
             return false;
         }
 
-        HeroesTownGate( hero, world.getCastleEntrance( Maps::GetPoint( townPositionIndex ) ) );
+        const Castle * castle = world.getCastleEntrance( Maps::GetPoint( townPositionIndex ) );
+        if ( castle == nullptr || castle->GetHero() != nullptr ) {
+            return false;
+        }
+
+        HeroesTownGate( hero, castle );
 
         return true;
     }
@@ -356,7 +367,7 @@ namespace
     }
 }
 
-bool Heroes::ActionSpellCast( const Spell & spell )
+bool Heroes::ActionSpellCast( const Spell & spell, const int32_t targetIndex )
 {
     assert( spell.isValid() && !spell.isCombat() && CanCastSpell( spell ) );
 
@@ -388,13 +399,13 @@ bool Heroes::ActionSpellCast( const Spell & spell )
         apply = ActionSpellSummonBoat( *this );
         break;
     case Spell::DIMENSIONDOOR:
-        apply = ActionSpellDimensionDoor( *this );
+        apply = ActionSpellDimensionDoor( *this, targetIndex );
         break;
     case Spell::TOWNGATE:
         apply = ActionSpellTownGate( *this );
         break;
     case Spell::TOWNPORTAL:
-        apply = ActionSpellTownPortal( *this );
+        apply = ActionSpellTownPortal( *this, targetIndex );
         break;
     case Spell::VISIONS:
         apply = ActionSpellVisions( *this );

@@ -21,6 +21,7 @@
 #include "game_turn_orders.h"
 
 #include <algorithm>
+#include <cassert>
 #include <utility>
 
 #include "direction.h"
@@ -31,18 +32,26 @@
 #include "settings.h"
 #include "world.h"
 
-HeroMoveOrder * TurnOrders::findHeroMove( const int32_t heroId )
+PlayerOrder * TurnOrders::findHeroMove( const int32_t heroId )
 {
-    auto iter = std::find_if( heroMoves.begin(), heroMoves.end(), [heroId]( const HeroMoveOrder & order ) { return order.heroId == heroId; } );
+    for ( auto iter = orders.rbegin(); iter != orders.rend(); ++iter ) {
+        if ( iter->type == OrderType::MoveHero && iter->heroId == heroId ) {
+            return &( *iter );
+        }
+    }
 
-    return ( iter == heroMoves.end() ? nullptr : &( *iter ) );
+    return nullptr;
 }
 
-const HeroMoveOrder * TurnOrders::findHeroMove( const int32_t heroId ) const
+const PlayerOrder * TurnOrders::findHeroMove( const int32_t heroId ) const
 {
-    auto iter = std::find_if( heroMoves.begin(), heroMoves.end(), [heroId]( const HeroMoveOrder & order ) { return order.heroId == heroId; } );
+    for ( auto iter = orders.crbegin(); iter != orders.crend(); ++iter ) {
+        if ( iter->type == OrderType::MoveHero && iter->heroId == heroId ) {
+            return &( *iter );
+        }
+    }
 
-    return ( iter == heroMoves.end() ? nullptr : &( *iter ) );
+    return nullptr;
 }
 
 bool TurnResolutionResult::isPathBlocked( const int32_t heroId ) const
@@ -77,8 +86,8 @@ bool collectHeroMoveOrder( TurnOrders & orders, const Heroes & hero, const int32
     const MP2::MapObjectType destinationObjectType = world.getTile( destinationIndex ).getMainObjectType();
     const PlayerColor destinationObjectOwner = world.ColorCapturedObject( destinationIndex );
 
-    if ( HeroMoveOrder * order = orders.findHeroMove( hero.GetID() ); order != nullptr ) {
-        order->destinationIndex = destinationIndex;
+    if ( PlayerOrder * order = orders.findHeroMove( hero.GetID() ); order != nullptr ) {
+        order->tileIndex = destinationIndex;
         order->path = std::move( path );
         order->pathShown = true;
         order->destinationObjectType = destinationObjectType;
@@ -86,26 +95,50 @@ bool collectHeroMoveOrder( TurnOrders & orders, const Heroes & hero, const int32
         return true;
     }
 
-    HeroMoveOrder order;
+    PlayerOrder order;
+    order.type = OrderType::MoveHero;
     order.heroId = hero.GetID();
-    order.destinationIndex = destinationIndex;
+    order.tileIndex = destinationIndex;
     order.path = std::move( path );
     order.destinationObjectType = destinationObjectType;
     order.destinationObjectOwner = destinationObjectOwner;
-    orders.heroMoves.push_back( std::move( order ) );
+    orders.orders.push_back( std::move( order ) );
+
+    return true;
+}
+
+bool collectHeroActionOrder( TurnOrders & orders, const Heroes & hero, const OrderType type, const int32_t tileIndex, const int32_t spellId,
+                             const int32_t targetIndex )
+{
+    if ( type == OrderType::MoveHero ) {
+        return false;
+    }
+
+    if ( hero.GetColor() != orders.color || !hero.isActive() ) {
+        return false;
+    }
+
+    PlayerOrder order;
+    order.type = type;
+    order.heroId = hero.GetID();
+    order.tileIndex = ( tileIndex >= 0 ? tileIndex : hero.GetIndex() );
+    order.spellId = spellId;
+    order.targetIndex = targetIndex;
+    orders.orders.push_back( order );
 
     return true;
 }
 
 bool removeHeroMoveOrder( TurnOrders & orders, const int32_t heroId )
 {
-    const auto iter = std::find_if( orders.heroMoves.begin(), orders.heroMoves.end(), [heroId]( const HeroMoveOrder & order ) { return order.heroId == heroId; } );
-    if ( iter == orders.heroMoves.end() ) {
-        return false;
+    for ( auto iter = orders.orders.rbegin(); iter != orders.orders.rend(); ++iter ) {
+        if ( iter->type == OrderType::MoveHero && iter->heroId == heroId ) {
+            orders.orders.erase( std::next( iter ).base() );
+            return true;
+        }
     }
 
-    orders.heroMoves.erase( iter );
-    return true;
+    return false;
 }
 
 bool isSimultaneousTurnMode( const Settings & conf )
@@ -113,8 +146,10 @@ bool isSimultaneousTurnMode( const Settings & conf )
     return conf.IsGameType( Game::TYPE_SIMULTANEOUS ) && conf.IsGameType( Game::TYPE_HOTSEAT );
 }
 
-std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const HeroMoveOrder & order, bool & blocked )
+std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const PlayerOrder & order, bool & blocked )
 {
+    assert( order.type == OrderType::MoveHero );
+
     blocked = false;
 
     std::list<Route::Step> pathToUse;
@@ -123,8 +158,8 @@ std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const HeroMoveOrder &
         return pathToUse;
     }
 
-    const bool destinationChanged = ( world.getTile( order.destinationIndex ).getMainObjectType() != order.destinationObjectType )
-                                    || ( world.ColorCapturedObject( order.destinationIndex ) != order.destinationObjectOwner );
+    const bool destinationChanged = ( world.getTile( order.tileIndex ).getMainObjectType() != order.destinationObjectType )
+                                    || ( world.ColorCapturedObject( order.tileIndex ) != order.destinationObjectOwner );
 
     int32_t currentIndex = hero.GetIndex();
     const bool fromWater = hero.isShipMaster();
@@ -155,7 +190,7 @@ std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const HeroMoveOrder &
                     // A tile occupied by another hero (for example, by player 0's resolved move) blocks the path.
                     stepBlocked = true;
                 }
-                else if ( nextIndex == order.destinationIndex && destinationChanged ) {
+                else if ( nextIndex == order.tileIndex && destinationChanged ) {
                     // The target object/ownership changed (for example, a monster died or a mine was taken).
                     stepBlocked = true;
                 }

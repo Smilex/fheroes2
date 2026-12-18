@@ -574,8 +574,12 @@ public:
     void Action( const int tileIndex );
     void ActionNewPosition( const bool allowMonsterAttack );
 
-    // Returns true if the spell is casted successfully.
-    bool ActionSpellCast( const Spell & spell );
+    // Read-only validation and execution of the Dig for Ultimate Artifact action.
+    bool CanDigArtifact( std::string & errorMessage ) const;
+    void ActionDigArtifact();
+
+    bool ActionSpellCast( const Spell & spell, const int32_t targetIndex = -1 );
+
 
     // Update map in the scout area around the Hero on radar (mini-map).
     void ScoutRadar() const;
