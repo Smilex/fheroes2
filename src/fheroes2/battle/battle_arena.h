@@ -117,6 +117,10 @@ namespace Battle
         {
             _traceObserver = observer;
         }
+        void setCommandProvider( const CommandProvider * provider )
+        {
+            _commandProvider = provider != nullptr ? *provider : CommandProvider{};
+        }
         void setSpectatorMode( const bool enable )
         {
             _isSpectatorMode = enable;
@@ -354,6 +358,7 @@ namespace Battle
 
         Trace * _trace{ nullptr };
         const TraceObserver * _traceObserver{ nullptr };
+        CommandProvider _commandProvider;
         std::unique_ptr<Units> _replayOrderHistory;
         bool _isSpectatorMode{ false };
 

@@ -700,3 +700,27 @@ no source edits before Step 0 map; no commits on master.
   - decoder invalid-frame and partial-frame behavior.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 50 passed,
   0 failed, 0 filtered out.
+
+## Explicit battle command order injection
+
+- Added `Battle::CommandProvider` callback:
+  `bool ( const Arena &, const Unit &, Actions & )`.
+  It is invoked at the exact point in `Arena::UnitTurn()` where AI or human
+  command generation would occur. Returning `true` replaces that unit turn's
+  generated actions with the provided explicit commands; returning `false` falls
+  back to normal AI/UI generation. An empty action group returned as handled is
+  converted to an explicit `SKIP` command.
+- `Battle::Loader` has an optional command-provider parameter and
+  `Arena::setCommandProvider()` wires it into unit turns. Supplied commands flow
+  through the normal RNG-stream update / command application path and are
+  recorded into the battle trace and resolution battle record like any other
+  command.
+- Added `BattleCommandProviderScope` / `activeBattleCommandProvider()` in turn
+  resolution so `Game::BattleLoader()` forwards the active explicit battle
+  command source into battles during resolution.
+- Added `state.battle.command_orders`: injects an explicit `SKIP` command for
+  the first unit turn through a resolution-scoped provider, verifies the
+  recorded battle trace's first entry is that exact command for that unit, and
+  replays the resulting trace from its serialized snapshot.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 51 passed,
+  0 failed, 0 filtered out.

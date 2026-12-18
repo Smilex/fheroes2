@@ -73,6 +73,7 @@ namespace
     const PlayerOrder * activeResolutionOrder = nullptr;
     PlayerColor activeResolutionOrderColor = PlayerColor::NONE;
     const Battle::TraceObserver * activeBattleObserver = nullptr;
+    const Battle::CommandProvider * activeBattleCommandProviderPtr = nullptr;
 
     bool isButtonChoice( const int buttons )
     {
@@ -302,6 +303,22 @@ BattleTraceObserverScope::~BattleTraceObserverScope()
 const Battle::TraceObserver * activeBattleTraceObserver()
 {
     return activeBattleObserver;
+}
+
+BattleCommandProviderScope::BattleCommandProviderScope( const Battle::CommandProvider * provider )
+    : _previousProvider( activeBattleCommandProviderPtr )
+{
+    activeBattleCommandProviderPtr = provider;
+}
+
+BattleCommandProviderScope::~BattleCommandProviderScope()
+{
+    activeBattleCommandProviderPtr = _previousProvider;
+}
+
+const Battle::CommandProvider * activeBattleCommandProvider()
+{
+    return activeBattleCommandProviderPtr;
 }
 
 ResolutionOrderScope::ResolutionOrderScope( const PlayerOrder & order, const PlayerColor color )

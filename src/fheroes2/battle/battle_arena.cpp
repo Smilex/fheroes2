@@ -505,7 +505,12 @@ void Battle::Arena::UnitTurn( const Units & orderHistory )
                 _bridge->SetPassability( *_currentUnit );
             }
 
-            if ( ( _currentUnit->GetCurrentControl() & CONTROL_AI ) || ( _autoCombatColors & _currentUnit->GetCurrentColor() ) ) {
+            if ( _commandProvider && _commandProvider( *this, *_currentUnit, actions ) ) {
+                if ( actions.empty() ) {
+                    actions.emplace_back( Command::SKIP, _currentUnit->GetUID() );
+                }
+            }
+            else if ( ( _currentUnit->GetCurrentControl() & CONTROL_AI ) || ( _autoCombatColors & _currentUnit->GetCurrentColor() ) ) {
                 AI::BattlePlanner::Get().BattleTurn( *this, *_currentUnit, actions );
             }
             else {

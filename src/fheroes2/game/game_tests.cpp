@@ -34,6 +34,8 @@
 
 #include "army.h"
 #include "battle.h"
+#include "battle_arena.h"
+#include "battle_army.h"
 #include "battle_command.h"
 #include "army_troop.h"
 #include "artifact.h"
@@ -2241,6 +2243,84 @@ namespace
         return true;
     }
 
+    bool testBattleCommandOrders( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            return false;
+        }
+
+        const PlayerColor attackerColor = humanColors[0];
+        const PlayerColor defenderColor = humanColors[1];
+        Players::SetPlayerControl( attackerColor, CONTROL_AI );
+        Players::SetPlayerControl( defenderColor, CONTROL_AI );
+
+        Army attacker;
+        attacker.SetColor( attackerColor );
+        attacker.JoinTroop( Monster( Monster::PEASANT ), 25, false );
+        attacker.JoinTroop( Monster( Monster::ARCHER ), 10, false );
+
+        Army defender;
+        defender.SetColor( defenderColor );
+        defender.JoinTroop( Monster( Monster::PEASANT ), 20, false );
+        defender.JoinTroop( Monster( Monster::ARCHER ), 8, false );
+
+        bool providerCalled = false;
+        uint32_t orderedUnitUid = 0;
+
+        Battle::CommandProvider provider = [&]( const Battle::Arena &, const Battle::Unit & unit, Battle::Actions & actions ) {
+            if ( providerCalled ) {
+                return false;
+            }
+
+            providerCalled = true;
+            orderedUnitUid = unit.GetUID();
+            actions.emplace_back( Battle::Command::SKIP, orderedUnitUid );
+            return true;
+        };
+
+        PlayerOrder order;
+        order.type = OrderType::DefaultHeroAction;
+        order.heroId = 1;
+        order.tileIndex = battleTile;
+
+        TurnResolutionResult result;
+        {
+            const ResolutionDecisionScope decisionScope( result, nullptr );
+            const ResolutionOrderScope orderScope( order, attackerColor );
+            const BattleCommandProviderScope providerScope( &provider );
+            const Battle::Result battleResult = Game::BattleLoader( attacker, defender, battleTile );
+            if ( battleResult.attacker == 0 && battleResult.defender == 0 ) {
+                return false;
+            }
+        }
+
+        if ( !providerCalled || result.battles.size() != 1 ) {
+            return false;
+        }
+
+        const ResolvedBattle & battle = result.battles[0];
+        if ( battle.trace.entries.empty() || battle.trace.entries.front().command.GetType() != Battle::CommandType::SKIP
+             || battle.trace.entries.front().currentUnitUid != orderedUnitUid || battle.trace.entries.front().command.empty() ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> bytes = Battle::serializeBattleTrace( battle.trace );
+        Battle::Trace decoded;
+        if ( bytes.empty() || !Battle::deserializeBattleTrace( bytes, decoded ) ) {
+            return false;
+        }
+
+        const Battle::Result replayResult = Battle::Replay( decoded, false );
+        return battle.result.attacker == replayResult.attacker && battle.result.defender == replayResult.defender
+               && battle.result.attackerExperience == replayResult.attackerExperience && battle.result.defenderExperience == replayResult.defenderExperience;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -3426,6 +3506,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.resolution_order", [&mapPath]() { return testBattleResolutionOrder( mapPath ); } },
         { "state.battle.spectator_stream", [&mapPath]() { return testBattleSpectatorStream( mapPath ); } },
         { "state.battle.event_framing", [&mapPath]() { return testBattleEventFraming( mapPath ); } },
+        { "state.battle.command_orders", [&mapPath]() { return testBattleCommandOrders( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },

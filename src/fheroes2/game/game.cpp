@@ -519,7 +519,8 @@ void Game::PlayPickupSound()
 Battle::Result Game::BattleLoader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex )
 {
     Battle::Trace trace;
-    const Battle::Result result = Battle::Loader( attackingArmy, defendingArmy, tileIndex, &trace, activeBattleTraceObserver() );
+    const Battle::Result result = Battle::Loader( attackingArmy, defendingArmy, tileIndex, &trace, activeBattleTraceObserver(),
+                                                  activeBattleCommandProvider() );
     if ( trace.setup.tileIndex >= 0 ) {
         recordResolvedBattle( trace, result );
     }

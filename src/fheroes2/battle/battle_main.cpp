@@ -427,7 +427,8 @@ namespace
     }
 }
 
-Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace, const TraceObserver * observer )
+Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, Trace * trace, const TraceObserver * observer,
+                              const CommandProvider * commandProvider )
 {
     Result result;
 
@@ -549,6 +550,9 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
         }
         if ( observer != nullptr ) {
             arena.setTraceObserver( observer );
+        }
+        if ( commandProvider != nullptr ) {
+            arena.setCommandProvider( commandProvider );
         }
 
         DEBUG_LOG( DBG_BATTLE, DBG_INFO, "attacking army: " << attackingArmy.String() )

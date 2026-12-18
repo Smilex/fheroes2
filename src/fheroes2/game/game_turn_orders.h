@@ -186,6 +186,22 @@ private:
 
 const Battle::TraceObserver * activeBattleTraceObserver();
 
+// Supplies explicit battle command orders during turn resolution.
+class BattleCommandProviderScope final
+{
+public:
+    explicit BattleCommandProviderScope( const Battle::CommandProvider * provider );
+    ~BattleCommandProviderScope();
+
+    BattleCommandProviderScope( const BattleCommandProviderScope & ) = delete;
+    BattleCommandProviderScope & operator=( const BattleCommandProviderScope & ) = delete;
+
+private:
+    const Battle::CommandProvider * _previousProvider{ nullptr };
+};
+
+const Battle::CommandProvider * activeBattleCommandProvider();
+
 class ResolutionOrderScope final
 {
 public:
