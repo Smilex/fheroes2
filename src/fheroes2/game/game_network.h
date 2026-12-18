@@ -22,6 +22,9 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
+
+#include "color.h"
 
 namespace Network
 {
@@ -31,6 +34,14 @@ namespace Network
 
 namespace Game
 {
+    enum class NetworkCheat : uint8_t
+    {
+        ExploreAllFog
+    };
+
+    bool parseNetworkCheat( const std::string & name, NetworkCheat & cheat );
+    bool applyNetworkCheat( NetworkCheat cheat, const std::vector<PlayerColor> & humanColors );
+
     struct NetworkLaunchOptions
     {
         enum class Mode : uint8_t
@@ -47,6 +58,7 @@ namespace Game
         std::string playerName;
         bool spectator{ false };
         bool autoStart{ false };
+        std::vector<NetworkCheat> cheats;
     };
 
     // Parses optional command-line shortcuts that enter host/join flow directly

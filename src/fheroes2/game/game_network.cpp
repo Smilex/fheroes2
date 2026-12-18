@@ -40,6 +40,8 @@
 #include "lobby.h"
 #include "localevent.h"
 #include "maps_fileinfo.h"
+#include "maps_tiles.h"
+#include "maps_tiles_helper.h"
 #include "math_base.h"
 #include "players.h"
 #include "screen.h"
@@ -52,6 +54,7 @@
 #include "ui_text.h"
 #include "ui_tool.h"
 #include "ui_window.h"
+#include "world.h"
 
 namespace
 {
@@ -76,7 +79,8 @@ namespace
                   << "  --network-port <port>       Optional port (default 24567)\n"
                   << "  --network-name <name>       Optional player name\n"
                   << "  --network-spectator         Join as a spectator (join mode only)\n"
-                  << "  --network-auto-start        Start/accept the lobby automatically when ready\n";
+                  << "  --network-auto-start        Start/accept the lobby automatically when ready\n"
+                  << "  --network-cheat <name>      Host-side multiplayer cheat (explore-fog)\n";
     }
 
     bool parsePort( const std::string & text, uint16_t & port )
@@ -95,6 +99,7 @@ namespace
 
     bool findMapForCli( const std::string & query, Maps::FileInfo & foundInfo )
     {
+        const std::string requested = StringLower( query );
         const MapsFileInfoList maps = Maps::getAllMapFileInfos( 2 );
         for ( const Maps::FileInfo & info : maps ) {
             const std::string fileName = System::GetFileName( info.filename );
@@ -104,8 +109,8 @@ namespace
                 fileBase.resize( dotPos );
             }
 
-            if ( fheroes2::compareStringsCaseInsensitively( info.filename, query ) || fheroes2::compareStringsCaseInsensitively( fileName, query )
-                 || fheroes2::compareStringsCaseInsensitively( fileBase, query ) || fheroes2::compareStringsCaseInsensitively( info.name, query ) ) {
+            if ( StringLower( info.filename ) == requested || StringLower( fileName ) == requested || StringLower( fileBase ) == requested
+                 || StringLower( info.name ) == requested ) {
                 foundInfo = info;
                 return true;
             }
@@ -426,6 +431,15 @@ fheroes2::GameMode Game::NetworkMenu()
             }
         }
 
+        if ( useCli ) {
+            for ( const NetworkCheat cheat : launch.cheats ) {
+                if ( !Game::applyNetworkCheat( cheat, humanColors ) ) {
+                    fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Unable to apply the requested cheat." ), Dialog::OK );
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
+            }
+        }
+
         mapId = System::GetFileName( conf.getCurrentMapInfo().filename );
     }
 
@@ -489,6 +503,44 @@ fheroes2::GameMode Game::NetworkMenu()
         networkSessionHolder().clientLobby = std::move( lobby );
     }
     return result;
+}
+
+bool Game::parseNetworkCheat( const std::string & name, NetworkCheat & cheat )
+{
+    const std::string normalized = StringLower( name );
+    if ( normalized == "explore-fog" || normalized == "explore-all-fog" || normalized == "explore_fog" || normalized == "explore_all_fog" ) {
+        cheat = NetworkCheat::ExploreAllFog;
+        return true;
+    }
+    return false;
+}
+
+bool Game::applyNetworkCheat( const NetworkCheat cheat, const std::vector<PlayerColor> & humanColors )
+{
+    switch ( cheat ) {
+    case NetworkCheat::ExploreAllFog: {
+        PlayerColorsSet humanColorMask = 0;
+        for ( const PlayerColor color : humanColors ) {
+            if ( color != PlayerColor::NONE ) {
+                humanColorMask |= color;
+            }
+        }
+        if ( humanColorMask == 0 ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t tilesCount = currentWorld.getSize();
+        for ( int32_t index = 0; index < tilesCount; ++index ) {
+            currentWorld.getTile( index ).ClearFog( humanColorMask );
+        }
+
+        Maps::updateFogDirectionsInArea( { 0, 0 }, { currentWorld.w() - 1, currentWorld.h() - 1 }, humanColorMask );
+        return true;
+    }
+    default:
+        return false;
+    }
 }
 
 bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunchOptions & options )
@@ -577,6 +629,21 @@ bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunch
             continue;
         }
 
+        result = extractValue( i, arg, "--network-cheat", value );
+        if ( result != 0 ) {
+            NetworkCheat cheat = NetworkCheat::ExploreAllFog;
+            if ( result < 0 || !parseNetworkCheat( value, cheat ) ) {
+                std::cerr << "Invalid --network-cheat value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.cheats.push_back( cheat );
+            if ( arg == "--network-cheat" ) {
+                ++i;
+            }
+            continue;
+        }
+
         if ( arg == "--network-spectator" ) {
             parsed.spectator = true;
             continue;
@@ -594,6 +661,12 @@ bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunch
 
     if ( parsed.mode == NetworkLaunchOptions::Mode::Host && parsed.spectator ) {
         std::cerr << "--network-spectator is only valid with --network-join." << std::endl;
+        printNetworkCommandLineUsage();
+        return false;
+    }
+
+    if ( !parsed.cheats.empty() && parsed.mode != NetworkLaunchOptions::Mode::Host ) {
+        std::cerr << "--network-cheat is only valid with --network-host." << std::endl;
         printNetworkCommandLineUsage();
         return false;
     }

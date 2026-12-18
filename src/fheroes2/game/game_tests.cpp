@@ -3246,9 +3246,12 @@ return false;
         (void)mapPath;
 
         Game::NetworkLaunchOptions hostOptions;
-        if ( !parseNetworkCli( { "--network-host", "4_dimensions.fh2m", "--network-port", "25000", "--network-name", "HostA", "--network-auto-start" }, hostOptions )
+        if ( !parseNetworkCli( { "--network-host", "4_dimensions.fh2m", "--network-port", "25000", "--network-name", "HostA", "--network-auto-start", "--network-cheat",
+                                 "explore-fog" },
+                               hostOptions )
              || hostOptions.mode != Game::NetworkLaunchOptions::Mode::Host || hostOptions.mapQuery != "4_dimensions.fh2m" || hostOptions.port != 25000
-             || hostOptions.playerName != "HostA" || hostOptions.spectator || !hostOptions.autoStart ) {
+             || hostOptions.playerName != "HostA" || hostOptions.spectator || !hostOptions.autoStart || hostOptions.cheats.size() != 1
+             || hostOptions.cheats[0] != Game::NetworkCheat::ExploreAllFog ) {
             return false;
         }
 
@@ -3270,10 +3273,104 @@ return false;
         if ( parseNetworkCli( { "--network-host" }, invalid ) || parseNetworkCli( { "--network-host", "map", "--network-port", "0" }, invalid )
              || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-port", "70000" }, invalid )
              || parseNetworkCli( { "--network-host", "map", "--network-spectator" }, invalid )
-             || parseNetworkCli( { "--network-host", "map", "--network-join", "127.0.0.1" }, invalid ) ) {
+             || parseNetworkCli( { "--network-host", "map", "--network-join", "127.0.0.1" }, invalid )
+             || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-cheat", "explore-fog" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-cheat", "unknown" }, invalid ) ) {
             return false;
         }
 
+        return true;
+    }
+
+    bool testNetworkCheats( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.empty() ) {
+            return false;
+        }
+
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+        World & currentWorld = World::Get();
+        bool hadFog = false;
+        for ( const PlayerColor color : humanColors ) {
+            for ( int32_t index = 0; index < static_cast<int32_t>( currentWorld.getSize() ); ++index ) {
+                if ( currentWorld.getTile( index ).isFog( color ) ) {
+                    hadFog = true;
+                    break;
+                }
+            }
+            if ( hadFog ) {
+                break;
+            }
+        }
+        if ( !hadFog ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> cheatedStateBefore = Game::SerializeWorldState();
+        if ( !Game::applyNetworkCheat( Game::NetworkCheat::ExploreAllFog, humanColors ) ) {
+            return false;
+        }
+
+        for ( const PlayerColor color : humanColors ) {
+            for ( int32_t index = 0; index < static_cast<int32_t>( currentWorld.getSize() ); ++index ) {
+                if ( currentWorld.getTile( index ).isFog( color ) || currentWorld.getTile( index ).getFogDirection() != Direction::UNKNOWN ) {
+                    return false;
+                }
+            }
+        }
+
+        const std::vector<uint8_t> cheatedState = Game::SerializeWorldState();
+        if ( cheatedState.empty() || cheatedState == cheatedStateBefore ) {
+            return false;
+        }
+
+        // Verify the cleared fog survives serialization/deserialization and is
+        // propagated by the host's world-state broadcast to connected clients.
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostLobby host( std::move( hostTransport ), "cheat-map", "HostCheat", humanColors );
+        Network::ClientLobby client( std::move( clientTransport ), std::string(), "ClientCheat", std::vector<PlayerColor>() );
+
+        const Network::Endpoint endpoint{ "127.0.0.1", 24683 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() ) {
+            return false;
+        }
+
+        // Snapshot the cheated state first, then restore the pre-cheat fog so
+        // the client must observe the cheat from the host's synchronized snapshot.
+        if ( !host.startGame() || !Game::DeserializeWorldState( cheatedStateBefore ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
+            client.process();
+        }
+        if ( !client.isReadyToStart() || client.localColor() != humanColors[1] ) {
+            return false;
+        }
+
+        for ( const PlayerColor color : humanColors ) {
+            for ( int32_t index = 0; index < static_cast<int32_t>( currentWorld.getSize() ); ++index ) {
+                if ( currentWorld.getTile( index ).isFog( color ) ) {
+                    return false;
+                }
+            }
+        }
+
+        client.shutdown();
+        host.shutdown();
         return true;
     }
 
@@ -4797,6 +4894,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
         { "state.network.cli_options", [&mapPath]() { return testNetworkCommandLineOptions( mapPath ); } },
+        { "state.network.cheats", [&mapPath]() { return testNetworkCheats( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS

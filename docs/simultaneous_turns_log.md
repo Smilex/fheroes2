@@ -1101,3 +1101,33 @@ no source edits before Step 0 map; no commits on master.
   so AI turns do not touch UI rendering when running in headless mode.
 - Verification after the pass: default Make build 57 passed, 0 failed;
   GNS-enabled CMake build 59 passed, 0 failed.
+
+## Multiplayer cheats: explore all fog
+
+- Added an extensible host-side multiplayer cheat entry point:
+  - `Game::NetworkCheat::ExploreAllFog` / `parseNetworkCheat()` /
+    `applyNetworkCheat()`.
+  - The explore-fog cheat clears the fog bits of all human colors from every
+    map tile and rebuilds fog directions across the whole map, then relies on
+    the normal host world-state synchronization so host, players, and
+    spectators all observe the fully revealed map.
+- Added host CLI option `--network-cheat <name>`:
+  - `explore-fog` (aliases `explore-all-fog`, `explore_fog`,
+    `explore_all_fog`),
+  - applied after host map load and before the initial lobby/world-state
+    broadcast, so both sides start with the full map already revealed,
+  - validated as host-only and rejecting unknown cheat names.
+- Added `state.network.cheats` verifying:
+  - all human fog bits and fog directions are cleared across the map,
+  - the cheat changes serialized world state,
+  - the cleared fog is delivered from the host snapshot to a client that was
+    restored to pre-cheat fog beforehand.
+- Fixed CLI map lookup case-insensitive equality: the map matcher previously
+  used a less-than comparator as if it were equality, which could select the
+  wrong map.
+- Interactive validation with host
+  `--network-host 4_dimensions.fh2m --network-cheat explore-fog --network-auto-start`
+  and a CLI join showed the full map revealed on both host and client (radar
+  and map terrain) before testing movement synchronization.
+- Verification: default Make build 58 passed, 0 failed; GNS-enabled CMake build
+  60 passed, 0 failed.
