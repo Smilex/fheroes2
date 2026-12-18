@@ -466,3 +466,24 @@ no source edits before Step 0 map; no commits on master.
   - `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 21 passed, 0 failed.
   - `--test-filter blocked` -> 2 passed, 19 filtered out.
   - Unknown filter -> 0 passed, exit 1.
+
+## Simultaneous turn session extraction + tests
+
+- Extracted the simultaneous window lifecycle from
+  `Interface::AdventureMap::StartGame()` into
+  `RunSimultaneousTurnSession()` (`game_turn_orders.h/.cpp`):
+  - snapshots pre-turn state,
+  - runs each human collection window with `collectOrders` callback,
+  - restores the pre-turn snapshot before the next window and before resolution,
+  - resolves windows in collection/player order, checks game over after each,
+  - reports collected colors and per-window resolution results.
+  - `StartGame()` now supplies UI callbacks (window prep, color/music/dialog,
+    restore/reset UI) and uses the same session function.
+- Added two session tests:
+  - `simultaneous.session_restores_windows`: verifies player 0's unrecorded
+    temporary mutation is discarded before player 1's window, player 1's
+    unrecorded mutation is discarded before resolution, and recorded sleep
+    order survives restore/replay.
+  - `simultaneous.session_blocked_order`: drives both move orders through the
+    session callbacks and verifies fixed resolution order and blocked stop.
+- Verified `./fheroes2 --order-tests maps/7_deserts.fh2m`: 23 passed, 0 failed.

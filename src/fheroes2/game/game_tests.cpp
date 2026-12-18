@@ -847,6 +847,125 @@ namespace
         return true;
     }
 
+    bool testSimultaneousSessionRestoresWindows( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        Heroes * hero0 = findHeroForColor( humanColors[0] );
+        if ( hero0 == nullptr ) {
+            return false;
+        }
+
+        const int32_t hero0Id = hero0->GetID();
+        const bool wasSleeping = hero0->Modes( Heroes::SLEEPER );
+        const uint64_t initialHash = Game::HashWorldState();
+
+        const int32_t player0GoldBefore = currentWorld.GetKingdom( humanColors[0] ).GetFunds().gold;
+        const int32_t player1WoodBefore = currentWorld.GetKingdom( humanColors[1] ).GetFunds().wood;
+
+        bool player0SawInitialState = false;
+        bool player1SawRestoredState = false;
+
+        SimultaneousTurnSessionCallbacks callbacks;
+        callbacks.collectOrders = [&]( const PlayerColor color, TurnOrders & orders, const bool ) -> fheroes2::GameMode {
+            if ( color == humanColors[0] ) {
+                player0SawInitialState = ( Game::HashWorldState() == initialHash );
+
+                Heroes * hero = World::Get().GetHeroes( hero0Id );
+                if ( hero != nullptr ) {
+                    collectHeroActionOrder( orders, *hero, OrderType::ToggleSleep );
+                }
+
+                // Unrecorded temporary mutation must be discarded before player 1's window.
+                World::Get().GetKingdom( color ).AddFundsResource( Funds( Resource::GOLD, 999 ) );
+            }
+            else if ( color == humanColors[1] ) {
+                player1SawRestoredState = ( Game::HashWorldState() == initialHash );
+
+                // Unrecorded temporary mutation must be discarded before resolution.
+                World::Get().GetKingdom( color ).AddFundsResource( Funds( Resource::WOOD, 321 ) );
+            }
+
+            return fheroes2::GameMode::END_TURN;
+        };
+
+        const SimultaneousTurnSessionResult result = RunSimultaneousTurnSession( humanColors, false, false, std::move( callbacks ) );
+
+        const Heroes * heroAfter = currentWorld.GetHeroes( hero0Id );
+        if ( heroAfter == nullptr ) {
+            return false;
+        }
+
+        const bool stateRestored = player0SawInitialState && player1SawRestoredState;
+        const bool ordersResolved = result.mode == fheroes2::GameMode::END_TURN && result.collectedColors.size() == humanColors.size()
+                                    && result.resolutionResults.size() == humanColors.size();
+        const bool sleepToggled = heroAfter->Modes( Heroes::SLEEPER ) != wasSleeping;
+        const bool tempMutationsDiscarded = currentWorld.GetKingdom( humanColors[0] ).GetFunds().gold == player0GoldBefore
+                                            && currentWorld.GetKingdom( humanColors[1] ).GetFunds().wood == player1WoodBefore;
+
+        return stateRestored && ordersResolved && sleepToggled && tempMutationsDiscarded;
+    }
+
+    bool testSimultaneousSessionBlockedOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        if ( runStart < 0 ) {
+            return false;
+        }
+
+        Heroes * hero0 = findHeroForColor( humanColors[0] );
+        Heroes * hero1 = findHeroForColor( humanColors[1] );
+        if ( hero0 == nullptr || hero1 == nullptr ) {
+            return false;
+        }
+
+        const int32_t hero0Id = hero0->GetID();
+        const int32_t hero1Id = hero1->GetID();
+        const int32_t hero1Start = runStart + 4;
+        const int32_t destination = runStart + 2;
+        relocateHeroesToOpenRun( *hero0, *hero1, runStart );
+
+        SimultaneousTurnSessionCallbacks callbacks;
+        callbacks.collectOrders = [&]( const PlayerColor color, TurnOrders & orders, const bool ) -> fheroes2::GameMode {
+            const int32_t heroId = ( color == humanColors[0] ? hero0Id : hero1Id );
+            Heroes * hero = currentWorld.GetHeroes( heroId );
+            if ( hero == nullptr ) {
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+
+            if ( !collectHeroMoveOrder( orders, *hero, destination ) ) {
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+
+            return fheroes2::GameMode::END_TURN;
+        };
+
+        const SimultaneousTurnSessionResult result = RunSimultaneousTurnSession( humanColors, false, false, std::move( callbacks ) );
+        if ( result.mode != fheroes2::GameMode::END_TURN || result.resolutionResults.size() != 2 ) {
+            return false;
+        }
+
+        const Heroes * resolvedHero0 = currentWorld.GetHeroes( hero0Id );
+        const Heroes * resolvedHero1 = currentWorld.GetHeroes( hero1Id );
+        if ( resolvedHero0 == nullptr || resolvedHero1 == nullptr ) {
+            return false;
+        }
+
+        return !result.resolutionResults[0].isPathBlocked( hero0Id ) && resolvedHero0->isActive() && resolvedHero0->GetIndex() == destination
+               && result.resolutionResults[1].isPathBlocked( hero1Id ) && resolvedHero1->isActive() && resolvedHero1->GetIndex() == destination + 1
+               && resolvedHero1->GetIndex() != hero1Start;
+    }
+
     bool testMarketplaceTradeOrder( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -1084,6 +1203,8 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "simultaneous.blocked_occupied_tile", [&mapPath]() { return testBlockedOccupiedTile( mapPath ); } },
         { "simultaneous.blocked_destination_changed", [&mapPath]() { return testBlockedDestinationChanged( mapPath ); } },
         { "simultaneous.scripted_turns", [&mapPath]() { return testScriptedSimultaneousTurns( mapPath ); } },
+        { "simultaneous.session_restores_windows", [&mapPath]() { return testSimultaneousSessionRestoresWindows( mapPath ); } },
+        { "simultaneous.session_blocked_order", [&mapPath]() { return testSimultaneousSessionBlockedOrder( mapPath ); } },
         { "simultaneous.marketplace_trade_order", [&mapPath]() { return testMarketplaceTradeOrder( mapPath ); } },
         { "simultaneous.castle_army_state_order", [&mapPath]() { return testCastleArmyStateOrder( mapPath ); } },
         { "simultaneous.hero_army_state_order", [&mapPath]() { return testHeroArmyStateOrder( mapPath ); } },

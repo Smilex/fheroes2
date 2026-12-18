@@ -31,6 +31,8 @@
 #include "dialog.h"
 #include "direction.h"
 #include "game.h"
+#include "game_io.h"
+#include "game_over.h"
 #include "heroes.h"
 #include "kingdom.h"
 #include "maps.h"
@@ -624,4 +626,100 @@ bool deserializeTurnOrders( const std::vector<uint8_t> & buffer, TurnOrders & or
     stream >> orders;
 
     return !stream.fail();
+}
+
+SimultaneousTurnSessionResult RunSimultaneousTurnSession( const std::vector<PlayerColor> & humanColors, const bool isLoadedFromSave, const bool interactiveResolution,
+                                                          SimultaneousTurnSessionCallbacks callbacks )
+{
+    SimultaneousTurnSessionResult sessionResult;
+
+    if ( humanColors.empty() ) {
+        return sessionResult;
+    }
+
+    const std::vector<uint8_t> preOrderState = Game::SerializeWorldState();
+
+    struct HumanWindow
+    {
+        TurnOrders orders;
+    };
+
+    std::vector<HumanWindow> windows;
+
+    const auto restorePreOrderState = [&]() -> bool {
+        setActiveOrderCollection( nullptr );
+
+        if ( preOrderState.empty() || !Game::DeserializeWorldState( preOrderState ) ) {
+            return false;
+        }
+
+        if ( callbacks.afterStateRestore ) {
+            callbacks.afterStateRestore();
+        }
+
+        return true;
+    };
+
+    fheroes2::GameMode mode = fheroes2::GameMode::END_TURN;
+
+    for ( const PlayerColor playerColor : humanColors ) {
+        if ( !windows.empty() && !restorePreOrderState() ) {
+            sessionResult.mode = fheroes2::GameMode::MAIN_MENU;
+            return sessionResult;
+        }
+
+        if ( !World::Get().GetKingdom( playerColor ).isPlay() ) {
+            continue;
+        }
+
+        HumanWindow window;
+        window.orders.color = playerColor;
+
+        setActiveOrderCollection( &window.orders );
+        mode = callbacks.collectOrders( playerColor, window.orders, isLoadedFromSave && windows.empty() );
+        setActiveOrderCollection( nullptr );
+
+        if ( mode != fheroes2::GameMode::END_TURN ) {
+            break;
+        }
+
+        sessionResult.collectedColors.push_back( playerColor );
+        windows.push_back( std::move( window ) );
+    }
+
+    if ( mode == fheroes2::GameMode::END_TURN ) {
+        if ( !restorePreOrderState() ) {
+            sessionResult.mode = fheroes2::GameMode::MAIN_MENU;
+            return sessionResult;
+        }
+
+        for ( HumanWindow & window : windows ) {
+            if ( window.orders.empty() ) {
+                sessionResult.resolutionResults.emplace_back();
+                continue;
+            }
+
+            if ( callbacks.beforeResolve ) {
+                callbacks.beforeResolve( window.orders.color );
+            }
+
+            TurnResolutionResult resolutionResult;
+            mode = Game::ResolveTurnOrders( window.orders, resolutionResult, interactiveResolution );
+            sessionResult.resolutionResults.push_back( std::move( resolutionResult ) );
+
+            if ( mode == fheroes2::GameMode::CANCEL ) {
+                mode = GameOver::Result::Get().checkGameOver();
+                if ( mode == fheroes2::GameMode::CANCEL ) {
+                    mode = fheroes2::GameMode::END_TURN;
+                }
+            }
+
+            if ( mode != fheroes2::GameMode::END_TURN ) {
+                break;
+            }
+        }
+    }
+
+    sessionResult.mode = mode;
+    return sessionResult;
 }

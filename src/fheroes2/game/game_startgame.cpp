@@ -984,11 +984,6 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
         res = fheroes2::GameMode::END_TURN;
 
         if ( isSimultaneousGame ) {
-            struct HumanWindow
-            {
-                TurnOrders orders;
-            };
-
             // Perform all start-of-day human state updates before either order window so
             // both players collect orders against the same pre-turn World state.
             for ( const Player * player : sortedPlayers ) {
@@ -1011,8 +1006,6 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 Game::AutoSave();
             }
 
-            const std::vector<uint8_t> preOrderState = Game::SerializeWorldState();
-
             std::vector<PlayerColor> simultaneousHumanColors;
             for ( const Player * player : sortedPlayers ) {
                 if ( player != nullptr && player->GetControl() == CONTROL_HUMAN ) {
@@ -1020,36 +1013,8 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 }
             }
 
-            const auto restorePreOrderState = [&]() {
-                setActiveOrderCollection( nullptr );
-
-                if ( preOrderState.empty() ) {
-                    return;
-                }
-
-                Game::DeserializeWorldState( preOrderState );
-
-                if ( isHotSeatGame ) {
-                    _iconsPanel.hideIcons( ICON_ANY );
-                    _statusPanel.Reset();
-                    reset();
-                }
-            };
-
-            std::vector<HumanWindow> humanWindows;
-
-            for ( const PlayerColor playerColor : simultaneousHumanColors ) {
-                if ( !humanWindows.empty() ) {
-                    // Discard temporary preview mutations from the previous player's window so both
-                    // players collect orders against the same pre-turn World state.
-                    restorePreOrderState();
-                }
-
-                Kingdom & kingdom = world.GetKingdom( playerColor );
-                if ( !kingdom.isPlay() ) {
-                    continue;
-                }
-
+            SimultaneousTurnSessionCallbacks callbacks;
+            callbacks.collectOrders = [&]( const PlayerColor playerColor, TurnOrders & orders, const bool firstLoadedSave ) -> fheroes2::GameMode {
                 AudioManager::ResetAudio();
 
                 conf.SetCurrentColor( playerColor );
@@ -1086,47 +1051,26 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 _iconsPanel.showIcons( ICON_ANY );
                 _iconsPanel.setRedraw();
 
-                HumanWindow window;
-                window.orders.color = playerColor;
+                return HumanTurn( firstLoadedSave, orders, true );
+            };
 
-                res = HumanTurn( isLoadedFromSave && humanWindows.empty(), window.orders, true );
-                if ( res != fheroes2::GameMode::END_TURN ) {
-                    break;
+            callbacks.beforeResolve = [&]( const PlayerColor playerColor ) { conf.SetCurrentColor( playerColor ); };
+            callbacks.afterStateRestore = [&]() {
+                if ( isHotSeatGame ) {
+                    _iconsPanel.hideIcons( ICON_ANY );
+                    _statusPanel.Reset();
+                    reset();
                 }
+            };
 
-                humanWindows.push_back( std::move( window ) );
-            }
+            const SimultaneousTurnSessionResult sessionResult = RunSimultaneousTurnSession( simultaneousHumanColors, isLoadedFromSave, true, std::move( callbacks ) );
+            res = sessionResult.mode;
 
-            // Resolve in fixed player-index order: first human window (player 0), then second (player 1).
             if ( res == fheroes2::GameMode::END_TURN ) {
-                // Discard temporary dialog preview changes from the last collection window.
-                restorePreOrderState();
-
                 sortedPlayers = conf.GetPlayers().getVector();
                 std::sort( sortedPlayers.begin(), sortedPlayers.end(), SortPlayers );
-
-                for ( HumanWindow & window : humanWindows ) {
-                    if ( !window.orders.empty() ) {
-                        conf.SetCurrentColor( window.orders.color );
-
-                        TurnResolutionResult resolutionResult;
-                        res = Game::ResolveTurnOrders( window.orders, resolutionResult, true );
-
-                        if ( res == fheroes2::GameMode::CANCEL ) {
-                            res = gameResult.checkGameOver();
-                            if ( res == fheroes2::GameMode::CANCEL ) {
-                                res = fheroes2::GameMode::END_TURN;
-                            }
-                        }
-
-                        if ( res != fheroes2::GameMode::END_TURN ) {
-                            break;
-                        }
-                    }
-                }
             }
-
-            if ( res != fheroes2::GameMode::END_TURN ) {
+            else {
                 conf.SetCurrentColor( PlayerColor::NONE );
                 break;
             }

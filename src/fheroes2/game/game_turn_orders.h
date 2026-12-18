@@ -23,10 +23,12 @@
 #include <cstddef>
 #include <optional>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <vector>
 
 #include "color.h"
+#include "game_mode.h"
 #include "mp2.h"
 #include "route.h"
 
@@ -176,6 +178,30 @@ bool collectHeroActionOrder( TurnOrders & orders, const Heroes & hero, const Ord
 bool removeHeroMoveOrder( TurnOrders & orders, const int32_t heroId );
 
 bool isSimultaneousTurnMode( const Settings & conf );
+
+struct SimultaneousTurnSessionCallbacks
+{
+    // Collects one human player's orders. Returning anything other than
+    // GameMode::END_TURN stops the session.
+    std::function<fheroes2::GameMode( PlayerColor, TurnOrders &, bool isFirstLoadedSave )> collectOrders;
+    // Optional hook immediately before a player's orders are resolved.
+    std::function<void( PlayerColor )> beforeResolve;
+    // Optional UI reset hook invoked after restoring the pre-turn snapshot.
+    std::function<void()> afterStateRestore;
+};
+
+struct SimultaneousTurnSessionResult
+{
+    fheroes2::GameMode mode{ fheroes2::GameMode::END_TURN };
+    std::vector<PlayerColor> collectedColors;
+    std::vector<TurnResolutionResult> resolutionResults;
+};
+
+// Owns the simultaneous turn window snapshot/restore/resolution lifecycle.
+// Gameplay callbacks do not need the UI, so tests can drive this exact path
+// headlessly.
+SimultaneousTurnSessionResult RunSimultaneousTurnSession( const std::vector<PlayerColor> & humanColors, const bool isLoadedFromSave, const bool interactiveResolution,
+                                                          SimultaneousTurnSessionCallbacks callbacks );
 
 // Validates a planned hero move against the current World state. Returns the
 // usable path prefix (possibly truncated when blocked); sets 'blocked' to true
