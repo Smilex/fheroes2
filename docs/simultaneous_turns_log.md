@@ -866,3 +866,22 @@ no source edits before Step 0 map; no commits on master.
     observer to the client.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 55 passed,
   0 failed, 0 filtered out.
+
+## End-to-end host/client game flow over GameNetworkingSockets
+
+- Added guarded `state.network.gns_game_flow` test exercising the complete
+  host-authoritative network coordinator over real GameNetworkingSockets
+  loopback networking:
+  - GNS listen/connect handshake,
+  - host/client lobby join and map-id check,
+  - world-state snapshot synchronization,
+  - local host + remote client `TurnOrders` submission,
+  - two-player turn resolution with `ResolutionResult` delivery and world-state
+    resync,
+  - live `BattleEvent` setup/entry/result streaming from host battle observer to
+    client.
+- Local validation against GNS 1.6.0 static build:
+  - CMake `-DENABLE_NETWORKING=ON` build succeeded,
+  - `state.network.gns_game_flow`: PASS,
+  - full GNS-enabled suite: 57 passed, 0 failed.
+- Default Make build without GNS remains 55 passed, 0 failed.

@@ -2996,6 +2996,143 @@ return false;
         host->shutdown();
         return hostReceived && clientReceived && hostDisconnected;
     }
+
+    bool testNetworkGnsGameFlow( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        auto hostTransport = Network::createGameNetworkingSocketsTransport();
+        auto clientTransport = Network::createGameNetworkingSocketsTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "gns-map", humanColors );
+        Network::ClientGameSession client( *clientTransport, "gns-map", "Alice", humanColors );
+
+        const Network::Endpoint endpoint{ "127.0.0.1", 24568 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+
+        const auto pump = [&]( const std::function<bool()> & condition, const int maxIterations = 400 ) {
+            for ( int i = 0; i < maxIterations; ++i ) {
+                host.process();
+                client.process();
+                if ( condition() ) {
+                    return true;
+                }
+                std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+            }
+            return false;
+        };
+
+        if ( !pump( [&]() { return host.allPlayersJoined() && client.isJoined(); } ) || !host.syncWorldState()
+             || !pump( [&]() { return client.worldStateUpdates() >= 1; } ) ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        Heroes * hostHero = findHeroForColor( humanColors[0] );
+        Heroes * clientHero = findHeroForColor( humanColors[1] );
+        if ( hostHero == nullptr || clientHero == nullptr ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        TurnOrders hostOrders;
+        hostOrders.color = humanColors[0];
+        if ( !collectHeroActionOrder( hostOrders, *hostHero, OrderType::ToggleSleep ) ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        TurnOrders clientOrders;
+        clientOrders.color = humanColors[1];
+        if ( !collectHeroActionOrder( clientOrders, *clientHero, OrderType::ToggleSleep ) ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        host.beginTurn();
+        if ( !host.submitLocalOrders( hostOrders ) || !client.submitOrders( clientOrders )
+             || !pump( [&]() { return host.allOrdersReady(); } ) ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> hostResults;
+        if ( !host.resolveTurn( hostResults, false ) || hostResults.size() != 2 ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> clientResults;
+        if ( !pump( [&]() {
+                 const std::vector<TurnResolutionResult> received = client.takeResolutionResults();
+                 clientResults.insert( clientResults.end(), received.begin(), received.end() );
+                 return clientResults.size() >= 2 && client.worldStateUpdates() >= 2;
+             } ) ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        Players::SetPlayerControl( humanColors[0], CONTROL_AI );
+        Players::SetPlayerControl( humanColors[1], CONTROL_AI );
+
+        Army attacker;
+        attacker.SetColor( humanColors[0] );
+        attacker.JoinTroop( Monster( Monster::PEASANT ), 20, false );
+        attacker.JoinTroop( Monster( Monster::ARCHER ), 8, false );
+
+        Army defender;
+        defender.SetColor( humanColors[1] );
+        defender.JoinTroop( Monster( Monster::PEASANT ), 15, false );
+        defender.JoinTroop( Monster( Monster::ARCHER ), 5, false );
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        Battle::Result battleResult;
+        {
+            const BattleTraceObserverScope observerScope( &host.battleObserver() );
+            battleResult = Game::BattleLoader( attacker, defender, battleTile );
+        }
+        if ( battleResult.attacker == 0 && battleResult.defender == 0 ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        std::vector<Battle::TraceEvent> clientBattleEvents;
+        if ( !pump( [&]() {
+                 const std::vector<Battle::TraceEvent> received = client.takeBattleEvents();
+                 clientBattleEvents.insert( clientBattleEvents.end(), received.begin(), received.end() );
+                 return clientBattleEvents.size() >= 3 && clientBattleEvents.back().type == Battle::TraceEventType::Result;
+             } ) ) {
+            host.shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return clientBattleEvents.front().type == Battle::TraceEventType::Setup && clientBattleEvents.front().battleSeed != 0;
+    }
 #endif
 
     bool testNetworkGameFlow( const std::string & mapPath )
@@ -4368,6 +4505,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },
+        { "state.network.gns_game_flow", [&mapPath]() { return testNetworkGnsGameFlow( mapPath ); } },
 #endif
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
