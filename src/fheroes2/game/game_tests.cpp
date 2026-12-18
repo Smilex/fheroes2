@@ -58,11 +58,13 @@
 #include "monster.h"
 #include "mp2.h"
 #include "players.h"
+#include "protocol.h"
 #include "puzzle.h"
 #include "rand.h"
 #include "resource.h"
 #include "route.h"
 #include "serialize.h"
+#include "session.h"
 #include "settings.h"
 #include "skill.h"
 #include "spell.h"
@@ -2430,6 +2432,249 @@ namespace
         return true;
     }
 
+    bool networkPayloadIsReject( const std::vector<uint8_t> & payload, const std::string & expectedReason )
+    {
+        Network::ProtocolMessage message;
+        if ( !Network::deserializeProtocolMessage( payload, message ) || message.type != Network::MessageType::Reject ) {
+            return false;
+        }
+
+        Network::RejectMessage reject;
+        return Network::deserializeReject( message.payload, reject ) && reject.reason == expectedReason;
+    }
+
+    bool testNetworkProtocolSession( const std::string & mapPath )
+    {
+        (void)mapPath;
+
+        // Protocol envelope round-trip and malformed input guards.
+        Network::ProtocolMessage message;
+        message.type = Network::MessageType::TurnOrders;
+        message.sequence = 7;
+        message.payload = { 1, 2, 3 };
+
+        const std::vector<uint8_t> encoded = Network::serializeProtocolMessage( message );
+        Network::ProtocolMessage decoded;
+        if ( encoded.empty() || !Network::deserializeProtocolMessage( encoded, decoded ) || decoded.type != message.type
+             || decoded.sequence != message.sequence || decoded.payload != message.payload ) {
+return false;
+        }
+
+        if ( Network::deserializeProtocolMessage( {}, decoded ) ) {
+return false;
+        }
+
+        std::vector<uint8_t> invalid = encoded;
+        invalid[0] = static_cast<uint8_t>( invalid[0] + 1 );
+        if ( Network::deserializeProtocolMessage( invalid, decoded ) ) {
+return false;
+        }
+
+        invalid = encoded;
+        invalid[5] = static_cast<uint8_t>( invalid[5] + 1 );
+        if ( Network::deserializeProtocolMessage( invalid, decoded ) ) {
+return false;
+        }
+
+        invalid = encoded;
+        invalid[6] = 0xFF;
+        if ( Network::deserializeProtocolMessage( invalid, decoded ) ) {
+return false;
+        }
+
+        invalid = encoded;
+        invalid.pop_back();
+        if ( Network::deserializeProtocolMessage( invalid, decoded ) ) {
+return false;
+        }
+
+        invalid = encoded;
+        invalid.push_back( 0 );
+        if ( Network::deserializeProtocolMessage( invalid, decoded ) ) {
+return false;
+        }
+
+        invalid = encoded;
+        invalid[11] = 0x7F;
+        invalid[12] = 0xFF;
+        invalid[13] = 0xFF;
+        invalid[14] = 0xFF;
+        if ( Network::deserializeProtocolMessage( invalid, decoded ) ) {
+return false;
+        }
+
+        Network::HelloMessage hello;
+        hello.mapId = "map-A";
+        hello.playerName = "Alice";
+        Network::HelloMessage helloOut;
+        if ( !Network::deserializeHello( Network::serializeHello( hello ), helloOut ) || helloOut.mapId != hello.mapId || helloOut.playerName != hello.playerName ) {
+return false;
+        }
+
+        Network::WelcomeMessage welcome;
+        welcome.mapId = "map-A";
+        welcome.playerSlot = 3;
+        Network::WelcomeMessage welcomeOut;
+        if ( !Network::deserializeWelcome( Network::serializeWelcome( welcome ), welcomeOut ) || welcomeOut.mapId != welcome.mapId
+             || welcomeOut.playerSlot != welcome.playerSlot ) {
+return false;
+        }
+
+        Network::RejectMessage reject;
+        reject.reason = "map mismatch";
+        Network::RejectMessage rejectOut;
+        if ( !Network::deserializeReject( Network::serializeReject( reject ), rejectOut ) || rejectOut.reason != reject.reason ) {
+return false;
+        }
+
+        // Session handshake, authority checks and messaging over loopback.
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        auto badTransport = network.createTransport();
+        auto rawTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport || !badTransport || !rawTransport ) {
+return false;
+        }
+
+        Network::HostSession host( *hostTransport, "map-A" );
+        Network::ClientSession client( *clientTransport, "map-A", "Alice" );
+        Network::ClientSession badClient( *badTransport, "map-B", "Bob" );
+
+        const Network::Endpoint endpoint{ "127.0.0.1", 23456 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) || client.connect( endpoint ) ) {
+return false;
+        }
+        if ( !badClient.connect( endpoint ) ) {
+return false;
+        }
+
+        host.process();
+        client.process();
+        badClient.process();
+        host.process();
+        client.process();
+        badClient.process();
+
+        if ( !host.isJoined( 1 ) || host.isJoined( 2 ) || host.joinedPeers() != std::vector<Network::PeerId>{ 1 } || !client.isJoined() || client.isRejected()
+             || client.hostPeer() != 1 || client.playerSlot() != 0 || !badClient.isRejected() || badClient.isJoined() ) {
+return false;
+        }
+
+        const std::vector<Network::SessionEvent> hostHandshakeEvents = host.takeEvents();
+        bool sawHostJoined = false;
+        bool sawHostRejected = false;
+        for ( const Network::SessionEvent & event : hostHandshakeEvents ) {
+            if ( event.type == Network::SessionEventType::Joined && event.peer == 1 && event.text == "Alice" && event.playerSlot == 0 ) {
+                sawHostJoined = true;
+            }
+            if ( event.type == Network::SessionEventType::Rejected && event.peer == 2 && event.text == "map mismatch" ) {
+                sawHostRejected = true;
+            }
+        }
+        if ( !sawHostJoined || !sawHostRejected ) {
+return false;
+        }
+
+        const std::vector<Network::SessionEvent> clientHandshakeEvents = client.takeEvents();
+        if ( clientHandshakeEvents.size() != 2 || clientHandshakeEvents[0].type != Network::SessionEventType::Connected
+             || clientHandshakeEvents[1].type != Network::SessionEventType::Joined || clientHandshakeEvents[1].playerSlot != 0 ) {
+return false;
+        }
+
+        const std::vector<Network::SessionEvent> badEvents = badClient.takeEvents();
+        bool sawBadRejected = false;
+        for ( const Network::SessionEvent & event : badEvents ) {
+            if ( event.type == Network::SessionEventType::Rejected && event.text == "map mismatch" ) {
+                sawBadRejected = true;
+            }
+        }
+        if ( !sawBadRejected ) {
+return false;
+        }
+
+        if ( client.send( Network::MessageType::TurnOrders, { 9, 8 }, Network::Channel::Orders ) == false ) {
+return false;
+        }
+
+        host.process();
+        const std::vector<Network::SessionEvent> hostMessages = host.takeEvents();
+        if ( hostMessages.size() != 1 || hostMessages[0].type != Network::SessionEventType::MessageReceived || hostMessages[0].peer != 1
+             || hostMessages[0].message.type != Network::MessageType::TurnOrders || hostMessages[0].message.sequence != 2
+             || hostMessages[0].message.payload != std::vector<uint8_t>{ 9, 8 } ) {
+return false;
+        }
+
+        if ( !host.send( 1, Network::MessageType::ResolutionResult, { 7, 6 }, Network::Channel::Orders ) ) {
+return false;
+        }
+
+        client.process();
+        const std::vector<Network::SessionEvent> clientMessages = client.takeEvents();
+        if ( clientMessages.size() != 1 || clientMessages[0].type != Network::SessionEventType::MessageReceived || clientMessages[0].peer != 1
+             || clientMessages[0].message.type != Network::MessageType::ResolutionResult || clientMessages[0].message.sequence != 3
+             || clientMessages[0].message.payload != std::vector<uint8_t>{ 7, 6 } ) {
+return false;
+        }
+
+        if ( client.send( Network::MessageType::Ping, {} ) == false ) {
+return false;
+        }
+        host.process();
+        host.takeEvents();
+
+        if ( !host.broadcast( Network::MessageType::SpectatorSubscribe, { 5 }, Network::Channel::Spectator ) ) {
+return false;
+        }
+        client.process();
+        const std::vector<Network::SessionEvent> clientBroadcast = client.takeEvents();
+        if ( clientBroadcast.size() != 1 || clientBroadcast[0].type != Network::SessionEventType::MessageReceived
+             || clientBroadcast[0].message.type != Network::MessageType::SpectatorSubscribe || clientBroadcast[0].message.payload != std::vector<uint8_t>{ 5 } ) {
+return false;
+        }
+
+        if ( !rawTransport->connect( endpoint ) ) {
+return false;
+        }
+        host.process();
+        host.takeEvents();
+
+        if ( !rawTransport->send( 1, Network::Channel::Control, Network::SendMode::ReliableOrdered, { 1, 2, 3 } ) ) {
+return false;
+        }
+        host.process();
+        const std::vector<Network::SessionEvent> hostMalformed = host.takeEvents();
+        if ( hostMalformed.size() != 1 || hostMalformed[0].type != Network::SessionEventType::Rejected || hostMalformed[0].peer != 3
+             || hostMalformed[0].text != "malformed message" ) {
+return false;
+        }
+
+        const std::vector<Network::Event> rawEvents = rawTransport->takeEvents();
+        bool sawRejectFrame = false;
+        for ( const Network::Event & event : rawEvents ) {
+            if ( event.type == Network::Event::Type::MessageReceived ) {
+                Network::ProtocolMessage rawMessage;
+                if ( networkPayloadIsReject( event.message.payload, "malformed message" ) ) {
+                    sawRejectFrame = true;
+                }
+            }
+        }
+        if ( !sawRejectFrame ) {
+return false;
+        }
+
+        client.shutdown();
+        host.process();
+        const std::vector<Network::SessionEvent> hostDisconnected = host.takeEvents();
+        if ( hostDisconnected.size() != 1 || hostDisconnected[0].type != Network::SessionEventType::Disconnected || hostDisconnected[0].peer != 1
+             || !host.joinedPeers().empty() || host.send( 1, Network::MessageType::Ping, {} ) ) {
+return false;
+        }
+
+        host.shutdown();
+        return true;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -3617,6 +3862,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.event_framing", [&mapPath]() { return testBattleEventFraming( mapPath ); } },
         { "state.battle.command_orders", [&mapPath]() { return testBattleCommandOrders( mapPath ); } },
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
+        { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },

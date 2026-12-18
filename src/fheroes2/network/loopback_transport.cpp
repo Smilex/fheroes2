@@ -199,6 +199,7 @@ namespace Network
 
             const LoopbackConnection & connection = *connectionIter->second;
             LoopbackTransport * other = ( connection.first == this ) ? connection.second : connection.first;
+            const PeerId ownPeerId = ( connection.first == this ) ? connection.firstPeerId : connection.secondPeerId;
             const PeerId otherPeerId = ( connection.first == this ) ? connection.secondPeerId : connection.firstPeerId;
 
             if ( other != nullptr ) {
@@ -206,8 +207,7 @@ namespace Network
                 other->_events.push_back( Event{ Event::Type::Disconnected, otherPeerId, Message{}, 0 } );
             }
 
-            _peers.erase( connection.firstPeerId );
-            _peers.erase( connection.secondPeerId );
+            _peers.erase( ownPeerId );
             _impl->connections.erase( connectionIter );
         }
 
@@ -261,6 +261,7 @@ namespace Network
 
                 const LoopbackConnection & connection = *connectionIter->second;
                 LoopbackTransport * other = ( connection.first == this ) ? connection.second : connection.first;
+                const PeerId ownPeerId = ( connection.first == this ) ? connection.firstPeerId : connection.secondPeerId;
                 const PeerId otherPeerId = ( connection.first == this ) ? connection.secondPeerId : connection.firstPeerId;
 
                 if ( other != nullptr && other != this ) {
@@ -268,8 +269,7 @@ namespace Network
                     other->_events.push_back( Event{ Event::Type::Disconnected, otherPeerId, Message{}, 0 } );
                 }
 
-                _peers.erase( connection.firstPeerId );
-                _peers.erase( connection.secondPeerId );
+                _peers.erase( ownPeerId );
                 _impl->connections.erase( connectionIter );
             }
         }

@@ -1,0 +1,133 @@
+/***************************************************************************
+ *   fheroes2: https://github.com/ihhub/fheroes2                           *
+ *   Copyright (C) 2026                                                    *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "protocol.h"
+#include "transport.h"
+
+namespace Network
+{
+    enum class SessionEventType : uint8_t
+    {
+        Connected,
+        Joined,
+        Rejected,
+        MessageReceived,
+        Disconnected
+    };
+
+    struct SessionEvent
+    {
+        SessionEventType type{ SessionEventType::Connected };
+        PeerId peer{ INVALID_PEER_ID };
+        ProtocolMessage message;
+        std::string text;
+        uint32_t playerSlot{ 0 };
+        int reason{ 0 };
+    };
+
+    // Host-authoritative session handshake and message envelope layer.
+    class HostSession final
+    {
+    public:
+        HostSession( Transport & transport, std::string mapId );
+        ~HostSession();
+
+        HostSession( const HostSession & ) = delete;
+        HostSession & operator=( const HostSession & ) = delete;
+
+        bool start( const Endpoint & endpoint );
+        void shutdown();
+        void process();
+
+        bool send( PeerId peer, MessageType type, const std::vector<uint8_t> & payload, Channel channel = Channel::Control,
+                   SendMode mode = SendMode::ReliableOrdered );
+        bool broadcast( MessageType type, const std::vector<uint8_t> & payload, Channel channel = Channel::Control,
+                        SendMode mode = SendMode::ReliableOrdered, PeerId exceptPeer = INVALID_PEER_ID );
+
+        bool isJoined( PeerId peer ) const;
+        std::vector<PeerId> joinedPeers() const;
+        std::vector<SessionEvent> takeEvents();
+
+    private:
+        struct PeerState
+        {
+            bool joined{ false };
+            std::string playerName;
+            uint32_t slot{ 0 };
+        };
+
+        bool sendEnvelope( PeerId peer, MessageType type, const std::vector<uint8_t> & payload, Channel channel, SendMode mode );
+        void rejectPeer( PeerId peer, const std::string & reason );
+        void handlePeerMessage( PeerId peer, const Message & message );
+
+        Transport & _transport;
+        std::string _mapId;
+        std::map<PeerId, PeerState> _peerStates;
+        std::vector<SessionEvent> _events;
+        uint32_t _nextSequence{ 1 };
+        uint32_t _nextSlot{ 0 };
+        bool _started{ false };
+    };
+
+    class ClientSession final
+    {
+    public:
+        ClientSession( Transport & transport, std::string mapId, std::string playerName );
+        ~ClientSession();
+
+        ClientSession( const ClientSession & ) = delete;
+        ClientSession & operator=( const ClientSession & ) = delete;
+
+        bool connect( const Endpoint & endpoint );
+        void shutdown();
+        void process();
+
+        bool send( MessageType type, const std::vector<uint8_t> & payload, Channel channel = Channel::Control,
+                   SendMode mode = SendMode::ReliableOrdered );
+
+        bool isJoined() const;
+        bool isRejected() const;
+        PeerId hostPeer() const;
+        uint32_t playerSlot() const;
+        std::vector<SessionEvent> takeEvents();
+
+    private:
+        bool sendEnvelope( PeerId peer, MessageType type, const std::vector<uint8_t> & payload, Channel channel, SendMode mode );
+        void failHandshake( const std::string & reason );
+
+        Transport & _transport;
+        std::string _mapId;
+        std::string _playerName;
+        std::vector<SessionEvent> _events;
+        PeerId _hostPeer{ INVALID_PEER_ID };
+        uint32_t _nextSequence{ 1 };
+        uint32_t _playerSlot{ 0 };
+        bool _joined{ false };
+        bool _rejected{ false };
+        bool _connecting{ false };
+    };
+}

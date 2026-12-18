@@ -749,3 +749,31 @@ no source edits before Step 0 map; no commits on master.
   peer sends, disconnect events, shutdown events and peer lists.
 - Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 52 passed,
   0 failed, 0 filtered out.
+
+## Versioned network protocol and session handshake
+
+- Added `network/protocol.h/.cpp`:
+  - protocol magic/version, payload size limit, bounded string lengths,
+  - `MessageType` (`Hello`, `Welcome`, `Reject`, `TurnOrders`,
+    `ResolutionResult`, `BattleEvent`, `SpectatorSubscribe`, `Ping`, `Pong`),
+  - `ProtocolMessage` envelope with strict magic/version/type/length/trailing
+    validation,
+  - handshake payload codecs `HelloMessage`, `WelcomeMessage`,
+    `RejectMessage`.
+- Added `network/session.h/.cpp` over `Network::Transport`:
+  - `HostSession`: listen, authenticate peers with map-id handshake, assign
+    player slots, reject malformed/mismatched peers, broadcast authorized
+    messages, track joined peers.
+  - `ClientSession`: connect, send `Hello`, validate `Welcome`/`Reject`,
+    expose handshake/app events and joined state.
+  - monotonic per-session message sequence numbers,
+  - malformed envelope handling for both handshaking and joined peers.
+- Fixed loopback connection cleanup to erase only each endpoint's own local
+  peer ID (previously a disconnect could erase another peer's ID when local
+  peer IDs overlapped across endpoints).
+- Added `state.network.protocol_session` covering envelope round-trip and
+  malformed frames, handshake payload codecs, map mismatch rejection, joined
+  peer slots, sequenced app messages, broadcasts, malformed raw frames from
+  unauthenticated peers, disconnect handling, and post-disconnect send refusal.
+- Verification: `./fheroes2 --order-tests maps/7_deserts.fh2m` -> 53 passed,
+  0 failed, 0 filtered out.

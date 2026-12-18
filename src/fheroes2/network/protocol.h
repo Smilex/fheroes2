@@ -1,0 +1,82 @@
+/***************************************************************************
+ *   fheroes2: https://github.com/ihhub/fheroes2                           *
+ *   Copyright (C) 2026                                                    *
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace Network
+{
+    constexpr uint32_t protocolMagic = 0x46484E57U; // "FHNW"
+    constexpr uint16_t protocolVersion = 1;
+    constexpr uint32_t maxProtocolPayloadSize = 16U * 1024U * 1024U;
+    constexpr size_t maxProtocolStringSize = 256;
+
+    enum class MessageType : uint8_t
+    {
+        Hello,
+        Welcome,
+        Reject,
+        TurnOrders,
+        ResolutionResult,
+        BattleEvent,
+        SpectatorSubscribe,
+        Ping,
+        Pong
+    };
+
+    struct ProtocolMessage
+    {
+        MessageType type{ MessageType::Ping };
+        uint32_t sequence{ 0 };
+        std::vector<uint8_t> payload;
+    };
+
+    struct HelloMessage
+    {
+        std::string mapId;
+        std::string playerName;
+    };
+
+    struct WelcomeMessage
+    {
+        std::string mapId;
+        uint32_t playerSlot{ 0 };
+    };
+
+    struct RejectMessage
+    {
+        std::string reason;
+    };
+
+    std::vector<uint8_t> serializeProtocolMessage( const ProtocolMessage & message );
+    bool deserializeProtocolMessage( const std::vector<uint8_t> & data, ProtocolMessage & message );
+
+    std::vector<uint8_t> serializeHello( const HelloMessage & message );
+    bool deserializeHello( const std::vector<uint8_t> & data, HelloMessage & message );
+
+    std::vector<uint8_t> serializeWelcome( const WelcomeMessage & message );
+    bool deserializeWelcome( const std::vector<uint8_t> & data, WelcomeMessage & message );
+
+    std::vector<uint8_t> serializeReject( const RejectMessage & message );
+    bool deserializeReject( const std::vector<uint8_t> & data, RejectMessage & message );
+}
