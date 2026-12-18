@@ -49,6 +49,7 @@
 #include "game_intro.h"
 #include "game_mainmenu_ui.h"
 #include "game_mode.h"
+#include "game_network.h"
 #include "game_video.h"
 #include "game_video_type.h"
 #include "icn.h"
@@ -122,16 +123,19 @@ namespace
 
 void Game::runMainGameLoop()
 {
-    fheroes2::showTeamInfo();
-    for ( const char * logo : { "NWCLOGO.SMK", "CYLOGO.SMK", "H2XINTRO.SMK" } ) {
-        Video::ShowVideo( { { logo, Video::VideoControl::PLAY_CUTSCENE } } );
+    const bool hasNetworkLaunch = Game::hasNetworkLaunchOptions();
+    if ( !hasNetworkLaunch ) {
+        fheroes2::showTeamInfo();
+        for ( const char * logo : { "NWCLOGO.SMK", "CYLOGO.SMK", "H2XINTRO.SMK" } ) {
+            Video::ShowVideo( { { logo, Video::VideoControl::PLAY_CUTSCENE } } );
+        }
     }
 
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 
     const fheroes2::Point windowPosAtStartup{ Settings::Get().getSavedWindowPos() };
 
-    fheroes2::GameMode result = fheroes2::GameMode::MAIN_MENU;
+    fheroes2::GameMode result = hasNetworkLaunch ? fheroes2::GameMode::NETWORK_MENU : fheroes2::GameMode::MAIN_MENU;
 
     bool exit = false;
 

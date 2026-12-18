@@ -1057,3 +1057,31 @@ no source edits before Step 0 map; no commits on master.
   renders the client's explored map after entering the game.
 - Verification: default Make build 56 passed, 0 failed; GNS-enabled CMake build
   58 passed, 0 failed.
+
+## Command-line network launch shortcuts
+
+- Added direct host/join startup options that bypass main-menu, intro videos,
+  role dialogs, scenario selection, name/address/port dialogs and lobby clicks:
+  - `--network-host <map>`: host with map selected by filename, basename
+    (extension optional), or display map name,
+  - `--network-join <address>`: join directly; accepts `address` or
+    `address:port`,
+  - `--network-port <port>`: optional port (default `24567`); overrides an
+    inline `address:port`,
+  - `--network-name <name>`: optional player name (`Host`/`Player` defaults),
+  - `--network-spectator`: join as spectator,
+  - `--network-auto-start`: automatically start/accept the lobby once ready,
+  - supports both `--flag value` and `--flag=value` forms.
+- Invalid/missing options print usage and return a failure exit code.
+- Network launch mode skips startup team/video screens and enters the network
+  lobby directly. Added `Game::LoadNetworkScenario()` to configure and load the
+  CLI-selected host map without opening scenario UI.
+- Added `state.network.cli_options` covering host parsing, inline/override join
+  ports, spectator/name/auto-start options and invalid combinations.
+- Interactive validation: launched host with
+  `--network-host 4_dimensions.fh2m --network-port 24570 --network-name HostCli --network-auto-start`
+  and client with
+  `--network-join 127.0.0.1:24570 --network-name ClientCli --network-auto-start`;
+  both entered Day 1 game screens with no mouse or keyboard interaction.
+- Verification: default Make build 57 passed, 0 failed; GNS-enabled CMake build
+  59 passed, 0 failed.

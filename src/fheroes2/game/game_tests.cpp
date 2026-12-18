@@ -46,6 +46,7 @@
 #include "direction.h"
 #include "game.h"
 #include "game_messages.h"
+#include "game_network.h"
 #include "game_over.h"
 #include "game_session.h"
 #include "game_turn_orders.h"
@@ -3224,6 +3225,58 @@ return false;
     }
 #endif
 
+    bool parseNetworkCli( std::initializer_list<const char *> args, Game::NetworkLaunchOptions & options )
+    {
+        std::vector<std::string> storage;
+        storage.reserve( args.size() + 1 );
+        storage.emplace_back( "fheroes2" );
+        for ( const char * arg : args ) {
+            storage.emplace_back( arg );
+        }
+        std::vector<char *> argv;
+        argv.reserve( storage.size() );
+        for ( std::string & arg : storage ) {
+            argv.push_back( arg.empty() ? nullptr : &arg[0] );
+        }
+        return Game::parseNetworkCommandLineOptions( static_cast<int>( argv.size() ), argv.data(), options );
+    }
+
+    bool testNetworkCommandLineOptions( const std::string & mapPath )
+    {
+        (void)mapPath;
+
+        Game::NetworkLaunchOptions hostOptions;
+        if ( !parseNetworkCli( { "--network-host", "4_dimensions.fh2m", "--network-port", "25000", "--network-name", "HostA", "--network-auto-start" }, hostOptions )
+             || hostOptions.mode != Game::NetworkLaunchOptions::Mode::Host || hostOptions.mapQuery != "4_dimensions.fh2m" || hostOptions.port != 25000
+             || hostOptions.playerName != "HostA" || hostOptions.spectator || !hostOptions.autoStart ) {
+            return false;
+        }
+
+        Game::NetworkLaunchOptions joinOptions;
+        if ( !parseNetworkCli( { "--network-join=127.0.0.1:24600", "--network-name=Bob", "--network-spectator" }, joinOptions )
+             || joinOptions.mode != Game::NetworkLaunchOptions::Mode::Join || joinOptions.address != "127.0.0.1" || joinOptions.port != 24600
+             || joinOptions.playerName != "Bob" || !joinOptions.spectator || joinOptions.autoStart ) {
+            return false;
+        }
+
+        Game::NetworkLaunchOptions overridePort;
+        if ( !parseNetworkCli( { "--network-join", "localhost:24601", "--network-port", "25001" }, overridePort )
+             || overridePort.mode != Game::NetworkLaunchOptions::Mode::Join || overridePort.address != "localhost" || overridePort.port != 25001
+             || overridePort.playerName != "Player" || overridePort.spectator ) {
+            return false;
+        }
+
+        Game::NetworkLaunchOptions invalid;
+        if ( parseNetworkCli( { "--network-host" }, invalid ) || parseNetworkCli( { "--network-host", "map", "--network-port", "0" }, invalid )
+             || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-port", "70000" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-spectator" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-join", "127.0.0.1" }, invalid ) ) {
+            return false;
+        }
+
+        return true;
+    }
+
     bool testNetworkLobby( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -4743,6 +4796,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
+        { "state.network.cli_options", [&mapPath]() { return testNetworkCommandLineOptions( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS

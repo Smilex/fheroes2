@@ -20,6 +20,9 @@
 
 #pragma once
 
+#include <cstdint>
+#include <string>
+
 namespace Network
 {
     class ClientGameSession;
@@ -28,6 +31,30 @@ namespace Network
 
 namespace Game
 {
+    struct NetworkLaunchOptions
+    {
+        enum class Mode : uint8_t
+        {
+            None,
+            Host,
+            Join
+        };
+
+        Mode mode{ Mode::None };
+        std::string mapQuery;
+        std::string address;
+        uint16_t port{ 24567 };
+        std::string playerName;
+        bool spectator{ false };
+        bool autoStart{ false };
+    };
+
+    // Parses optional command-line shortcuts that enter host/join flow directly
+    // without navigating menus or map/address dialogs.
+    bool parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunchOptions & options );
+    void setNetworkLaunchOptions( NetworkLaunchOptions options );
+    bool hasNetworkLaunchOptions();
+
     bool isNetworkHost();
     bool isNetworkClient();
     Network::HostGameSession * activeNetworkHostSession();

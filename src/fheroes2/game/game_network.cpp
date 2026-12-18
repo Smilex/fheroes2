@@ -20,7 +20,9 @@
 
 #include "game_network.h"
 
+#include <cstdint>
 #include <cstdlib>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <utility>
@@ -43,6 +45,7 @@
 #include "screen.h"
 #include "settings.h"
 #include "system.h"
+#include "tools.h"
 #include "translations.h"
 #include "ui_button.h"
 #include "ui_dialog.h"
@@ -56,12 +59,58 @@ namespace
     {
         std::unique_ptr<Network::HostLobby> hostLobby;
         std::unique_ptr<Network::ClientLobby> clientLobby;
+        Game::NetworkLaunchOptions launchOptions;
     };
 
     NetworkSessionHolder & networkSessionHolder()
     {
         static NetworkSessionHolder holder;
         return holder;
+    }
+
+    void printNetworkCommandLineUsage()
+    {
+        std::cerr << "Network options:\n"
+                  << "  --network-host <map>        Host a game with the selected map (filename or map name)\n"
+                  << "  --network-join <address>    Join a host (address or address:port)\n"
+                  << "  --network-port <port>       Optional port (default 24567)\n"
+                  << "  --network-name <name>       Optional player name\n"
+                  << "  --network-spectator         Join as a spectator (join mode only)\n"
+                  << "  --network-auto-start        Start/accept the lobby automatically when ready\n";
+    }
+
+    bool parsePort( const std::string & text, uint16_t & port )
+    {
+        if ( text.empty() ) {
+            return false;
+        }
+        char * end = nullptr;
+        const long value = std::strtol( text.c_str(), &end, 10 );
+        if ( end == text.c_str() || *end != '\0' || value <= 0 || value > 65535 ) {
+            return false;
+        }
+        port = static_cast<uint16_t>( value );
+        return true;
+    }
+
+    bool findMapForCli( const std::string & query, Maps::FileInfo & foundInfo )
+    {
+        const MapsFileInfoList maps = Maps::getAllMapFileInfos( 2 );
+        for ( const Maps::FileInfo & info : maps ) {
+            const std::string fileName = System::GetFileName( info.filename );
+            std::string fileBase = fileName;
+            const size_t dotPos = fileBase.rfind( '.' );
+            if ( dotPos != std::string::npos ) {
+                fileBase.resize( dotPos );
+            }
+
+            if ( fheroes2::compareStringsCaseInsensitively( info.filename, query ) || fheroes2::compareStringsCaseInsensitively( fileName, query )
+                 || fheroes2::compareStringsCaseInsensitively( fileBase, query ) || fheroes2::compareStringsCaseInsensitively( info.name, query ) ) {
+                foundInfo = info;
+                return true;
+            }
+        }
+        return false;
     }
 
     bool askText( const char * prompt, std::string & value, const size_t limit )
@@ -104,7 +153,7 @@ namespace
         return 2;
     }
 
-    fheroes2::GameMode runHostLobbyUi( Network::HostLobby & lobby, const uint16_t port )
+    fheroes2::GameMode runHostLobbyUi( Network::HostLobby & lobby, const uint16_t port, const bool autoStart )
     {
         fheroes2::Display & display = fheroes2::Display::instance();
         fheroes2::StandardWindow background( 420, 320, true, display );
@@ -136,6 +185,12 @@ namespace
             if ( players.size() != lastPlayerCount ) {
                 lastPlayerCount = players.size();
                 redraw = true;
+            }
+
+            if ( autoStart && ready ) {
+                if ( lobby.startGame() ) {
+                    return fheroes2::GameMode::START_GAME;
+                }
             }
 
             if ( redraw ) {
@@ -181,7 +236,7 @@ namespace
                 redraw = false;
             }
 
-            if ( buttonStart.isEnabled() && le.MouseClickLeft( buttonStart.area() ) ) {
+            if ( buttonStart.isEnabled() && ( le.MouseClickLeft( buttonStart.area() ) || HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_OKAY ) ) ) {
                 if ( lobby.startGame() ) {
                     return fheroes2::GameMode::START_GAME;
                 }
@@ -197,7 +252,7 @@ namespace
         return fheroes2::GameMode::QUIT_GAME;
     }
 
-    fheroes2::GameMode runClientLobbyUi( Network::ClientLobby & lobby )
+    fheroes2::GameMode runClientLobbyUi( Network::ClientLobby & lobby, const bool autoStart )
     {
         fheroes2::Display & display = fheroes2::Display::instance();
         fheroes2::StandardWindow background( 420, 300, true, display );
@@ -238,6 +293,10 @@ namespace
                 redraw = true;
             }
 
+            if ( autoStart && ready ) {
+                return fheroes2::GameMode::START_GAME;
+            }
+
             if ( redraw ) {
                 background.render();
 
@@ -272,7 +331,7 @@ namespace
                 redraw = false;
             }
 
-            if ( buttonOk.isEnabled() && le.MouseClickLeft( buttonOk.area() ) ) {
+            if ( buttonOk.isEnabled() && ( le.MouseClickLeft( buttonOk.area() ) || HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_OKAY ) ) ) {
                 return fheroes2::GameMode::START_GAME;
             }
 
@@ -291,13 +350,23 @@ fheroes2::GameMode Game::NetworkMenu()
 {
     clearNetworkSession();
 
+    const NetworkLaunchOptions launch = std::move( networkSessionHolder().launchOptions );
+    networkSessionHolder().launchOptions = NetworkLaunchOptions{};
+    const bool useCli = ( launch.mode != NetworkLaunchOptions::Mode::None );
+
     std::unique_ptr<Network::Transport> transport = Network::createGameNetworkingSocketsTransport();
     if ( !transport ) {
         fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Network support is not available in this build." ), Dialog::OK );
         return fheroes2::GameMode::MAIN_MENU;
     }
 
-    const int role = chooseNetworkRole();
+    int role = 2;
+    if ( useCli ) {
+        role = ( launch.mode == NetworkLaunchOptions::Mode::Host ) ? 0 : 1;
+    }
+    else {
+        role = chooseNetworkRole();
+    }
     if ( role == 2 ) {
         return fheroes2::GameMode::MAIN_MENU;
     }
@@ -309,53 +378,75 @@ fheroes2::GameMode Game::NetworkMenu()
     std::string mapId;
     std::vector<PlayerColor> humanColors;
     if ( isHost ) {
-        const fheroes2::GameMode mapResult = Game::SelectScenario( 2 );
-        if ( mapResult != fheroes2::GameMode::START_GAME ) {
-            return mapResult;
-        }
+        if ( useCli ) {
+            Maps::FileInfo mapInfo;
+            if ( !findMapForCli( launch.mapQuery, mapInfo ) ) {
+                fheroes2::showStandardTextMessage( _( "Network Game" ), std::string( _( "Map not found: " ) ) + launch.mapQuery, Dialog::OK );
+                return fheroes2::GameMode::MAIN_MENU;
+            }
 
-        Players & players = conf.GetPlayers();
-        int humanCount = 0;
-        for ( Player * player : players ) {
-            if ( player == nullptr ) {
-                continue;
+            const fheroes2::GameMode loadResult = Game::LoadNetworkScenario( mapInfo );
+            if ( loadResult != fheroes2::GameMode::START_GAME ) {
+                return loadResult;
             }
-            if ( humanCount < 2 && ( player->GetControl() & CONTROL_HUMAN ) ) {
-                player->SetControl( CONTROL_HUMAN );
-                ++humanCount;
-            }
-            else {
-                player->SetControl( CONTROL_AI );
+
+            humanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN ) );
+            if ( humanColors.size() != 2 ) {
+                return fheroes2::GameMode::MAIN_MENU;
             }
         }
-        if ( humanCount < 2 ) {
-            fheroes2::showStandardTextMessage( _( "Network Game" ), _( "This map does not support two human players." ), Dialog::OK );
-            return fheroes2::GameMode::MAIN_MENU;
-        }
-        players.SetStartGame();
-        humanColors = PlayerColorsVector( players.GetColors( CONTROL_HUMAN ) );
-        if ( humanColors.size() != 2 ) {
-            return fheroes2::GameMode::MAIN_MENU;
+        else {
+            const fheroes2::GameMode mapResult = Game::SelectScenario( 2 );
+            if ( mapResult != fheroes2::GameMode::START_GAME ) {
+                return mapResult;
+            }
+
+            Players & players = conf.GetPlayers();
+            int humanCount = 0;
+            for ( Player * player : players ) {
+                if ( player == nullptr ) {
+                    continue;
+                }
+                if ( humanCount < 2 && ( player->GetControl() & CONTROL_HUMAN ) ) {
+                    player->SetControl( CONTROL_HUMAN );
+                    ++humanCount;
+                }
+                else {
+                    player->SetControl( CONTROL_AI );
+                }
+            }
+            if ( humanCount < 2 ) {
+                fheroes2::showStandardTextMessage( _( "Network Game" ), _( "This map does not support two human players." ), Dialog::OK );
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+            players.SetStartGame();
+            humanColors = PlayerColorsVector( players.GetColors( CONTROL_HUMAN ) );
+            if ( humanColors.size() != 2 ) {
+                return fheroes2::GameMode::MAIN_MENU;
+            }
         }
 
         mapId = System::GetFileName( conf.getCurrentMapInfo().filename );
     }
 
-    std::string playerName = isHost ? "Host" : "Player";
-    if ( !askText( _( "Enter your name:" ), playerName, 16 ) || playerName.empty() ) {
+    std::string playerName = useCli ? launch.playerName : ( isHost ? "Host" : "Player" );
+    if ( !useCli && ( !askText( _( "Enter your name:" ), playerName, 16 ) || playerName.empty() ) ) {
         return fheroes2::GameMode::MAIN_MENU;
     }
 
-    std::string portText = "24567";
-    if ( !askText( isHost ? _( "Enter listen port:" ) : _( "Enter host port:" ), portText, 5 ) ) {
-        return fheroes2::GameMode::MAIN_MENU;
+    uint16_t port = launch.port;
+    if ( !useCli ) {
+        std::string portText = std::to_string( port );
+        if ( !askText( isHost ? _( "Enter listen port:" ) : _( "Enter host port:" ), portText, 5 ) ) {
+            return fheroes2::GameMode::MAIN_MENU;
+        }
+        const int portValue = std::atoi( portText.c_str() );
+        if ( portValue <= 0 || portValue > 65535 ) {
+            fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Invalid port number." ), Dialog::OK );
+            return fheroes2::GameMode::MAIN_MENU;
+        }
+        port = static_cast<uint16_t>( portValue );
     }
-    const int portValue = std::atoi( portText.c_str() );
-    if ( portValue <= 0 || portValue > 65535 ) {
-        fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Invalid port number." ), Dialog::OK );
-        return fheroes2::GameMode::MAIN_MENU;
-    }
-    const uint16_t port = static_cast<uint16_t>( portValue );
 
     if ( isHost ) {
         auto lobby = std::make_unique<Network::HostLobby>( std::move( transport ), mapId, playerName, humanColors );
@@ -364,20 +455,24 @@ fheroes2::GameMode Game::NetworkMenu()
             return fheroes2::GameMode::MAIN_MENU;
         }
 
-        const fheroes2::GameMode result = runHostLobbyUi( *lobby, port );
+        const fheroes2::GameMode result = runHostLobbyUi( *lobby, port, useCli && launch.autoStart );
         if ( result == fheroes2::GameMode::START_GAME ) {
             networkSessionHolder().hostLobby = std::move( lobby );
         }
         return result;
     }
 
-    std::string address = "127.0.0.1";
-    if ( !askText( _( "Enter host address:" ), address, 64 ) || address.empty() ) {
-        return fheroes2::GameMode::MAIN_MENU;
-    }
+    std::string address = useCli ? launch.address : "127.0.0.1";
+    bool isSpectator = useCli && launch.spectator;
+    if ( !useCli ) {
+        if ( !askText( _( "Enter host address:" ), address, 64 ) || address.empty() ) {
+            return fheroes2::GameMode::MAIN_MENU;
+        }
 
-    const int spectatorAnswer = fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Join as a spectator (watch without playing)?" ), Dialog::YES | Dialog::NO );
-    const bool isSpectator = ( spectatorAnswer == Dialog::YES );
+        const int spectatorAnswer
+            = fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Join as a spectator (watch without playing)?" ), Dialog::YES | Dialog::NO );
+        isSpectator = ( spectatorAnswer == Dialog::YES );
+    }
 
     // Joining clients do not choose a map locally: the host's map ID and the
     // authoritative human-color assignment arrive during handshake and world
@@ -389,11 +484,158 @@ fheroes2::GameMode Game::NetworkMenu()
         return fheroes2::GameMode::MAIN_MENU;
     }
 
-    const fheroes2::GameMode result = runClientLobbyUi( *lobby );
+    const fheroes2::GameMode result = runClientLobbyUi( *lobby, useCli && launch.autoStart );
     if ( result == fheroes2::GameMode::START_GAME ) {
         networkSessionHolder().clientLobby = std::move( lobby );
     }
     return result;
+}
+
+bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunchOptions & options )
+{
+    NetworkLaunchOptions parsed;
+    bool portSpecified = false;
+    bool embeddedPortSpecified = false;
+    uint16_t embeddedPort = 0;
+
+    const auto extractValue = [&]( const int index, const std::string & arg, const char * flag, std::string & value ) -> int {
+        const std::string name( flag );
+        if ( arg == name ) {
+            if ( index + 1 >= argc ) {
+                return -1;
+            }
+            value = argv[index + 1];
+            return 1;
+        }
+        const std::string prefix = name + "=";
+        if ( arg.rfind( prefix, 0 ) == 0 ) {
+            value = arg.substr( prefix.size() );
+            return 1;
+        }
+        return 0;
+    };
+
+    for ( int i = 1; i < argc; ++i ) {
+        const std::string arg = argv[i];
+        std::string value;
+
+        int result = extractValue( i, arg, "--network-host", value );
+        if ( result != 0 ) {
+            if ( parsed.mode != NetworkLaunchOptions::Mode::None || result < 0 || value.empty() ) {
+                std::cerr << "Invalid or duplicate --network-host value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.mode = NetworkLaunchOptions::Mode::Host;
+            parsed.mapQuery = std::move( value );
+            if ( arg == "--network-host" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        result = extractValue( i, arg, "--network-join", value );
+        if ( result != 0 ) {
+            if ( parsed.mode != NetworkLaunchOptions::Mode::None || result < 0 || value.empty() ) {
+                std::cerr << "Invalid or duplicate --network-join value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.mode = NetworkLaunchOptions::Mode::Join;
+            parsed.address = std::move( value );
+            if ( arg == "--network-join" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        result = extractValue( i, arg, "--network-port", value );
+        if ( result != 0 ) {
+            if ( result < 0 || !parsePort( value, parsed.port ) ) {
+                std::cerr << "Invalid --network-port value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            portSpecified = true;
+            if ( arg == "--network-port" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        result = extractValue( i, arg, "--network-name", value );
+        if ( result != 0 ) {
+            if ( result < 0 || value.empty() ) {
+                std::cerr << "Invalid --network-name value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.playerName = std::move( value );
+            if ( arg == "--network-name" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        if ( arg == "--network-spectator" ) {
+            parsed.spectator = true;
+            continue;
+        }
+        if ( arg == "--network-auto-start" ) {
+            parsed.autoStart = true;
+            continue;
+        }
+    }
+
+    if ( parsed.mode == NetworkLaunchOptions::Mode::None ) {
+        options = std::move( parsed );
+        return true;
+    }
+
+    if ( parsed.mode == NetworkLaunchOptions::Mode::Host && parsed.spectator ) {
+        std::cerr << "--network-spectator is only valid with --network-join." << std::endl;
+        printNetworkCommandLineUsage();
+        return false;
+    }
+
+    if ( parsed.mode == NetworkLaunchOptions::Mode::Join ) {
+        // Accept address:port shorthand while keeping --network-port authoritative.
+        const size_t colonPos = parsed.address.rfind( ':' );
+        if ( colonPos != std::string::npos && parsed.address.find( ':' ) == colonPos ) {
+            const std::string portPart = parsed.address.substr( colonPos + 1 );
+            uint16_t parsedEmbeddedPort = 0;
+            if ( parsePort( portPart, parsedEmbeddedPort ) ) {
+                parsed.address.resize( colonPos );
+                embeddedPort = parsedEmbeddedPort;
+                embeddedPortSpecified = true;
+            }
+        }
+        if ( parsed.address.empty() ) {
+            std::cerr << "Invalid --network-join address." << std::endl;
+            printNetworkCommandLineUsage();
+            return false;
+        }
+        if ( !portSpecified && embeddedPortSpecified ) {
+            parsed.port = embeddedPort;
+        }
+    }
+
+    if ( parsed.playerName.empty() ) {
+        parsed.playerName = ( parsed.mode == NetworkLaunchOptions::Mode::Host ) ? "Host" : "Player";
+    }
+
+    options = std::move( parsed );
+    return true;
+}
+
+void Game::setNetworkLaunchOptions( NetworkLaunchOptions options )
+{
+    networkSessionHolder().launchOptions = std::move( options );
+}
+
+bool Game::hasNetworkLaunchOptions()
+{
+    return networkSessionHolder().launchOptions.mode != NetworkLaunchOptions::Mode::None;
 }
 
 bool Game::isNetworkHost()

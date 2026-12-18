@@ -523,6 +523,33 @@ fheroes2::GameMode Game::SelectScenario( const uint8_t humanPlayerCount )
     return LoadNewMap();
 }
 
+fheroes2::GameMode Game::LoadNetworkScenario( const Maps::FileInfo & mapInfo )
+{
+    Settings & conf = Settings::Get();
+    conf.setCurrentMapInfo( mapInfo );
+
+    Players & players = conf.GetPlayers();
+    int humanCount = 0;
+    for ( Player * player : players ) {
+        if ( player == nullptr ) {
+            continue;
+        }
+        if ( humanCount < 2 && ( player->GetControl() & CONTROL_HUMAN ) ) {
+            player->SetControl( CONTROL_HUMAN );
+            ++humanCount;
+        }
+        else {
+            player->SetControl( CONTROL_AI );
+        }
+    }
+
+    if ( humanCount < 2 ) {
+        return fheroes2::GameMode::MAIN_MENU;
+    }
+
+    return LoadNewMap();
+}
+
 int32_t Game::GetStep4Player( const int32_t currentId, const int32_t width, const int32_t totalCount )
 {
     return currentId * width * maxNumOfPlayers / totalCount + ( width * ( maxNumOfPlayers - totalCount ) / ( 2 * totalCount ) );

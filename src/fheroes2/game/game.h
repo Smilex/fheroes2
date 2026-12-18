@@ -38,6 +38,11 @@ class Army;
 class Heroes;
 class Castle;
 
+namespace Maps
+{
+    struct FileInfo;
+}
+
 namespace Battle
 {
     struct Result;
@@ -97,6 +102,7 @@ namespace Game
     fheroes2::GameMode LoadHotseat();
     fheroes2::GameMode SelectCampaignScenario( const fheroes2::GameMode prevMode, const bool allowToRestart );
     fheroes2::GameMode SelectScenario( const uint8_t humanPlayerCount );
+    fheroes2::GameMode LoadNetworkScenario( const Maps::FileInfo & mapInfo );
     fheroes2::GameMode StartGame();
     fheroes2::GameMode StartBattleOnly();
     fheroes2::GameMode DisplayLoadGameDialog();

@@ -26,6 +26,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <utility>
 
 // Managing compiler warnings for SDL headers
 #if defined( __GNUC__ )
@@ -53,6 +54,7 @@
 #include "game_init.h"
 #include "game_invalid_assets.h"
 #include "game_io.h"
+#include "game_network.h"
 #include "logging.h"
 
 int main( int argc, char ** argv )
@@ -100,6 +102,12 @@ int main( int argc, char ** argv )
             Game::setHeadlessMode( true );
             return Game::RunOrderTests( mapPath, filter ) ? EXIT_SUCCESS : EXIT_FAILURE;
         }
+
+        Game::NetworkLaunchOptions networkOptions;
+        if ( !Game::parseNetworkCommandLineOptions( argc, argv, networkOptions ) ) {
+            return EXIT_FAILURE;
+        }
+        Game::setNetworkLaunchOptions( std::move( networkOptions ) );
 
         auto hardwareComponent = Game::createHardwareComponent();
 
