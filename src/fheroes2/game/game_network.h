@@ -65,6 +65,7 @@ namespace Game
         std::string address;
         uint16_t port{ 24567 };
         std::string playerName;
+        uint8_t humanPlayerCount{ 2 };
         bool spectator{ false };
         bool autoStart{ false };
         std::vector<NetworkCheat> cheats;

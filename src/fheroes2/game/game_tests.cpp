@@ -3273,12 +3273,17 @@ return false;
         (void)mapPath;
 
         Game::NetworkLaunchOptions hostOptions;
-        if ( !parseNetworkCli( { "--network-host", "4_dimensions.fh2m", "--network-port", "25000", "--network-name", "HostA", "--network-auto-start", "--network-cheat",
-                                 "explore-fog" },
+        if ( !parseNetworkCli( { "--network-host", "4_dimensions.fh2m", "--network-port", "25000", "--network-name", "HostA", "--network-players", "3",
+                                 "--network-auto-start", "--network-cheat", "explore-fog" },
                                hostOptions )
              || hostOptions.mode != Game::NetworkLaunchOptions::Mode::Host || hostOptions.mapQuery != "4_dimensions.fh2m" || hostOptions.port != 25000
-             || hostOptions.playerName != "HostA" || hostOptions.spectator || !hostOptions.autoStart || hostOptions.cheats.size() != 1
-             || hostOptions.cheats[0] != Game::NetworkCheat::ExploreAllFog ) {
+             || hostOptions.playerName != "HostA" || hostOptions.humanPlayerCount != 3 || hostOptions.spectator || !hostOptions.autoStart
+             || hostOptions.cheats.size() != 1 || hostOptions.cheats[0] != Game::NetworkCheat::ExploreAllFog ) {
+            return false;
+        }
+
+        Game::NetworkLaunchOptions defaultPlayers;
+        if ( !parseNetworkCli( { "--network-host=map.fh2m" }, defaultPlayers ) || defaultPlayers.humanPlayerCount != 2 ) {
             return false;
         }
 
@@ -3302,7 +3307,11 @@ return false;
              || parseNetworkCli( { "--network-host", "map", "--network-spectator" }, invalid )
              || parseNetworkCli( { "--network-host", "map", "--network-join", "127.0.0.1" }, invalid )
              || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-cheat", "explore-fog" }, invalid )
-             || parseNetworkCli( { "--network-host", "map", "--network-cheat", "unknown" }, invalid ) ) {
+             || parseNetworkCli( { "--network-host", "map", "--network-cheat", "unknown" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-players", "1" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-players", "7" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-players", "abc" }, invalid )
+             || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-players", "3" }, invalid ) ) {
             return false;
         }
 
@@ -3967,6 +3976,150 @@ return false;
         Settings::Get().SetAIMoveSpeed( previousAiSpeed );
 
         return hiddenFromHumans && visibleToHumans;
+    }
+
+    bool testNetworkMultiplayerLobby( const std::string & mapPath )
+    {
+        bool foundMultiPlayerMap = false;
+        for ( const Maps::FileInfo & info : Maps::getAllMapFileInfos( 0 ) ) {
+            if ( Color::Count( info.colorsAvailableForHumans & info.kingdomColors ) >= 3 ) {
+                foundMultiPlayerMap = true;
+                break;
+            }
+        }
+        if ( !foundMultiPlayerMap ) {
+            return false;
+        }
+
+        std::vector<PlayerColor> initialHumanColors;
+        if ( !loadMapFixture( mapPath, initialHumanColors ) || initialHumanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        Settings & conf = Settings::Get();
+        Maps::FileInfo & mapInfo = conf.getCurrentMapInfo();
+        Players & players = conf.GetPlayers();
+
+        PlayerColor addedHumanColor = PlayerColor::NONE;
+        for ( const PlayerColor color : PlayerColorsVector( Color::allPlayerColors() ) ) {
+            if ( Players::Get( color ) == nullptr ) {
+                addedHumanColor = color;
+                break;
+            }
+        }
+        if ( addedHumanColor == PlayerColor::NONE ) {
+            return false;
+        }
+
+        Player * addedPlayer = new Player( addedHumanColor );
+        addedPlayer->SetRace( Race::KNGT );
+        addedPlayer->SetControl( CONTROL_AI );
+        addedPlayer->SetFriends( static_cast<PlayerColorsSet>( addedHumanColor ) );
+        addedPlayer->SetPlay( true );
+        players.push_back( addedPlayer );
+        Players::Set( addedHumanColor, addedPlayer );
+        mapInfo.kingdomColors |= addedHumanColor;
+        mapInfo.colorsAvailableForHumans |= addedHumanColor;
+        mapInfo.colorsAvailableForComp |= addedHumanColor;
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto client1Transport = network.createTransport();
+        auto client2Transport = network.createTransport();
+        auto extraTransport = network.createTransport();
+        if ( !hostTransport || !client1Transport || !client2Transport || !extraTransport ) {
+            return false;
+        }
+
+        Network::HostLobby host( std::move( hostTransport ), "multi-lobby-map", "HostMulti", initialHumanColors );
+        if ( host.slots().size() != 3 || host.isConfigurationLocked() ) {
+            return false;
+        }
+
+        const PlayerColor hostColor = initialHumanColors[0];
+        const PlayerColor firstClientColor = initialHumanColors[1];
+
+        // Configure a third human slot and two teams before anyone joins.
+        if ( !host.setHumanSlot( addedHumanColor, true ) || !host.setTeam( hostColor, 1 ) || !host.setTeam( firstClientColor, 1 )
+             || !host.setTeam( addedHumanColor, 2 ) ) {
+            return false;
+        }
+
+        // All players on one team must be rejected.
+        if ( host.setTeam( addedHumanColor, 1 ) || host.teamOf( addedHumanColor ) != 2 ) {
+            return false;
+        }
+
+        std::vector<PlayerColor> expectedHumanColors{ hostColor, firstClientColor, addedHumanColor };
+        std::sort( expectedHumanColors.begin(), expectedHumanColors.end() );
+        const std::vector<Network::LobbySlot> configuredSlots = host.slots();
+        bool sawHostSlot = false;
+        bool sawFirstClientSlot = false;
+        bool sawAddedHumanSlot = false;
+        for ( const Network::LobbySlot & slot : configuredSlots ) {
+            if ( slot.color == hostColor && slot.human && slot.local && slot.team == 1 ) {
+                sawHostSlot = true;
+            }
+            else if ( slot.color == firstClientColor && slot.human && slot.team == 1 ) {
+                sawFirstClientSlot = true;
+            }
+            else if ( slot.color == addedHumanColor && slot.human && slot.team == 2 ) {
+                sawAddedHumanSlot = true;
+            }
+        }
+        if ( !sawHostSlot || !sawFirstClientSlot || !sawAddedHumanSlot ) {
+            return false;
+        }
+        if ( ( Players::Get( hostColor )->GetFriends() & firstClientColor ) == 0 || ( Players::Get( firstClientColor )->GetFriends() & hostColor ) == 0
+             || ( Players::Get( hostColor )->GetFriends() & addedHumanColor ) != 0 ) {
+            return false;
+        }
+
+        Network::ClientLobby client1( std::move( client1Transport ), std::string(), "Alice", std::vector<PlayerColor>() );
+        Network::ClientLobby client2( std::move( client2Transport ), std::string(), "Bob", std::vector<PlayerColor>() );
+        Network::ClientLobby extraClient( std::move( extraTransport ), std::string(), "Extra", std::vector<PlayerColor>() );
+
+        const Network::Endpoint endpoint{ "127.0.0.1", 24689 };
+        if ( !host.start( endpoint ) || !client1.connect( endpoint ) || !client2.connect( endpoint ) || !extraClient.connect( endpoint ) ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 24 && ( !host.allPlayersJoined() || !client1.isJoined() || !client2.isJoined() || !extraClient.isRejected() ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+            extraClient.process();
+        }
+
+        if ( !host.allPlayersJoined() || !host.isConfigurationLocked() || !client1.isJoined() || !client2.isJoined() || !extraClient.isRejected()
+             || extraClient.rejectionReason() != "lobby is full" || host.setHumanSlot( addedHumanColor, false ) ) {
+            return false;
+        }
+
+        // Alliance changes remain available after players join.
+        if ( !host.setTeam( addedHumanColor, 2 ) || !host.startGame() || !host.isStarted() ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 12 && ( !client1.isReadyToStart() || !client2.isReadyToStart() ); ++i ) {
+            client1.process();
+            client2.process();
+        }
+        if ( !client1.isReadyToStart() || !client2.isReadyToStart() || client1.localColor() != expectedHumanColors[1]
+             || client2.localColor() != expectedHumanColors[2] ) {
+            return false;
+        }
+        if ( ( Players::Get( hostColor )->GetFriends() & addedHumanColor ) != 0
+             || ( Players::Get( firstClientColor )->GetFriends() & hostColor ) == 0 ) {
+            return false;
+        }
+
+        extraClient.shutdown();
+        client2.shutdown();
+        client1.shutdown();
+        host.shutdown();
+        return true;
     }
 
     bool testNetworkLobby( const std::string & mapPath )
@@ -5497,6 +5650,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.hidden_live_move", [&mapPath]() { return testNetworkHiddenLiveMove( mapPath ); } },
         { "state.ai.fog_movement_visibility", [&mapPath]() { return testAiFogMovementVisibility( mapPath ); } },
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
+        { "state.network.multiplayer_lobby", [&mapPath]() { return testNetworkMultiplayerLobby( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },

@@ -102,7 +102,13 @@ namespace Game
     fheroes2::GameMode LoadHotseat();
     fheroes2::GameMode SelectCampaignScenario( const fheroes2::GameMode prevMode, const bool allowToRestart );
     fheroes2::GameMode SelectScenario( const uint8_t humanPlayerCount );
-    fheroes2::GameMode LoadNetworkScenario( const Maps::FileInfo & mapInfo );
+    // Network host scenario selection: allows every map that supports at
+    // least two human players; the host configures the human/AI slots in the lobby.
+    fheroes2::GameMode SelectNetworkScenario();
+    // Loads a map for network hosting. humanPlayerCount == 0 selects a default
+    // of max(2, forced human-only player count). Returns MAIN_MENU if the map
+    // cannot support the requested number of human players.
+    fheroes2::GameMode LoadNetworkScenario( const Maps::FileInfo & mapInfo, uint8_t humanPlayerCount = 0 );
     fheroes2::GameMode StartGame();
     fheroes2::GameMode StartBattleOnly();
     fheroes2::GameMode DisplayLoadGameDialog();

@@ -37,10 +37,11 @@ namespace Network
         }
     }
 
-    HostSession::HostSession( Transport & transport, std::string mapId, const uint32_t firstPlayerSlot )
+    HostSession::HostSession( Transport & transport, std::string mapId, const uint32_t firstPlayerSlot, const uint32_t maxPlayers )
         : _transport( transport )
         , _mapId( std::move( mapId ) )
         , _nextSlot( firstPlayerSlot )
+        , _maxPlayers( maxPlayers )
     {}
 
     HostSession::~HostSession() = default;
@@ -132,6 +133,11 @@ namespace Network
         return events;
     }
 
+    void HostSession::setMaxPlayers( const uint32_t maxPlayers )
+    {
+        _maxPlayers = maxPlayers;
+    }
+
     void HostSession::rejectPeer( const PeerId peer, const std::string & reason )
     {
         sendEnvelope( peer, MessageType::Reject, makeRejectPayload( reason ), Channel::Control, SendMode::ReliableOrdered );
@@ -183,6 +189,11 @@ namespace Network
             const bool mapMismatch = validHello && !hello.mapId.empty() && hello.mapId != _mapId;
             if ( !validHello || hello.playerName.empty() || mapMismatch ) {
                 rejectPeer( peer, ( !validHello || hello.playerName.empty() ) ? "invalid hello" : "map mismatch" );
+                return;
+            }
+
+            if ( !hello.spectator && _maxPlayers > 0 && _nextSlot >= _maxPlayers ) {
+                rejectPeer( peer, "lobby is full" );
                 return;
             }
 

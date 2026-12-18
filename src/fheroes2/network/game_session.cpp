@@ -42,6 +42,7 @@ namespace Network
         std::vector<PlayerColor> normalizedHumanColors( std::vector<PlayerColor> colors )
         {
             colors.erase( std::remove( colors.begin(), colors.end(), PlayerColor::NONE ), colors.end() );
+            std::sort( colors.begin(), colors.end() );
             return colors;
         }
 
@@ -55,8 +56,8 @@ namespace Network
     }
 
     HostGameSession::HostGameSession( Transport & transport, std::string mapId, std::vector<PlayerColor> humanColors )
-        : _session( transport, std::move( mapId ), humanColors.empty() ? 0 : 1 )
-        , _humanColors( normalizedHumanColors( std::move( humanColors ) ) )
+        : _humanColors( normalizedHumanColors( std::move( humanColors ) ) )
+        , _session( transport, std::move( mapId ), _humanColors.empty() ? 0 : 1, static_cast<uint32_t>( _humanColors.size() ) )
     {
         _localColor = _humanColors.empty() ? PlayerColor::NONE : _humanColors.front();
 
@@ -104,6 +105,19 @@ namespace Network
     std::vector<PlayerColor> HostGameSession::humanColors() const
     {
         return _humanColors;
+    }
+
+    bool HostGameSession::configureHumanColors( std::vector<PlayerColor> humanColors )
+    {
+        humanColors = normalizedHumanColors( std::move( humanColors ) );
+        if ( humanColors.empty() || !_peerColors.empty() ) {
+            return false;
+        }
+
+        _humanColors = std::move( humanColors );
+        _localColor = _humanColors.front();
+        _session.setMaxPlayers( static_cast<uint32_t>( _humanColors.size() ) );
+        return true;
     }
 
     std::vector<PeerId> HostGameSession::joinedPeers() const

@@ -1290,3 +1290,39 @@ no source edits before Step 0 map; no commits on master.
     the local animator.
 - Verification: default Make build 64 passed, 0 failed; GNS-enabled CMake build
   66 passed, 0 failed.
+
+## Multiplayer lobby for 3+ players and host-selected alliances
+
+- Network host map selection now lists any map supporting at least two
+  human-capable colors (`Maps::getAllMapFileInfos(0)` / `SelectNetworkScenario`)
+  instead of filtering exclusively for two-human maps. Hosts can choose maps
+  with three to six supported human colors.
+- Added `--network-players <count>` (2-6, host only) for direct CLI launches;
+  default remains 2. `Game::LoadNetworkScenario()` configures the requested
+  human count while respecting forced human-only and computer-only map slots.
+- Host lobby is now configurable:
+  - `HostLobby::slots()` exposes every map player slot (human/AI, local,
+    occupied, assigned player name, team).
+  - `setHumanSlot()` toggles human/AI for allowed map colors until a remote
+    player joins; forced host/human-only/computer-only constraints are enforced.
+  - `setTeam()` assigns arbitrary teams; matching teams are applied as mutual
+    `Player::SetFriends()` alliances before the initial world-state broadcast
+    (all single-player teams by default, at least two teams enforced).
+  - `HostSession` enforces the configured player capacity and rejects excess
+    clients with `lobby is full`; spectators remain allowed.
+  - Host lobby UI displays all slots with clickable Human/AI and Team controls,
+    spectator count, readiness status, and a wider layout for up to six players.
+- `HostGameSession::configureHumanColors()` updates the host's human-color/slot
+  mapping and transport capacity while no remote player is assigned.
+- Added `state.network.multiplayer_lobby` covering a synthetic third map player,
+  three human slots, host/team configuration, alliance masking, allowed
+  post-join team changes, locked human-slot changes, excess client rejection,
+  and two joined clients deriving the correct third-player color after world
+  sync. Extended `state.network.cli_options` for `--network-players` parsing and
+  validation.
+- Interactive validation: host launched with `--network-players 3` on
+  `4_dimensions.fh2m` plus two auto-starting clients entered Day 1 as a
+  three-human network game; host lobby UI displayed all four map slots with
+  Human/AI and Team controls.
+- Verification: default Make build 65 passed, 0 failed; GNS-enabled CMake build
+  67 passed, 0 failed.

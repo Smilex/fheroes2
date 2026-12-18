@@ -20,6 +20,7 @@
 
 #include "game_network.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -78,6 +79,7 @@ namespace
                   << "  --network-join <address>    Join a host (address or address:port)\n"
                   << "  --network-port <port>       Optional port (default 24567)\n"
                   << "  --network-name <name>       Optional player name\n"
+                  << "  --network-players <count>   Host number of human players (2-6)\n"
                   << "  --network-spectator         Join as a spectator (join mode only)\n"
                   << "  --network-auto-start        Start/accept the lobby automatically when ready\n"
                   << "  --network-cheat <name>      Host-side multiplayer cheat (explore-fog)\n";
@@ -161,7 +163,7 @@ namespace
     fheroes2::GameMode runHostLobbyUi( Network::HostLobby & lobby, const uint16_t port, const bool autoStart )
     {
         fheroes2::Display & display = fheroes2::Display::instance();
-        fheroes2::StandardWindow background( 420, 320, true, display );
+        fheroes2::StandardWindow background( 560, 420, true, display );
         const fheroes2::Rect roi = background.activeArea();
 
         fheroes2::Button buttonStart;
@@ -169,13 +171,18 @@ namespace
         background.renderOkayCancelButtons( buttonStart, buttonCancel );
         buttonStart.disable();
 
-        size_t lastPlayerCount = 0;
         bool redraw = true;
+        std::string lastSignature;
+        std::string feedback;
+        std::vector<fheroes2::Rect> typeRects;
+        std::vector<fheroes2::Rect> teamRects;
+        std::vector<Network::LobbySlot> drawnSlots;
 
         LocalEvent & le = LocalEvent::Get();
         while ( le.HandleEvents() ) {
             lobby.process();
 
+            const std::vector<Network::LobbySlot> slots = lobby.slots();
             const std::vector<Network::LobbyPlayer> players = lobby.players();
             const bool ready = lobby.allPlayersJoined();
             if ( ready != buttonStart.isEnabled() ) {
@@ -187,8 +194,24 @@ namespace
                 }
                 redraw = true;
             }
-            if ( players.size() != lastPlayerCount ) {
-                lastPlayerCount = players.size();
+
+            std::string signature;
+            signature += ready ? '1' : '0';
+            for ( const Network::LobbySlot & slot : slots ) {
+                signature += std::to_string( static_cast<int>( slot.color ) );
+                signature += slot.human ? 'H' : 'A';
+                signature += slot.occupied ? 'O' : 'F';
+                signature += slot.playerName;
+                signature += std::to_string( slot.team );
+                signature += ';';
+            }
+            for ( const Network::LobbyPlayer & player : players ) {
+                if ( player.spectator ) {
+                    signature += "spectator;";
+                }
+            }
+            if ( signature != lastSignature ) {
+                lastSignature = signature;
                 redraw = true;
             }
 
@@ -200,45 +223,118 @@ namespace
 
             if ( redraw ) {
                 background.render();
+                typeRects.clear();
+                teamRects.clear();
+                drawnSlots = slots;
 
                 const fheroes2::Text title( _( "Hosting Network Game" ), fheroes2::FontType::normalYellow() );
-                title.draw( roi.x + 16, roi.y + 16, roi.width - 32, display );
+                title.draw( roi.x + 16, roi.y + 12, roi.width - 32, display );
 
                 const fheroes2::Text mapText( std::string( _( "Map: " ) ) + lobby.mapId(), fheroes2::FontType::normalWhite() );
-                mapText.draw( roi.x + 16, roi.y + 46, roi.width - 32, display );
+                mapText.draw( roi.x + 16, roi.y + 34, roi.width - 32, display );
 
                 const fheroes2::Text portText( std::string( _( "Port: " ) ) + std::to_string( port ), fheroes2::FontType::normalWhite() );
-                portText.draw( roi.x + 16, roi.y + 68, roi.width - 32, display );
+                portText.draw( roi.x + 16, roi.y + 54, roi.width - 32, display );
 
                 const fheroes2::Text rosterTitle( _( "Players:" ), fheroes2::FontType::normalYellow() );
-                rosterTitle.draw( roi.x + 16, roi.y + 98, roi.width - 32, display );
+                rosterTitle.draw( roi.x + 16, roi.y + 80, roi.width - 32, display );
 
-                int32_t y = roi.y + 124;
-                for ( const Network::LobbyPlayer & player : players ) {
-                    std::string role;
-                    if ( player.spectator ) {
-                        role = _( "Spectator" );
+                int32_t y = roi.y + 102;
+                for ( const Network::LobbySlot & slot : slots ) {
+                    std::string occupant;
+                    if ( slot.local ) {
+                        occupant = slot.playerName + " (" + std::string( _( "Host" ) ) + ")";
+                    }
+                    else if ( slot.occupied ) {
+                        occupant = slot.playerName;
+                    }
+                    else if ( slot.human ) {
+                        occupant = _( "Open" );
                     }
                     else {
-                        role = Color::String( player.color );
-                    }
-                    if ( player.local ) {
-                        role += " (" + std::string( _( "Host" ) ) + ")";
+                        occupant = _( "Computer" );
                     }
 
-                    const fheroes2::Text line( player.name + " - " + role, fheroes2::FontType::smallWhite() );
-                    line.draw( roi.x + 16, y, roi.width - 32, display );
-                    y += line.height() + 4;
+                    fheroes2::Text line( Color::String( slot.color ) + " - " + occupant, fheroes2::FontType::smallWhite() );
+                    line.fitToOneRow( 180 );
+                    line.draw( roi.x + 16, y, 180, display );
+
+                    const fheroes2::Rect typeRect{ roi.x + 206, y - 3, 100, 18 };
+                    fheroes2::DrawRect( display, typeRect, 214 );
+                    const fheroes2::Text typeText( slot.human ? _( "Human" ) : _( "AI" ), fheroes2::FontType::smallWhite() );
+                    typeText.draw( typeRect.x, typeRect.y + 2, typeRect.width, display );
+                    typeRects.push_back( typeRect );
+
+                    const fheroes2::Rect teamRect{ roi.x + 318, y - 3, 100, 18 };
+                    fheroes2::DrawRect( display, teamRect, 214 );
+                    const fheroes2::Text teamText( std::string( _( "Team " ) ) + std::to_string( slot.team ), fheroes2::FontType::smallWhite() );
+                    teamText.draw( teamRect.x, teamRect.y + 2, teamRect.width, display );
+                    teamRects.push_back( teamRect );
+
+                    y += 26;
                 }
+
+                const fheroes2::Text hint( _( "Matching teams are allies. Click a slot's type or team to change it." ), fheroes2::FontType::smallYellow() );
+                hint.draw( roi.x + 16, roi.y + 258, roi.width - 32, display );
 
                 const fheroes2::Text status( ready ? _( "All players joined. Press OK to start the game." ) : _( "Waiting for players to join..." ),
                                              fheroes2::FontType::normalWhite() );
-                status.draw( roi.x + 16, roi.y + 236, roi.width - 32, display );
+                status.draw( roi.x + 16, roi.y + 282, roi.width - 32, display );
+
+                if ( !feedback.empty() ) {
+                    const fheroes2::Text feedbackText( feedback, fheroes2::FontType::smallYellow() );
+                    feedbackText.draw( roi.x + 16, roi.y + 306, roi.width - 32, display );
+                }
+
+                int spectatorCount = 0;
+                for ( const Network::LobbyPlayer & player : players ) {
+                    if ( player.spectator ) {
+                        ++spectatorCount;
+                    }
+                }
+                const fheroes2::Text spectators( std::string( _( "Spectators: " ) ) + std::to_string( spectatorCount ), fheroes2::FontType::smallWhite() );
+                spectators.draw( roi.x + 16, roi.y + 328, roi.width - 32, display );
 
                 buttonStart.draw();
                 buttonCancel.draw();
                 display.render();
                 redraw = false;
+            }
+
+            if ( le.MouseClickLeft() ) {
+                bool handled = false;
+                for ( size_t i = 0; i < drawnSlots.size() && i < typeRects.size() && i < teamRects.size(); ++i ) {
+                    if ( le.MouseClickLeft( typeRects[i] ) ) {
+                        const Network::LobbySlot & slot = drawnSlots[i];
+                        if ( lobby.setHumanSlot( slot.color, !slot.human ) ) {
+                            feedback.clear();
+                        }
+                        else {
+                            feedback = lobby.isConfigurationLocked() ? _( "Player slots are locked once a player has joined." )
+                                                                      : _( "This slot cannot be changed." );
+                        }
+                        redraw = true;
+                        handled = true;
+                        break;
+                    }
+                    if ( le.MouseClickLeft( teamRects[i] ) ) {
+                        const Network::LobbySlot & slot = drawnSlots[i];
+                        const uint32_t maxTeam = static_cast<uint32_t>( std::max<size_t>( 1, drawnSlots.size() ) );
+                        const uint32_t nextTeam = ( slot.team % maxTeam ) + 1;
+                        if ( lobby.setTeam( slot.color, nextTeam ) ) {
+                            feedback.clear();
+                        }
+                        else {
+                            feedback = _( "At least two teams are required." );
+                        }
+                        redraw = true;
+                        handled = true;
+                        break;
+                    }
+                }
+                if ( handled ) {
+                    continue;
+                }
             }
 
             if ( buttonStart.isEnabled() && ( le.MouseClickLeft( buttonStart.area() ) || HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_OKAY ) ) ) {
@@ -390,43 +486,35 @@ fheroes2::GameMode Game::NetworkMenu()
                 return fheroes2::GameMode::MAIN_MENU;
             }
 
-            const fheroes2::GameMode loadResult = Game::LoadNetworkScenario( mapInfo );
+            const int forcedHumans = Color::Count( mapInfo.HumanOnlyColors() & mapInfo.kingdomColors );
+            const int availableHumans = Color::Count( mapInfo.colorsAvailableForHumans & mapInfo.kingdomColors );
+            const int minHumans = std::max( 2, forcedHumans );
+            if ( launch.humanPlayerCount < minHumans || launch.humanPlayerCount > availableHumans ) {
+                fheroes2::showStandardTextMessage( _( "Network Game" ),
+                                                   std::string( _( "This map supports between " ) ) + std::to_string( minHumans ) + " and "
+                                                       + std::to_string( availableHumans ) + " human players.",
+                                                   Dialog::OK );
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+
+            const fheroes2::GameMode loadResult = Game::LoadNetworkScenario( mapInfo, launch.humanPlayerCount );
             if ( loadResult != fheroes2::GameMode::START_GAME ) {
                 return loadResult;
             }
 
-            humanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN ) );
-            if ( humanColors.size() != 2 ) {
+            humanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN, true ) );
+            if ( humanColors.size() < 2 ) {
                 return fheroes2::GameMode::MAIN_MENU;
             }
         }
         else {
-            const fheroes2::GameMode mapResult = Game::SelectScenario( 2 );
+            const fheroes2::GameMode mapResult = Game::SelectNetworkScenario();
             if ( mapResult != fheroes2::GameMode::START_GAME ) {
                 return mapResult;
             }
 
-            Players & players = conf.GetPlayers();
-            int humanCount = 0;
-            for ( Player * player : players ) {
-                if ( player == nullptr ) {
-                    continue;
-                }
-                if ( humanCount < 2 && ( player->GetControl() & CONTROL_HUMAN ) ) {
-                    player->SetControl( CONTROL_HUMAN );
-                    ++humanCount;
-                }
-                else {
-                    player->SetControl( CONTROL_AI );
-                }
-            }
-            if ( humanCount < 2 ) {
-                fheroes2::showStandardTextMessage( _( "Network Game" ), _( "This map does not support two human players." ), Dialog::OK );
-                return fheroes2::GameMode::MAIN_MENU;
-            }
-            players.SetStartGame();
-            humanColors = PlayerColorsVector( players.GetColors( CONTROL_HUMAN ) );
-            if ( humanColors.size() != 2 ) {
+            humanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN, true ) );
+            if ( humanColors.size() < 2 ) {
                 return fheroes2::GameMode::MAIN_MENU;
             }
         }
@@ -696,6 +784,22 @@ bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunch
             continue;
         }
 
+        result = extractValue( i, arg, "--network-players", value );
+        if ( result != 0 ) {
+            char * end = nullptr;
+            const long count = value.empty() ? 0 : std::strtol( value.c_str(), &end, 10 );
+            if ( result < 0 || value.empty() || end == value.c_str() || *end != '\0' || count < 2 || count > maxNumOfPlayers ) {
+                std::cerr << "Invalid --network-players value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.humanPlayerCount = static_cast<uint8_t>( count );
+            if ( arg == "--network-players" ) {
+                ++i;
+            }
+            continue;
+        }
+
         result = extractValue( i, arg, "--network-cheat", value );
         if ( result != 0 ) {
             NetworkCheat cheat = NetworkCheat::ExploreAllFog;
@@ -734,6 +838,12 @@ bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunch
 
     if ( !parsed.cheats.empty() && parsed.mode != NetworkLaunchOptions::Mode::Host ) {
         std::cerr << "--network-cheat is only valid with --network-host." << std::endl;
+        printNetworkCommandLineUsage();
+        return false;
+    }
+
+    if ( parsed.humanPlayerCount != 2 && parsed.mode != NetworkLaunchOptions::Mode::Host ) {
+        std::cerr << "--network-players is only valid with --network-host." << std::endl;
         printNetworkCommandLineUsage();
         return false;
     }

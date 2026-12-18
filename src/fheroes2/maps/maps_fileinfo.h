@@ -274,7 +274,8 @@ using MapsFileInfoList = std::vector<Maps::FileInfo>;
 
 namespace Maps
 {
-    // Get all map files.
+    // Get all map files. A humanPlayerCount of 0 returns all maps that
+    // support at least two human players (used by the network host lobby).
     MapsFileInfoList getAllMapFileInfos( const uint8_t humanPlayerCount );
 
     // Get all maps available for the Editor.

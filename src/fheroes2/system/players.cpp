@@ -377,6 +377,8 @@ void Players::SetPlayerControl( const PlayerColor color, const int control )
 
     if ( player ) {
         player->SetControl( control );
+        // HumanColors() is cached; changing a player's control changes its result.
+        humanColors = 0;
     }
 }
 

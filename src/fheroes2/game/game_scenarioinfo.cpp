@@ -101,6 +101,79 @@ namespace
         }
     }
 
+    bool configureNetworkPlayers( const Maps::FileInfo & mapInfo, Players & players, const uint8_t requestedHumanCount )
+    {
+        if ( players.empty() ) {
+            return false;
+        }
+
+        const PlayerColorsSet forcedHumanColors = mapInfo.HumanOnlyColors() & mapInfo.kingdomColors;
+        const PlayerColorsSet availableHumanColors = mapInfo.colorsAvailableForHumans & mapInfo.kingdomColors;
+        const PlayerColorsSet toggleableHumanColors = mapInfo.AllowCompHumanColors() & mapInfo.kingdomColors;
+        const int forcedCount = Color::Count( forcedHumanColors );
+        const int maxHumanCount = Color::Count( availableHumanColors );
+        const int minHumanCount = std::max( 2, forcedCount );
+        if ( maxHumanCount < minHumanCount ) {
+            return false;
+        }
+
+        int desiredHumanCount = requestedHumanCount;
+        if ( desiredHumanCount == 0 ) {
+            desiredHumanCount = 0;
+            for ( const Player * player : players ) {
+                if ( player != nullptr && player->isControlHuman() && !player->isControlAI() ) {
+                    ++desiredHumanCount;
+                }
+            }
+            desiredHumanCount = std::clamp( desiredHumanCount, minHumanCount, maxHumanCount );
+        }
+        else if ( desiredHumanCount < minHumanCount || desiredHumanCount > maxHumanCount ) {
+            return false;
+        }
+
+        PlayerColorsSet humanColors = forcedHumanColors;
+        if ( requestedHumanCount == 0 ) {
+            for ( const Player * player : players ) {
+                if ( player != nullptr && player->isControlHuman() && !player->isControlAI() && ( toggleableHumanColors & player->GetColor() ) ) {
+                    humanColors |= player->GetColor();
+                }
+            }
+        }
+
+        for ( const PlayerColor color : PlayerColorsVector( toggleableHumanColors ) ) {
+            if ( Color::Count( humanColors ) >= desiredHumanCount ) {
+                break;
+            }
+            humanColors |= color;
+        }
+
+        if ( Color::Count( humanColors ) != desiredHumanCount ) {
+            return false;
+        }
+
+        for ( Player * player : players ) {
+            if ( player == nullptr ) {
+                continue;
+            }
+
+            const PlayerColor color = player->GetColor();
+            if ( humanColors & color ) {
+                if ( ( availableHumanColors & color ) == 0 ) {
+                    return false;
+                }
+                player->SetControl( CONTROL_HUMAN );
+            }
+            else {
+                if ( ( forcedHumanColors & color ) != 0 ) {
+                    return false;
+                }
+                player->SetControl( CONTROL_AI );
+            }
+        }
+
+        return true;
+    }
+
     void DrawScenarioStaticInfo( const fheroes2::Rect & rt )
     {
         fheroes2::Display & display = fheroes2::Display::instance();
@@ -523,27 +596,36 @@ fheroes2::GameMode Game::SelectScenario( const uint8_t humanPlayerCount )
     return LoadNewMap();
 }
 
-fheroes2::GameMode Game::LoadNetworkScenario( const Maps::FileInfo & mapInfo )
+fheroes2::GameMode Game::SelectNetworkScenario()
+{
+    AudioManager::PlayMusicAsync( MUS::MAINMENU, Music::PlaybackMode::RESUME_AND_PLAY_INFINITE );
+
+    MapsFileInfoList maps = Maps::getAllMapFileInfos( 0 );
+    if ( maps.empty() ) {
+        fheroes2::showStandardTextMessage( _( "Warning" ), _( "No maps available!" ), Dialog::OK );
+        return fheroes2::GameMode::MAIN_MENU;
+    }
+
+    const fheroes2::GameMode result = ChooseNewMap( maps, 0 );
+    if ( result != fheroes2::GameMode::START_GAME ) {
+        return result;
+    }
+
+    Settings & conf = Settings::Get();
+    if ( !configureNetworkPlayers( conf.getCurrentMapInfo(), conf.GetPlayers(), 0 ) ) {
+        fheroes2::showStandardTextMessage( _( "Network Game" ), _( "This map does not support enough human players." ), Dialog::OK );
+        return fheroes2::GameMode::MAIN_MENU;
+    }
+
+    return LoadNewMap();
+}
+
+fheroes2::GameMode Game::LoadNetworkScenario( const Maps::FileInfo & mapInfo, const uint8_t humanPlayerCount )
 {
     Settings & conf = Settings::Get();
     conf.setCurrentMapInfo( mapInfo );
 
-    Players & players = conf.GetPlayers();
-    int humanCount = 0;
-    for ( Player * player : players ) {
-        if ( player == nullptr ) {
-            continue;
-        }
-        if ( humanCount < 2 && ( player->GetControl() & CONTROL_HUMAN ) ) {
-            player->SetControl( CONTROL_HUMAN );
-            ++humanCount;
-        }
-        else {
-            player->SetControl( CONTROL_AI );
-        }
-    }
-
-    if ( humanCount < 2 ) {
+    if ( !configureNetworkPlayers( mapInfo, conf.GetPlayers(), humanPlayerCount ) ) {
         return fheroes2::GameMode::MAIN_MENU;
     }
 

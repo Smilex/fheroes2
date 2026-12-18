@@ -66,6 +66,10 @@ namespace Network
 
         PlayerColor localColor() const;
         std::vector<PlayerColor> humanColors() const;
+        // Updates the host-authoritative human color/slot assignment before
+        // remote players join. Returns false if a remote player is already
+        // assigned or the new assignment is empty.
+        bool configureHumanColors( std::vector<PlayerColor> humanColors );
         std::vector<PeerId> joinedPeers() const;
         std::vector<PeerId> spectatorPeers() const;
         std::vector<JoinedPlayerInfo> joinedPlayerInfo() const;
@@ -99,8 +103,8 @@ namespace Network
         bool broadcastBattleEvent( const Battle::TraceEvent & event );
         void handleSessionEvent( const SessionEvent & event );
 
-        HostSession _session;
         std::vector<PlayerColor> _humanColors;
+        HostSession _session;
         PlayerColor _localColor{ PlayerColor::NONE };
         std::map<PeerId, PlayerColor> _peerColors;
         std::map<PeerId, JoinedPlayerInfo> _joinedPlayerInfo;

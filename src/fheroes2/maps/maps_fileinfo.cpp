@@ -63,7 +63,6 @@ namespace
     // This function returns an unsorted array. It is a caller responsibility to take care of sorting if needed.
     MapsFileInfoList getValidMaps( const ListFiles & mapFiles, const uint8_t humanPlayerCount, const bool isOriginalMapFormat )
     {
-        assert( humanPlayerCount >= 1 );
 
         MapsFileInfoList result;
         result.reserve( mapFiles.size() );
@@ -92,21 +91,31 @@ namespace
                 }
             }
 
-            const int humanOnlyColorsCount = Color::Count( fi.HumanOnlyColors() );
-            if ( humanOnlyColorsCount > humanPlayerCount ) {
-                // This map requires more human-only players than needed.
-                continue;
+            if ( humanPlayerCount == 0 ) {
+                // Network host map selection: any map supporting at least two
+                // human players can be used; the exact human slots are chosen
+                // later in the lobby.
+                if ( Color::Count( fi.colorsAvailableForHumans & fi.kingdomColors ) < 2 ) {
+                    continue;
+                }
             }
+            else {
+                const int humanOnlyColorsCount = Color::Count( fi.HumanOnlyColors() );
+                if ( humanOnlyColorsCount > humanPlayerCount ) {
+                    // This map requires more human-only players than needed.
+                    continue;
+                }
 
-            const int computerHumanColorsCount = Color::Count( fi.AllowCompHumanColors() );
-            if ( humanPlayerCount > ( humanOnlyColorsCount + computerHumanColorsCount ) ) {
-                // This map does not allow to be played by this number of human players.
-                continue;
-            }
+                const int computerHumanColorsCount = Color::Count( fi.AllowCompHumanColors() );
+                if ( humanPlayerCount > ( humanOnlyColorsCount + computerHumanColorsCount ) ) {
+                    // This map does not allow to be played by this number of human players.
+                    continue;
+                }
 
-            if ( humanOnlyColorsCount == humanPlayerCount ) {
-                // The map has the exact number of human-only players. Make sure that the user cannot select any other players.
-                fi.removeHumanColors( fi.AllowCompHumanColors() );
+                if ( humanOnlyColorsCount == humanPlayerCount ) {
+                    // The map has the exact number of human-only players. Make sure that the user cannot select any other players.
+                    fi.removeHumanColors( fi.AllowCompHumanColors() );
+                }
             }
 
             // Update French language-specific characters to match CP1252.

@@ -24,16 +24,37 @@
 #include <utility>
 #include <vector>
 
+#include "maps_fileinfo.h"
+#include "players.h"
+#include "settings.h"
+
 namespace Network
 {
+    namespace
+    {
+        std::vector<PlayerColor> normalizedColors( std::vector<PlayerColor> colors )
+        {
+            colors.erase( std::remove( colors.begin(), colors.end(), PlayerColor::NONE ), colors.end() );
+            std::sort( colors.begin(), colors.end() );
+            return colors;
+        }
+    }
+
     HostLobby::HostLobby( std::unique_ptr<Transport> transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors )
         : _mapId( std::move( mapId ) )
         , _playerName( std::move( playerName ) )
-        , _humanColors( std::move( humanColors ) )
+        , _humanColors( normalizedColors( std::move( humanColors ) ) )
         , _transport( std::move( transport ) )
         , _session( *_transport, _mapId, _humanColors )
     {
-        _humanColors.erase( std::remove( _humanColors.begin(), _humanColors.end(), PlayerColor::NONE ), _humanColors.end() );
+        Players & players = Settings::Get().GetPlayers();
+        uint32_t nextTeam = 1;
+        for ( const Player * player : players ) {
+            if ( player != nullptr ) {
+                _teams[player->GetColor()] = nextTeam++;
+            }
+        }
+        applyAlliances();
     }
 
     HostLobby::~HostLobby() = default;
@@ -86,6 +107,46 @@ namespace Network
         return result;
     }
 
+    std::vector<LobbySlot> HostLobby::slots() const
+    {
+        std::vector<LobbySlot> result;
+
+        const Settings & conf = Settings::Get();
+        const Maps::FileInfo & mapInfo = conf.getCurrentMapInfo();
+        const std::vector<JoinedPlayerInfo> joined = _session.joinedPlayerInfo();
+
+        for ( const Player * player : conf.GetPlayers() ) {
+            if ( player == nullptr ) {
+                continue;
+            }
+
+            LobbySlot slot;
+            slot.color = player->GetColor();
+            slot.human = player->isControlHuman();
+            slot.humanAllowed = ( mapInfo.colorsAvailableForHumans & slot.color ) != 0;
+            slot.aiAllowed = ( mapInfo.AllowCompHumanColors() & slot.color ) != 0;
+            slot.team = teamOf( slot.color );
+            slot.local = ( slot.color == _session.localColor() );
+            if ( slot.local ) {
+                slot.occupied = true;
+                slot.playerName = _playerName;
+            }
+            else {
+                for ( const JoinedPlayerInfo & info : joined ) {
+                    if ( !info.spectator && info.color == slot.color ) {
+                        slot.occupied = true;
+                        slot.playerName = info.name;
+                        break;
+                    }
+                }
+            }
+
+            result.push_back( std::move( slot ) );
+        }
+
+        return result;
+    }
+
     bool HostLobby::allPlayersJoined() const
     {
         return _session.allPlayersJoined();
@@ -96,11 +157,133 @@ namespace Network
         return _started;
     }
 
+    bool HostLobby::isConfigurationLocked() const
+    {
+        for ( const JoinedPlayerInfo & info : _session.joinedPlayerInfo() ) {
+            if ( !info.spectator ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool HostLobby::setHumanSlot( const PlayerColor color, const bool human )
+    {
+        if ( _started || color == PlayerColor::NONE ) {
+            return false;
+        }
+
+        Player * player = Players::Get( color );
+        if ( player == nullptr ) {
+            return false;
+        }
+        if ( player->isControlHuman() == human ) {
+            return true;
+        }
+        if ( isConfigurationLocked() ) {
+            return false;
+        }
+
+        const Maps::FileInfo & mapInfo = Settings::Get().getCurrentMapInfo();
+        if ( human ) {
+            if ( ( mapInfo.colorsAvailableForHumans & color ) == 0 ) {
+                return false;
+            }
+        }
+        else {
+            if ( color == _session.localColor() || ( mapInfo.HumanOnlyColors() & color ) != 0 ) {
+                return false;
+            }
+            if ( ( mapInfo.AllowCompHumanColors() & color ) == 0 ) {
+                return false;
+            }
+        }
+
+        const int previousControl = player->GetControl();
+        Players::SetPlayerControl( color, human ? CONTROL_HUMAN : CONTROL_AI );
+        const std::vector<PlayerColor> newHumanColors
+            = normalizedColors( PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN, true ) ) );
+        if ( newHumanColors.size() < 2 || !_session.configureHumanColors( newHumanColors ) ) {
+            Players::SetPlayerControl( color, previousControl );
+            return false;
+        }
+
+        _humanColors = newHumanColors;
+        applyAlliances();
+        return true;
+    }
+
+    bool HostLobby::setTeam( const PlayerColor color, const uint32_t team )
+    {
+        if ( _started ) {
+            return false;
+        }
+
+        const Players & players = Settings::Get().GetPlayers();
+        if ( Players::Get( color ) == nullptr ) {
+            return false;
+        }
+
+        const uint32_t playerCount = static_cast<uint32_t>( players.size() );
+        if ( playerCount == 0 || team < 1 || team > playerCount ) {
+            return false;
+        }
+
+        const auto oldIter = _teams.find( color );
+        const uint32_t oldTeam = ( oldIter != _teams.end() ) ? oldIter->second : 0;
+        _teams[color] = team;
+
+        if ( playerCount > 1 ) {
+            bool allSameTeam = true;
+            for ( const Player * player : players ) {
+                if ( player != nullptr && teamOf( player->GetColor() ) != team ) {
+                    allSameTeam = false;
+                    break;
+                }
+            }
+            if ( allSameTeam ) {
+                _teams[color] = oldTeam;
+                return false;
+            }
+        }
+
+        applyAlliances();
+        return true;
+    }
+
+    uint32_t HostLobby::teamOf( const PlayerColor color ) const
+    {
+        const auto iter = _teams.find( color );
+        if ( iter != _teams.end() ) {
+            return iter->second;
+        }
+        return 1;
+    }
+
+    void HostLobby::applyAlliances()
+    {
+        Players & players = Settings::Get().GetPlayers();
+        for ( Player * player : players ) {
+            if ( player == nullptr ) {
+                continue;
+            }
+            const uint32_t team = teamOf( player->GetColor() );
+            PlayerColorsSet friends = static_cast<PlayerColorsSet>( player->GetColor() );
+            for ( const Player * other : players ) {
+                if ( other != nullptr && teamOf( other->GetColor() ) == team ) {
+                    friends |= other->GetColor();
+                }
+            }
+            player->SetFriends( friends );
+        }
+    }
+
     bool HostLobby::startGame()
     {
         if ( _started || !_session.allPlayersJoined() ) {
             return false;
         }
+        applyAlliances();
         if ( !_session.syncWorldState() ) {
             return false;
         }

@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -38,6 +39,19 @@ namespace Network
         PlayerColor color{ PlayerColor::NONE };
         bool spectator{ false };
         bool local{ false };
+    };
+
+    // One configurable map player slot in the host lobby.
+    struct LobbySlot
+    {
+        PlayerColor color{ PlayerColor::NONE };
+        bool human{ false };
+        bool humanAllowed{ false };
+        bool aiAllowed{ false };
+        bool local{ false };
+        bool occupied{ false };
+        std::string playerName;
+        uint32_t team{ 1 };
     };
 
     // Host-side pre-game lobby: owns the transport and host-authoritative game
@@ -59,9 +73,19 @@ namespace Network
 
         const std::string & mapId() const;
         const std::string & playerName() const;
+        // Joined host/client/spectator roster (as before).
         std::vector<LobbyPlayer> players() const;
+        // All map player slots, including AI and not-yet-joined human slots.
+        std::vector<LobbySlot> slots() const;
         bool allPlayersJoined() const;
         bool isStarted() const;
+
+        // Host-only configuration before remote players join.
+        bool isConfigurationLocked() const;
+        bool setHumanSlot( PlayerColor color, bool human );
+        // Assigns a team number (1..player count). Players on the same team are allies.
+        bool setTeam( PlayerColor color, uint32_t team );
+        uint32_t teamOf( PlayerColor color ) const;
 
         // Broadcasts the initial world state and marks the lobby as started.
         // Returns false if players are still missing or the lobby already started.
@@ -70,9 +94,12 @@ namespace Network
         HostGameSession & gameSession();
 
     private:
+        void applyAlliances();
+
         std::string _mapId;
         std::string _playerName;
         std::vector<PlayerColor> _humanColors;
+        std::map<PlayerColor, uint32_t> _teams;
         bool _started{ false };
         std::unique_ptr<Transport> _transport;
         HostGameSession _session;

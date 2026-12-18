@@ -54,7 +54,7 @@ namespace Network
     class HostSession final
     {
     public:
-        HostSession( Transport & transport, std::string mapId, uint32_t firstPlayerSlot = 0 );
+        HostSession( Transport & transport, std::string mapId, uint32_t firstPlayerSlot = 0, uint32_t maxPlayers = 0 );
         ~HostSession();
 
         HostSession( const HostSession & ) = delete;
@@ -72,6 +72,11 @@ namespace Network
         bool isJoined( PeerId peer ) const;
         std::vector<PeerId> joinedPeers() const;
         std::vector<SessionEvent> takeEvents();
+
+        // Sets the maximum number of total player slots (including the host slot).
+        // A value of 0 means no explicit limit. Non-spectator joins are rejected
+        // once all slots are assigned.
+        void setMaxPlayers( uint32_t maxPlayers );
 
     private:
         struct PeerState
@@ -92,6 +97,7 @@ namespace Network
         std::vector<SessionEvent> _events;
         uint32_t _nextSequence{ 1 };
         uint32_t _nextSlot{ 0 };
+        uint32_t _maxPlayers{ 0 };
         bool _started{ false };
     };
 
