@@ -109,7 +109,6 @@ namespace Network
         ClientGameSession & gameSession();
 
     private:
-        std::string _mapId;
         std::string _playerName;
         std::unique_ptr<Transport> _transport;
         ClientGameSession _session;

@@ -1033,3 +1033,27 @@ no source edits before Step 0 map; no commits on master.
   - GNS-enabled CMake build: 58 passed, 0 failed,
   - interactive two-process GUI flow reached Day 2 on both host and client
     without crashes or desynchronization.
+
+## Join-without-map-selection flow
+
+- Fixed the join UX: clients no longer go through map selection or load a
+  local map before connecting.
+  - Host alone selects/configures the map and owns the authoritative map ID.
+  - Join asks only for player name, address/port and spectator choice, then
+    connects with an empty requested map ID.
+  - `HostSession` accepts an empty map ID request and still rejects mismatched
+    non-empty IDs; `ClientSession` adopts the host's map ID from `Welcome`.
+  - Client lobby displays the host-provided map ID once joined.
+  - `ClientGameSession` accepts an empty human-color list for join flow and
+    derives its local player color from the host's first synchronized
+    world-state `Settings`/`Players` snapshot.
+  - `ClientLobby::isReadyToStart()` requires an assigned color for players
+    (spectators remain colorless).
+- Updated `state.network.lobby` so both normal client and spectator join without
+  map selection or preloaded human colors, then verifies adopted map ID and
+  client color assignment after world synchronization.
+- Interactive GUI validation confirmed Join skips the scenario selection dialog
+  entirely, displays the host map ID in the client lobby, adopts Green, and
+  renders the client's explored map after entering the game.
+- Verification: default Make build 56 passed, 0 failed; GNS-enabled CMake build
+  58 passed, 0 failed.

@@ -180,7 +180,8 @@ namespace Network
 
             HelloMessage hello;
             const bool validHello = deserializeHello( protocolMessage.payload, hello );
-            if ( !validHello || hello.mapId != _mapId || hello.playerName.empty() ) {
+            const bool mapMismatch = validHello && !hello.mapId.empty() && hello.mapId != _mapId;
+            if ( !validHello || hello.playerName.empty() || mapMismatch ) {
                 rejectPeer( peer, ( !validHello || hello.playerName.empty() ) ? "invalid hello" : "map mismatch" );
                 return;
             }
@@ -328,6 +329,11 @@ namespace Network
         return _spectator;
     }
 
+    const std::string & ClientSession::mapId() const
+    {
+        return _mapId;
+    }
+
     PeerId ClientSession::hostPeer() const
     {
         return _hostPeer;
@@ -425,11 +431,15 @@ namespace Network
                     }
                     else if ( protocolMessage.type == MessageType::Welcome ) {
                         WelcomeMessage welcome;
-                        if ( !deserializeWelcome( protocolMessage.payload, welcome ) || welcome.mapId != _mapId || welcome.spectator != _spectator ) {
+                        if ( !deserializeWelcome( protocolMessage.payload, welcome ) || welcome.spectator != _spectator
+                             || ( !_mapId.empty() && welcome.mapId != _mapId ) || welcome.mapId.empty() ) {
                             failHandshake( "invalid welcome message" );
                             break;
                         }
 
+                        // A joining client may leave its requested map ID empty and
+                        // accept the host's authoritative map ID from Welcome.
+                        _mapId = welcome.mapId;
                         _joined = true;
                         _connecting = false;
                         _playerSlot = welcome.playerSlot;

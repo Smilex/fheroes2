@@ -115,10 +115,9 @@ namespace Network
 
     ClientLobby::ClientLobby( std::unique_ptr<Transport> transport, std::string mapId, std::string playerName, std::vector<PlayerColor> humanColors,
                               const bool spectator, const bool enableSpectatorPlayback, const bool showSpectatorInterface )
-        : _mapId( std::move( mapId ) )
-        , _playerName( std::move( playerName ) )
+        : _playerName( std::move( playerName ) )
         , _transport( std::move( transport ) )
-        , _session( *_transport, _mapId, _playerName, std::move( humanColors ), enableSpectatorPlayback, showSpectatorInterface, spectator )
+        , _session( *_transport, std::move( mapId ), _playerName, std::move( humanColors ), enableSpectatorPlayback, showSpectatorInterface, spectator )
     {}
 
     ClientLobby::~ClientLobby() = default;
@@ -140,7 +139,7 @@ namespace Network
 
     const std::string & ClientLobby::mapId() const
     {
-        return _mapId;
+        return _session.mapId();
     }
 
     const std::string & ClientLobby::playerName() const
@@ -185,7 +184,10 @@ namespace Network
 
     bool ClientLobby::isReadyToStart() const
     {
-        return _session.isJoined() && _session.isWorldSynced();
+        if ( !_session.isJoined() || !_session.isWorldSynced() ) {
+            return false;
+        }
+        return _session.isSpectator() || _session.localColor() != PlayerColor::NONE;
     }
 
     ClientGameSession & ClientLobby::gameSession()

@@ -115,6 +115,7 @@ namespace Network
         bool isRejected() const;
         const std::string & rejectionReason() const;
         bool isSpectator() const;
+        const std::string & mapId() const;
         PeerId hostPeer() const;
         uint32_t playerSlot() const;
         std::vector<SessionEvent> takeEvents();

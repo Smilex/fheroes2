@@ -30,6 +30,7 @@
 #include "game.h"
 #include "game_io.h"
 #include "game_messages.h"
+#include "players.h"
 #include "settings.h"
 
 namespace Network
@@ -397,6 +398,11 @@ namespace Network
         return _spectator;
     }
 
+    const std::string & ClientGameSession::mapId() const
+    {
+        return _session.mapId();
+    }
+
     bool ClientGameSession::isWorldSynced() const
     {
         return _worldSynced;
@@ -473,6 +479,12 @@ namespace Network
                 _localColor = PlayerColor::NONE;
                 _joined = true;
             }
+            else if ( _humanColors.empty() ) {
+                // Join-without-map-selection flow: the authoritative human color
+                // list arrives with the host's first world-state snapshot.
+                _localColor = PlayerColor::NONE;
+                _joined = true;
+            }
             else {
                 _localColor = colorForSlot( _humanColors, _playerSlot );
                 _joined = ( _localColor != PlayerColor::NONE );
@@ -486,6 +498,11 @@ namespace Network
         case SessionEventType::MessageReceived: {
             if ( event.message.type == MessageType::WorldState ) {
                 if ( Game::DeserializeWorldState( event.message.payload ) ) {
+                    if ( !_spectator && _joined && _localColor == PlayerColor::NONE ) {
+                        const std::vector<PlayerColor> hostHumanColors
+                            = PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN ) );
+                        _localColor = colorForSlot( hostHumanColors, _playerSlot );
+                    }
                     _worldSynced = true;
                     ++_worldStateUpdates;
                 }

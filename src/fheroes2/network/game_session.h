@@ -119,6 +119,7 @@ namespace Network
         bool isRejected() const;
         const std::string & rejectionReason() const;
         bool isSpectator() const;
+        const std::string & mapId() const;
         bool isWorldSynced() const;
         uint32_t worldStateUpdates() const;
         uint32_t turnStarts() const;

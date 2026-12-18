@@ -3241,8 +3241,8 @@ return false;
         }
 
         Network::HostLobby host( std::move( hostTransport ), "test-map", "HostPlayer", humanColors );
-        Network::ClientLobby client( std::move( clientTransport ), "test-map", "Alice", humanColors );
-        Network::ClientLobby spectator( std::move( spectatorTransport ), "test-map", "Watcher", humanColors, true );
+        Network::ClientLobby client( std::move( clientTransport ), std::string(), "Alice", std::vector<PlayerColor>() );
+        Network::ClientLobby spectator( std::move( spectatorTransport ), std::string(), "Watcher", std::vector<PlayerColor>(), true );
         Network::ClientLobby badClient( std::move( badTransport ), "wrong-map", "Bob", humanColors );
 
         const Network::Endpoint endpoint{ "127.0.0.1", 24681 };
@@ -3274,8 +3274,8 @@ return false;
 
         if ( host.mapId() != "test-map" || host.playerName() != "HostPlayer" || !host.allPlayersJoined() || host.isStarted() || !client.isJoined()
              || !badClient.isRejected() || badClient.rejectionReason() != "map mismatch" || client.playerSlot() != 1
-             || client.localColor() != humanColors[1] || !spectator.isSpectator() || spectator.playerSlot() != 0
-             || spectator.localColor() != PlayerColor::NONE ) {
+             || client.mapId() != "test-map" || client.localColor() != PlayerColor::NONE || !spectator.isSpectator() || spectator.playerSlot() != 0
+             || spectator.mapId() != "test-map" || spectator.localColor() != PlayerColor::NONE ) {
             return false;
         }
 
@@ -3310,7 +3310,8 @@ return false;
             client.process();
             spectator.process();
         }
-        if ( !client.isReadyToStart() || !spectator.isReadyToStart() || client.gameSession().worldStateUpdates() != 1
+        if ( !client.isReadyToStart() || !spectator.isReadyToStart() || client.localColor() != humanColors[1]
+             || spectator.localColor() != PlayerColor::NONE || client.gameSession().worldStateUpdates() != 1
              || spectator.gameSession().worldStateUpdates() != 1 || !host.gameSession().requestOrders() ) {
             return false;
         }

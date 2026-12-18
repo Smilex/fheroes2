@@ -244,7 +244,8 @@ namespace
                 const fheroes2::Text title( lobby.isSpectator() ? _( "Joining as Spectator" ) : _( "Joining Network Game" ), fheroes2::FontType::normalYellow() );
                 title.draw( roi.x + 16, roi.y + 16, roi.width - 32, display );
 
-                const fheroes2::Text mapText( std::string( _( "Map: " ) ) + lobby.mapId(), fheroes2::FontType::normalWhite() );
+                const std::string mapLine = lobby.mapId().empty() ? _( "Map: waiting for host..." ) : std::string( _( "Map: " ) ) + lobby.mapId();
+                const fheroes2::Text mapText( mapLine, fheroes2::FontType::normalWhite() );
                 mapText.draw( roi.x + 16, roi.y + 46, roi.width - 32, display );
 
                 const fheroes2::Text nameText( std::string( _( "Player: " ) ) + lobby.playerName(), fheroes2::FontType::normalWhite() );
@@ -305,36 +306,40 @@ fheroes2::GameMode Game::NetworkMenu()
     Settings & conf = Settings::Get();
     conf.SetGameType( Game::TYPE_NETWORK );
 
-    const fheroes2::GameMode mapResult = Game::SelectScenario( 2 );
-    if ( mapResult != fheroes2::GameMode::START_GAME ) {
-        return mapResult;
-    }
+    std::string mapId;
+    std::vector<PlayerColor> humanColors;
+    if ( isHost ) {
+        const fheroes2::GameMode mapResult = Game::SelectScenario( 2 );
+        if ( mapResult != fheroes2::GameMode::START_GAME ) {
+            return mapResult;
+        }
 
-    Players & players = conf.GetPlayers();
-    int humanCount = 0;
-    for ( Player * player : players ) {
-        if ( player == nullptr ) {
-            continue;
+        Players & players = conf.GetPlayers();
+        int humanCount = 0;
+        for ( Player * player : players ) {
+            if ( player == nullptr ) {
+                continue;
+            }
+            if ( humanCount < 2 && ( player->GetControl() & CONTROL_HUMAN ) ) {
+                player->SetControl( CONTROL_HUMAN );
+                ++humanCount;
+            }
+            else {
+                player->SetControl( CONTROL_AI );
+            }
         }
-        if ( humanCount < 2 && ( player->GetControl() & CONTROL_HUMAN ) ) {
-            player->SetControl( CONTROL_HUMAN );
-            ++humanCount;
+        if ( humanCount < 2 ) {
+            fheroes2::showStandardTextMessage( _( "Network Game" ), _( "This map does not support two human players." ), Dialog::OK );
+            return fheroes2::GameMode::MAIN_MENU;
         }
-        else {
-            player->SetControl( CONTROL_AI );
+        players.SetStartGame();
+        humanColors = PlayerColorsVector( players.GetColors( CONTROL_HUMAN ) );
+        if ( humanColors.size() != 2 ) {
+            return fheroes2::GameMode::MAIN_MENU;
         }
-    }
-    if ( humanCount < 2 ) {
-        fheroes2::showStandardTextMessage( _( "Network Game" ), _( "This map does not support two human players." ), Dialog::OK );
-        return fheroes2::GameMode::MAIN_MENU;
-    }
-    players.SetStartGame();
-    const std::vector<PlayerColor> humanColors = PlayerColorsVector( players.GetColors( CONTROL_HUMAN ) );
-    if ( humanColors.size() != 2 ) {
-        return fheroes2::GameMode::MAIN_MENU;
-    }
 
-    const std::string mapId = System::GetFileName( conf.getCurrentMapInfo().filename );
+        mapId = System::GetFileName( conf.getCurrentMapInfo().filename );
+    }
 
     std::string playerName = isHost ? "Host" : "Player";
     if ( !askText( _( "Enter your name:" ), playerName, 16 ) || playerName.empty() ) {
@@ -374,7 +379,11 @@ fheroes2::GameMode Game::NetworkMenu()
     const int spectatorAnswer = fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Join as a spectator (watch without playing)?" ), Dialog::YES | Dialog::NO );
     const bool isSpectator = ( spectatorAnswer == Dialog::YES );
 
-    auto lobby = std::make_unique<Network::ClientLobby>( std::move( transport ), mapId, playerName, humanColors, isSpectator, isSpectator, false );
+    // Joining clients do not choose a map locally: the host's map ID and the
+    // authoritative human-color assignment arrive during handshake and world
+    // synchronization.
+    auto lobby = std::make_unique<Network::ClientLobby>( std::move( transport ), std::string(), playerName, std::vector<PlayerColor>(), isSpectator, isSpectator,
+                                                         false );
     if ( !lobby->connect( Network::Endpoint{ address, port } ) ) {
         fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Unable to connect to host." ), Dialog::OK );
         return fheroes2::GameMode::MAIN_MENU;
