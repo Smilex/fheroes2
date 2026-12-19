@@ -2648,8 +2648,9 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
 
         hero->GetPath().Reset();
         hero->GetPath().setPath( pathToUse );
+        hero->ShowPath( true );
 
-        if ( !hero->GetPath().isValidForMovement() || !hero->MayStillMove( false, true ) ) {
+        if ( !hero->GetPath().isValidForMovement() ) {
             if ( !pathBlocked ) {
                 result.blockedHeroIds.push_back( order.heroId );
             }
@@ -2659,6 +2660,12 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
 
         if ( pathBlocked ) {
             reportBlockedPath();
+        }
+
+        if ( !hero->MayStillMove( false, true ) ) {
+            // The hero cannot spend any movement points this turn. Keep the
+            // route visible as a red next-turn movement plan.
+            continue;
         }
 
         _startHeroMove( *hero );
@@ -2844,11 +2851,17 @@ fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResol
 
         hero->GetPath().Reset();
         hero->GetPath().setPath( pathToUse );
+        hero->ShowPath( true );
 
-        if ( !hero->GetPath().isValidForMovement() || !hero->MayStillMove( false, true ) ) {
+        if ( !hero->GetPath().isValidForMovement() ) {
             if ( !pathBlocked ) {
                 result.blockedHeroIds.push_back( order.heroId );
             }
+            continue;
+        }
+
+        if ( !hero->MayStillMove( false, true ) ) {
+            // Preserve an entirely future movement plan for the next turn.
             continue;
         }
 

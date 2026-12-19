@@ -1623,3 +1623,36 @@ no source edits before Step 0 map; no commits on master.
     payload round-trips and malformed guards.
 - Verification: default Make build 72 passed, 0 failed; GNS-enabled CMake build
   74 passed, 0 failed.
+
+## Next-turn movement planning and headless NPC removal
+
+- Next-turn movement planning:
+  - `collectHeroMoveOrder()` now accepts a valid path even when the hero has no
+    movement points left (or only enough for part of the route), while still
+    requiring the hero to be active and owned by the ordering player.
+  - `ShowPathOrStartMoveHero()` no longer submits a network live move for a
+    planned path when the hero cannot move this turn; the order remains queued
+    and resolves at end of turn.
+  - Order resolution keeps the planned path attached to the hero with
+    `ShowPath( true )` when no movement points are available this turn, and
+    naturally leaves the red remainder after partially executing the green
+    prefix. The retained path is persisted in world state, recalculated by
+    `Kingdom::ActionBeforeTurn()` next day, and shown with `ICN::ROUTERED` for
+    steps beyond the hero's remaining movement points.
+- Headless battle victory cleanup:
+  - `runActionObjectFadeOutAnimation()` now removes the actual map object when
+    running headless instead of relying on the UI fade animation destructor.
+    This fixes remote/host headless battle resolution leaving defeated
+    overworld monsters on the map, which previously crashed when a hero walked
+    onto the stale monster tile.
+- Added headless tests:
+  - `simultaneous.next_turn_path_planning`: verifies selecting and resolving a
+    route with zero movement points keeps an all-red visible path, survives
+    serialize/deserialize, becomes executable next day, and preserves the red
+    remainder after partially executing a multi-turn path.
+  - `state.network.remote_battle_monster_removed`: resolves a remote player's
+    battle against an overworld monster through `HostGameSession`, verifies the
+    battle and victory, checks the monster object and metadata are cleared, and
+    then moves the hero onto the cleared tile.
+- Verification: default Make build 74 passed, 0 failed; GNS-enabled CMake build
+  76 passed, 0 failed.

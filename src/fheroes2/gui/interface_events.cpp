@@ -89,7 +89,7 @@ void Interface::AdventureMap::ShowPathOrStartMoveHero( Heroes * hero, const int3
         const PlayerOrder * existing = _activeOrders->findHeroMove( hero->GetID() );
         if ( existing != nullptr && existing->tileIndex == destinationIdx ) {
             if ( _ordersAreDeferred ) {
-                if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
+                if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) && hero->MayStillMove( true, true ) ) {
                     const PlayerOrder orderCopy = *existing;
                     TurnOrders liveOrders;
                     liveOrders.color = _activeOrders->color;

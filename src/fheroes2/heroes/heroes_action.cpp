@@ -254,14 +254,19 @@ namespace
 
         assert( objectUID != 0 );
 
-        if ( !Game::isHeadlessMode() ) {
-            Interface::AdventureMap & I = Interface::AdventureMap::Get();
-            I.getGameArea().runSingleObjectAnimation( std::make_shared<Interface::ObjectFadingOutInfo>( objectUID, tile.GetIndex(), objectType ) );
-
-            // Update radar in the place of the removed object.
-            I.getRadar().SetRenderArea( { Maps::GetPoint( tile.GetIndex() ), { 1, 1 } } );
-            I.setRedraw( Interface::REDRAW_RADAR );
+        if ( Game::isHeadlessMode() ) {
+            if ( actualObjectType != MP2::OBJ_NONE ) {
+                Maps::removeObjectFromTileByType( tile, actualObjectType );
+            }
+            return;
         }
+
+        Interface::AdventureMap & I = Interface::AdventureMap::Get();
+        I.getGameArea().runSingleObjectAnimation( std::make_shared<Interface::ObjectFadingOutInfo>( objectUID, tile.GetIndex(), objectType ) );
+
+        // Update radar in the place of the removed object.
+        I.getRadar().SetRenderArea( { Maps::GetPoint( tile.GetIndex() ), { 1, 1 } } );
+        I.setRedraw( Interface::REDRAW_RADAR );
 
         // If there is a map bug the Object Animation destructor is not able to properly remove this object from the map.
         if ( actualObjectType != objectType && actualObjectType != MP2::OBJ_NONE ) {

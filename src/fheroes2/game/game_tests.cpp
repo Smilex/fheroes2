@@ -6519,6 +6519,287 @@ return false;
         return mode == fheroes2::GameMode::CANCEL && result.isPathBlocked( hero0->GetID() ) && hero0->isActive() && hero0->GetIndex() == destination - 1;
     }
 
+    bool testNextTurnPathPlanning( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        if ( runStart < 0 ) {
+            return false;
+        }
+
+        Heroes * hero0 = findHeroForColor( humanColors[0] );
+        Heroes * hero1 = findHeroForColor( humanColors[1] );
+        if ( hero0 == nullptr || hero1 == nullptr ) {
+            return false;
+        }
+        const int32_t hero0Id = hero0->GetID();
+        const int32_t hero1Id = hero1->GetID();
+        const PlayerColor heroColor = hero0->GetColor();
+        relocateHeroesToOpenRun( *hero0, *hero1, runStart );
+        const int32_t destination = runStart + 2;
+
+        // A hero with no movement points can still plan a route for next turn.
+        hero0->GetPath().Reset();
+        hero0->ResetMovePoints();
+
+        TurnOrders plannedOrders;
+        plannedOrders.color = heroColor;
+        if ( !collectHeroMoveOrder( plannedOrders, *hero0, destination ) ) {
+            return false;
+        }
+        const PlayerOrder * plannedOrder = plannedOrders.findHeroMove( hero0Id );
+        if ( plannedOrder == nullptr || plannedOrder->path.size() < 2 || !plannedOrder->pathShown ) {
+            return false;
+        }
+
+        Route::Path preview( *hero0 );
+        preview.setPath( plannedOrder->path );
+        preview.Show();
+        if ( !preview.isValidForMovement() || preview.GetAllowedSteps() != 0 || !preview.isShow() ) {
+            return false;
+        }
+
+        // Resolution keeps the entirely red plan on the hero for the next turn.
+        TurnResolutionResult plannedResult;
+        if ( Game::ResolveTurnOrders( plannedOrders, plannedResult, false ) != fheroes2::GameMode::CANCEL || plannedResult.isPathBlocked( hero0Id )
+             || hero0->GetIndex() != runStart || hero0->GetPath().GetDestinationIndex() != destination || !hero0->GetPath().isShow()
+             || hero0->GetPath().GetAllowedSteps() != 0 ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> plannedState = Game::SerializeWorldState();
+        const uint64_t plannedHash = Game::HashWorldState();
+        if ( plannedState.empty() || !Game::DeserializeWorldState( plannedState ) ) {
+            return false;
+        }
+        Heroes * plannedHero = currentWorld.GetHeroes( hero0Id );
+        if ( plannedHero == nullptr || Game::HashWorldState() != plannedHash || plannedHero->GetPath().GetDestinationIndex() != destination
+             || !plannedHero->GetPath().isShow() || plannedHero->GetPath().GetAllowedSteps() != 0 ) {
+            return false;
+        }
+
+        // Next day the retained plan receives green steps and can be executed.
+        currentWorld.NewDay();
+        currentWorld.GetKingdom( heroColor ).ActionBeforeTurn();
+        plannedHero = currentWorld.GetHeroes( hero0Id );
+        if ( plannedHero == nullptr || plannedHero->GetIndex() != runStart || !plannedHero->GetPath().isValidForMovement()
+             || plannedHero->GetPath().GetDestinationIndex() != destination || plannedHero->GetPath().GetAllowedSteps() <= 0 ) {
+            return false;
+        }
+
+        TurnOrders nextTurnOrders;
+        nextTurnOrders.color = heroColor;
+        if ( !collectHeroMoveOrder( nextTurnOrders, *plannedHero, destination ) ) {
+            return false;
+        }
+        TurnResolutionResult nextTurnResult;
+        if ( Game::ResolveTurnOrders( nextTurnOrders, nextTurnResult, false ) != fheroes2::GameMode::CANCEL || nextTurnResult.isPathBlocked( hero0Id )
+             || plannedHero->GetIndex() != destination ) {
+            return false;
+        }
+
+        // A partially executed multi-turn path keeps the red remainder.
+        hero0 = currentWorld.GetHeroes( hero0Id );
+        hero1 = currentWorld.GetHeroes( hero1Id );
+        if ( hero0 == nullptr || hero1 == nullptr ) {
+            return false;
+        }
+        relocateHeroesToOpenRun( *hero0, *hero1, runStart );
+        hero0->GetPath().Reset();
+        hero0->ResetMovePoints();
+
+        TurnOrders partialOrders;
+        partialOrders.color = heroColor;
+        const int32_t partialDestination = runStart + 3;
+        if ( !collectHeroMoveOrder( partialOrders, *hero0, partialDestination ) ) {
+            return false;
+        }
+        const PlayerOrder * partialOrder = partialOrders.findHeroMove( hero0Id );
+        if ( partialOrder == nullptr || partialOrder->path.size() < 2 ) {
+            return false;
+        }
+        const int32_t firstStepIndex = partialOrder->path.front().GetIndex();
+        const size_t originalStepCount = partialOrder->path.size();
+        hero0->IncreaseMovePoints( partialOrder->path.front().GetPenalty() );
+
+        TurnResolutionResult partialResult;
+        if ( Game::ResolveTurnOrders( partialOrders, partialResult, false ) != fheroes2::GameMode::CANCEL || partialResult.isPathBlocked( hero0Id )
+             || hero0->GetIndex() != firstStepIndex || hero0->GetPath().empty() || hero0->GetPath().size() != originalStepCount - 1
+             || hero0->GetPath().GetDestinationIndex() != partialDestination || !hero0->GetPath().isShow()
+             || hero0->GetPath().GetAllowedSteps() != 0 ) {
+            return false;
+        }
+
+        currentWorld.NewDay();
+        currentWorld.GetKingdom( heroColor ).ActionBeforeTurn();
+        Heroes * partialHero = currentWorld.GetHeroes( hero0Id );
+        if ( partialHero == nullptr || partialHero->GetIndex() != firstStepIndex || !partialHero->GetPath().isValidForMovement()
+             || partialHero->GetPath().GetDestinationIndex() != partialDestination || partialHero->GetPath().GetAllowedSteps() <= 0 ) {
+            return false;
+        }
+
+        TurnOrders remainderOrders;
+        remainderOrders.color = heroColor;
+        if ( !collectHeroMoveOrder( remainderOrders, *partialHero, partialDestination ) ) {
+            return false;
+        }
+        TurnResolutionResult remainderResult;
+        return Game::ResolveTurnOrders( remainderOrders, remainderResult, false ) == fheroes2::GameMode::CANCEL
+               && !remainderResult.isPathBlocked( hero0Id ) && partialHero->GetIndex() == partialDestination;
+    }
+
+    bool testRemoteBattleMonsterRemoved( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( true );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        Heroes * hostHero = findHeroForColor( humanColors[0] );
+        Heroes * remoteHero = findHeroForColor( humanColors[1] );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        const int32_t remoteHeroId = remoteHero->GetID();
+        relocateHeroesToOpenRun( *remoteHero, *hostHero, runStart );
+
+        remoteHero->GetArmy().Clean();
+        remoteHero->GetArmy().JoinTroop( Monster( Monster::PEASANT ), 8, false );
+
+        const int32_t targetTile = runStart + 1;
+        Maps::Tile & monsterTile = currentWorld.getTile( targetTile );
+        Maps::setMonsterOnTile( monsterTile, Monster( Monster::PEASANT ), 2 );
+        Maps::setMonsterOnTileJoinCondition( monsterTile, Monster::JOIN_CONDITION_SKIP );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "remote-battle-map", humanColors, "HostBattle" );
+        Network::ClientGameSession client( *clientTransport, "remote-battle-map", "RemoteBattle", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24696 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.localColor() != remoteColor || currentWorld.GetHeroes( remoteHeroId ) == nullptr ) {
+            return false;
+        }
+
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        if ( !collectHeroMoveOrder( remoteOrders, *currentWorld.GetHeroes( remoteHeroId ), targetTile ) || !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+
+        bool battleRecorded = false;
+        bool remoteHeroWon = false;
+        for ( const TurnResolutionResult & result : results ) {
+            for ( const ResolvedBattle & battle : result.battles ) {
+                if ( battle.initiatingHeroId == remoteHeroId ) {
+                    battleRecorded = true;
+                    remoteHeroWon = remoteHeroWon || battle.result.isAttackerWin();
+                }
+            }
+        }
+        if ( !battleRecorded || !remoteHeroWon ) {
+            return false;
+        }
+
+        Heroes * resolvedHero = currentWorld.GetHeroes( remoteHeroId );
+        if ( resolvedHero == nullptr || !resolvedHero->isActive() ) {
+            return false;
+        }
+
+        Maps::Tile & resolvedTile = currentWorld.getTile( targetTile );
+        if ( resolvedTile.getMainObjectType() == MP2::OBJ_MONSTER ) {
+            return false;
+        }
+        for ( const uint32_t value : resolvedTile.metadata() ) {
+            if ( value != 0 ) {
+                return false;
+            }
+        }
+
+        // After the NPC is gone the tile must be walkable without triggering a
+        // stale monster action or crashing.
+        resolvedHero->GetPath().Reset();
+        resolvedHero->ResetMovePoints();
+        resolvedHero->IncreaseMovePoints( resolvedHero->GetMaxMovePoints() );
+        currentWorld.resetPathfinder();
+
+        TurnOrders followupOrders;
+        followupOrders.color = remoteColor;
+        if ( !collectHeroMoveOrder( followupOrders, *resolvedHero, targetTile ) ) {
+            return false;
+        }
+        TurnResolutionResult followupResult;
+        const bool movedOntoTile = Game::ResolveTurnOrders( followupOrders, followupResult, false ) == fheroes2::GameMode::CANCEL
+                                   && !followupResult.isPathBlocked( remoteHeroId ) && resolvedHero->GetIndex() == targetTile
+                                   && currentWorld.getTile( targetTile ).getHero() == resolvedHero;
+
+        client.shutdown();
+        host.shutdown();
+        return movedOntoTile;
+    }
+
     bool testMultiHeroOrders( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -6836,6 +7117,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.lobby_map_after_connect", [&mapPath]() { return testNetworkLobbyMapAfterConnect( mapPath ); } },
         { "state.network.turn_status", [&mapPath]() { return testNetworkTurnStatus( mapPath ); } },
         { "state.network.ally_battle_viewer", [&mapPath]() { return testNetworkAllyBattleViewer( mapPath ); } },
+        { "state.network.remote_battle_monster_removed", [&mapPath]() { return testRemoteBattleMonsterRemoved( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
@@ -6869,6 +7151,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "simultaneous.blocked_mine_captured", [&mapPath]() { return testBlockedActualMineCaptured( mapPath ); } },
         { "simultaneous.blocked_monster_removed", [&mapPath]() { return testBlockedActualMonsterRemoved( mapPath ); } },
         { "simultaneous.scripted_turns", [&mapPath]() { return testScriptedSimultaneousTurns( mapPath ); } },
+        { "simultaneous.next_turn_path_planning", [&mapPath]() { return testNextTurnPathPlanning( mapPath ); } },
         { "simultaneous.session_restores_windows", [&mapPath]() { return testSimultaneousSessionRestoresWindows( mapPath ); } },
         { "simultaneous.session_blocked_order", [&mapPath]() { return testSimultaneousSessionBlockedOrder( mapPath ); } },
         { "simultaneous.multi_hero_orders", [&mapPath]() { return testMultiHeroOrders( mapPath ); } },
