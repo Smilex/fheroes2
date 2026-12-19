@@ -2656,8 +2656,8 @@ const PlayerOrder * Interface::AdventureMap::findActivePlayerOrder( const Heroes
     return _activeOrders->findHeroMove( hero.GetID() );
 }
 
-fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions,
-                                                               const bool allowCameraMovement )
+fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result,
+                                                               const std::vector<DecisionOrder> * providedDecisions, const bool allowCameraMovement )
 {
     const ResolutionDecisionScope decisionScope( result, providedDecisions );
 
@@ -2901,8 +2901,8 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
     return fheroes2::GameMode::CANCEL;
 }
 
-fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive, const std::vector<DecisionOrder> * providedDecisions,
-                                            const bool allowCameraMovement )
+fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive,
+                                            const std::vector<DecisionOrder> * providedDecisions, const bool allowCameraMovement )
 {
     if ( interactive ) {
         return Interface::AdventureMap::Get().ResolveTurnOrders( orders, result, providedDecisions, allowCameraMovement );
