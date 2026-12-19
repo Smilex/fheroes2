@@ -23,6 +23,7 @@
 
 #include "system.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdlib>
 #include <functional>
@@ -37,13 +38,27 @@
 #include "tools.h"
 
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#include <ipifcons.h>
+#if defined( _MSC_VER )
+#pragma comment( lib, "iphlpapi.lib" )
+#endif
 #elif defined( TARGET_PS_VITA )
 #include <algorithm>
 #endif
 
-#if !defined( _WIN32 ) && !defined( ANDROID ) && !defined( TARGET_PS_VITA )
+#if defined( _WIN32 ) || ( !defined( ANDROID ) && !defined( TARGET_PS_VITA ) && !defined( TARGET_NINTENDO_SWITCH ) )
+#define FHEROES2_HAS_LOCAL_IPV4_LOOKUP
+#endif
+
+#if !defined( _WIN32 ) && !defined( ANDROID ) && !defined( TARGET_PS_VITA ) && !defined( TARGET_NINTENDO_SWITCH )
+#include <arpa/inet.h>
 #include <dirent.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <strings.h>
 #endif
 
@@ -591,6 +606,78 @@ std::string System::fsPathToString( const std::filesystem::path & path )
 #else
     return path.string();
 #endif
+}
+
+std::vector<std::string> System::GetLocalIPv4Addresses()
+{
+    std::vector<std::string> result;
+    std::vector<std::string> linkLocal;
+
+    [[maybe_unused]] const auto addAddress = [&result, &linkLocal]( const uint8_t * bytes ) {
+        if ( bytes == nullptr || bytes[0] == 0 || bytes[0] == 127 ) {
+            return;
+        }
+
+        const std::string address = std::to_string( bytes[0] ) + "." + std::to_string( bytes[1] ) + "." + std::to_string( bytes[2] ) + "."
+                                    + std::to_string( bytes[3] );
+        std::vector<std::string> & target = ( bytes[0] == 169 && bytes[1] == 254 ) ? linkLocal : result;
+        if ( std::find( target.begin(), target.end(), address ) == target.end() ) {
+            target.push_back( address );
+        }
+    };
+
+#if defined( _WIN32 )
+    ULONG bufferSize = 15000;
+    std::vector<uint8_t> buffer( bufferSize );
+    PIP_ADAPTER_ADDRESSES addresses = reinterpret_cast<PIP_ADAPTER_ADDRESSES>( buffer.data() );
+    ULONG status = GetAdaptersAddresses( AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, nullptr, addresses,
+                                        &bufferSize );
+    while ( status == ERROR_BUFFER_OVERFLOW ) {
+        buffer.resize( bufferSize );
+        addresses = reinterpret_cast<PIP_ADAPTER_ADDRESSES>( buffer.data() );
+        status = GetAdaptersAddresses( AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, nullptr, addresses,
+                                       &bufferSize );
+    }
+
+    if ( status == NO_ERROR ) {
+        for ( const IP_ADAPTER_ADDRESSES * adapter = addresses; adapter != nullptr; adapter = adapter->Next ) {
+            if ( adapter->OperStatus != IfOperStatusUp || adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK ) {
+                continue;
+            }
+
+            for ( const IP_ADAPTER_UNICAST_ADDRESS * unicast = adapter->FirstUnicastAddress; unicast != nullptr; unicast = unicast->Next ) {
+                const sockaddr * sockAddr = unicast->Address.lpSockaddr;
+                if ( sockAddr == nullptr || sockAddr->sa_family != AF_INET ) {
+                    continue;
+                }
+
+                const sockaddr_in * addr = reinterpret_cast<const sockaddr_in *>( sockAddr );
+                addAddress( reinterpret_cast<const uint8_t *>( &addr->sin_addr ) );
+            }
+        }
+    }
+#elif defined( FHEROES2_HAS_LOCAL_IPV4_LOOKUP )
+    ifaddrs * interfaces = nullptr;
+    if ( getifaddrs( &interfaces ) == 0 ) {
+        for ( const ifaddrs * ifa = interfaces; ifa != nullptr; ifa = ifa->ifa_next ) {
+            if ( ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET ) {
+                continue;
+            }
+            if ( ( ifa->ifa_flags & IFF_UP ) == 0 || ( ifa->ifa_flags & IFF_LOOPBACK ) != 0 ) {
+                continue;
+            }
+
+            const sockaddr_in * addr = reinterpret_cast<const sockaddr_in *>( ifa->ifa_addr );
+            addAddress( reinterpret_cast<const uint8_t *>( &addr->sin_addr ) );
+        }
+        freeifaddrs( interfaces );
+    }
+#endif
+
+    if ( result.empty() ) {
+        result = std::move( linkLocal );
+    }
+    return result;
 }
 
 tm System::GetTM( const time_t time )

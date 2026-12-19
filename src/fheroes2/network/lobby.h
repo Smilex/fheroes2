@@ -78,12 +78,18 @@ namespace Network
         // Joined host/client/spectator roster (as before).
         std::vector<LobbyPlayer> players() const;
         // All map player slots, including AI and not-yet-joined human slots.
+        // Empty until a map is selected.
         std::vector<LobbySlot> slots() const;
+        // Number of human seats required by currently connected players
+        // (host plus connected non-spectator clients).
+        int requiredHumanSlots() const;
         bool allPlayersJoined() const;
         bool isStarted() const;
 
-        // Host-only configuration before remote players join.
-        bool isConfigurationLocked() const;
+        // Applies a newly loaded map/save while preserving the transport and
+        // connected clients. Existing clients keep their slot numbers and are
+        // assigned human colors in slot order.
+        bool applyMapConfiguration( std::string mapId, std::vector<PlayerColor> humanColors, bool preserveSavedConfiguration );
         bool setHumanSlot( PlayerColor color, bool human );
         // Assigns a team number (1..player count). Players on the same team are allies.
         bool setTeam( PlayerColor color, uint32_t team );

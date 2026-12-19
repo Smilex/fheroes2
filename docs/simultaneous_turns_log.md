@@ -1408,3 +1408,50 @@ no source edits before Step 0 map; no commits on master.
   gold/day preserved.
 - Verification: default Make build 67 passed, 0 failed; GNS-enabled CMake build
   69 passed, 0 failed.
+
+## Lobby IP display, post-connect map selection and stability fixes
+
+- Host lobby now shows the host's local non-loopback IPv4 addresses
+  (`System::GetLocalIPv4Addresses()` via `getifaddrs()` on Unix-like systems
+  and `GetAdaptersAddresses()` on Windows) and the listen port so the address
+  can be shared directly.
+- Changed interactive host flow:
+  - Host enters name/port and opens the lobby immediately without choosing a
+    map first; clients can connect and wait in the lobby.
+  - Host lobby has clickable `SELECT MAP` and `LOAD GAME` controls available at
+    any time before starting. Selecting a map/save updates connected clients'
+    lobby state, map ID, slot roster, assigned colors and teams live.
+  - Existing connected clients keep their fixed player slot numbers; map
+    selection requires enough human-capable slots for all connected players
+    and assigns those colors in slot order. Human/AI slot changes remain
+    possible for unoccupied/eligible slots after clients join.
+  - Map selection while clients are connected filters to maps supporting the
+    required number of human seats. Loading a save promotes additional
+    AI-capable map slots to human if needed for connected players.
+  - Client lobby displays the host-selected map and waiting state before a map
+    is chosen and updates when the host selects or changes it.
+- Fixed host lobby mouse input: removed a bare `LocalEvent::MouseClickLeft()`
+  call that consumed the click before the OK button could process it.
+- Stability fixes for remote-player freezes:
+  - Removed per-tile AI world-state notifications and throttled intermediate
+    AI updates to at most one changed snapshot per 120 ms; the final state is
+    synced explicitly at the end of each AI turn.
+  - `ClientGameSession` now collapses multiple queued `WorldState` snapshots in
+    one network processing batch to the latest authoritative state instead of
+    deserializing every intermediate snapshot.
+- Protocol version raised to 7 (`LobbyState` now also carries the selected map
+  ID; empty `Welcome.mapId` is accepted for the pre-map lobby).
+- Added/updated headless tests:
+  - `state.network.lobby_map_after_connect`: clients connect before map
+    selection, receive empty-map lobby state, then get map/color assignment and
+    start after host applies map configuration.
+  - `state.network.ai_turn_stream`: verifies queued AI snapshots collapse to the
+    latest state.
+  - `state.network.protocol_session`: updated `LobbyState` map ID round-trip
+    and malformed guards.
+- Interactive validation:
+  - Host lobby displayed `Host IP: 192.168.0.148` and port.
+  - Mouse clicks on OK worked for both host and client lobbies, launching the
+    game.
+- Verification: default Make build 68 passed, 0 failed; GNS-enabled CMake build
+  70 passed, 0 failed.

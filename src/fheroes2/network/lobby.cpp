@@ -49,6 +49,12 @@ namespace Network
         , _transport( std::move( transport ) )
         , _session( *_transport, _mapId, _humanColors )
     {
+        if ( _mapId.empty() || _humanColors.empty() ) {
+            // A host may open the lobby before selecting a map so clients can
+            // connect first.
+            return;
+        }
+
         Players & players = Settings::Get().GetPlayers();
         if ( preserveSavedConfiguration ) {
             // Rebuild team assignments from the saved player friendships so
@@ -135,6 +141,9 @@ namespace Network
     std::vector<LobbySlot> HostLobby::slots() const
     {
         std::vector<LobbySlot> result;
+        if ( _mapId.empty() ) {
+            return result;
+        }
 
         const Settings & conf = Settings::Get();
         const Maps::FileInfo & mapInfo = conf.getCurrentMapInfo();
@@ -178,6 +187,7 @@ namespace Network
     {
         LobbyStateMessage state;
         state.hostName = _playerName;
+        state.mapId = _mapId;
 
         for ( const LobbySlot & slot : slots() ) {
             LobbySlotInfo info;
@@ -215,7 +225,7 @@ namespace Network
 
     bool HostLobby::allPlayersJoined() const
     {
-        return _session.allPlayersJoined();
+        return !_mapId.empty() && !_humanColors.empty() && _session.allPlayersJoined();
     }
 
     bool HostLobby::isStarted() const
@@ -223,19 +233,73 @@ namespace Network
         return _started;
     }
 
-    bool HostLobby::isConfigurationLocked() const
+    int HostLobby::requiredHumanSlots() const
     {
+        int required = 1;
         for ( const JoinedPlayerInfo & info : _session.joinedPlayerInfo() ) {
             if ( !info.spectator ) {
-                return true;
+                ++required;
             }
         }
-        return false;
+        return required;
+    }
+
+    bool HostLobby::applyMapConfiguration( std::string mapId, std::vector<PlayerColor> humanColors, const bool preserveSavedConfiguration )
+    {
+        if ( _started || mapId.empty() ) {
+            return false;
+        }
+
+        humanColors = normalizedColors( std::move( humanColors ) );
+        if ( humanColors.size() < static_cast<size_t>( requiredHumanSlots() ) ) {
+            return false;
+        }
+
+        if ( !_session.configureHumanColors( humanColors ) ) {
+            return false;
+        }
+
+        _mapId = std::move( mapId );
+        _humanColors = std::move( humanColors );
+        _teams.clear();
+
+        Players & players = Settings::Get().GetPlayers();
+        if ( preserveSavedConfiguration ) {
+            std::map<PlayerColorsSet, uint32_t> friendMaskToTeam;
+            uint32_t nextTeam = 1;
+            for ( const Player * player : players ) {
+                if ( player == nullptr ) {
+                    continue;
+                }
+                PlayerColorsSet mask = player->GetFriends();
+                if ( mask == 0 ) {
+                    mask = static_cast<PlayerColorsSet>( player->GetColor() );
+                }
+                const auto [iter, inserted] = friendMaskToTeam.emplace( mask, nextTeam );
+                if ( inserted ) {
+                    ++nextTeam;
+                }
+                _teams[player->GetColor()] = iter->second;
+            }
+        }
+        else {
+            uint32_t nextTeam = 1;
+            for ( const Player * player : players ) {
+                if ( player != nullptr ) {
+                    _teams[player->GetColor()] = nextTeam++;
+                }
+            }
+        }
+
+        applyAlliances();
+        _lastLobbyStateSignature.clear();
+        refreshLobbyState();
+        return true;
     }
 
     bool HostLobby::setHumanSlot( const PlayerColor color, const bool human )
     {
-        if ( _started || color == PlayerColor::NONE ) {
+        if ( _started || _mapId.empty() || color == PlayerColor::NONE ) {
             return false;
         }
 
@@ -245,9 +309,6 @@ namespace Network
         }
         if ( player->isControlHuman() == human ) {
             return true;
-        }
-        if ( isConfigurationLocked() ) {
-            return false;
         }
 
         const Maps::FileInfo & mapInfo = Settings::Get().getCurrentMapInfo();
@@ -263,13 +324,20 @@ namespace Network
             if ( ( mapInfo.AllowCompHumanColors() & color ) == 0 ) {
                 return false;
             }
+
+            // An occupied remote player slot cannot be turned into an AI slot.
+            for ( const JoinedPlayerInfo & info : _session.joinedPlayerInfo() ) {
+                if ( !info.spectator && info.color == color ) {
+                    return false;
+                }
+            }
         }
 
         const int previousControl = player->GetControl();
         Players::SetPlayerControl( color, human ? CONTROL_HUMAN : CONTROL_AI );
         const std::vector<PlayerColor> newHumanColors
             = normalizedColors( PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN, true ) ) );
-        if ( newHumanColors.size() < 2 || !_session.configureHumanColors( newHumanColors ) ) {
+        if ( newHumanColors.size() < static_cast<size_t>( requiredHumanSlots() ) || !_session.configureHumanColors( newHumanColors ) ) {
             Players::SetPlayerControl( color, previousControl );
             return false;
         }
@@ -282,7 +350,7 @@ namespace Network
 
     bool HostLobby::setTeam( const PlayerColor color, const uint32_t team )
     {
-        if ( _started ) {
+        if ( _started || _mapId.empty() ) {
             return false;
         }
 
@@ -348,7 +416,7 @@ namespace Network
 
     bool HostLobby::startGame()
     {
-        if ( _started || !_session.allPlayersJoined() ) {
+        if ( _started || _mapId.empty() || !_session.allPlayersJoined() ) {
             return false;
         }
         applyAlliances();

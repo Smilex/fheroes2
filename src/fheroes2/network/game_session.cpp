@@ -69,7 +69,7 @@ namespace Network
 
     HostGameSession::HostGameSession( Transport & transport, std::string mapId, std::vector<PlayerColor> humanColors )
         : _humanColors( normalizedHumanColors( std::move( humanColors ) ) )
-        , _session( transport, std::move( mapId ), _humanColors.empty() ? 0 : 1, static_cast<uint32_t>( _humanColors.size() ) )
+        , _session( transport, std::move( mapId ), 1, _humanColors.empty() ? static_cast<uint32_t>( maxNumOfPlayers ) : static_cast<uint32_t>( _humanColors.size() ) )
     {
         _localColor = _humanColors.empty() ? PlayerColor::NONE : _humanColors.front();
 
@@ -122,13 +122,32 @@ namespace Network
     bool HostGameSession::configureHumanColors( std::vector<PlayerColor> humanColors )
     {
         humanColors = normalizedHumanColors( std::move( humanColors ) );
-        if ( humanColors.empty() || !_peerColors.empty() ) {
+        if ( humanColors.empty() ) {
             return false;
+        }
+
+        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( !info.spectator && info.slot >= humanColors.size() ) {
+                return false;
+            }
         }
 
         _humanColors = std::move( humanColors );
         _localColor = _humanColors.front();
         _session.setMaxPlayers( static_cast<uint32_t>( _humanColors.size() ) );
+
+        // Reassign already-connected peer colors according to their fixed
+        // player slot numbers. This allows map or slot changes inside the lobby
+        // while clients are connected.
+        for ( auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( info.spectator ) {
+                continue;
+            }
+            info.color = colorForSlot( _humanColors, info.slot );
+            if ( info.color != PlayerColor::NONE ) {
+                _peerColors[peer] = info.color;
+            }
+        }
         return true;
     }
 
@@ -597,6 +616,9 @@ namespace Network
 
     const std::string & ClientGameSession::mapId() const
     {
+        if ( _hasLobbyState && !_lobbyState.mapId.empty() ) {
+            return _lobbyState.mapId;
+        }
         return _session.mapId();
     }
 
@@ -679,15 +701,8 @@ namespace Network
         return true;
     }
 
-    bool ClientGameSession::applyNextDeferredWorldState()
+    bool ClientGameSession::applyWorldStatePayload( const std::vector<uint8_t> & payload )
     {
-        if ( _deferredWorldStates.empty() ) {
-            return false;
-        }
-
-        std::vector<uint8_t> payload = std::move( _deferredWorldStates.front() );
-        _deferredWorldStates.pop_front();
-
         if ( !Game::DeserializeWorldState( payload ) ) {
             return false;
         }
@@ -699,6 +714,17 @@ namespace Network
         _worldSynced = true;
         ++_worldStateUpdates;
         return true;
+    }
+
+    bool ClientGameSession::applyNextDeferredWorldState()
+    {
+        if ( _deferredWorldStates.empty() ) {
+            return false;
+        }
+
+        std::vector<uint8_t> payload = std::move( _deferredWorldStates.front() );
+        _deferredWorldStates.pop_front();
+        return applyWorldStatePayload( payload );
     }
 
     void ClientGameSession::applyDeferredWorldStates()
@@ -734,8 +760,20 @@ namespace Network
     {
         _session.process();
         const std::vector<SessionEvent> events = _session.takeEvents();
+        _hasLatestWorldState = false;
+        _latestWorldStatePayload.clear();
         for ( const SessionEvent & event : events ) {
             handleSessionEvent( event );
+        }
+        if ( _hasLatestWorldState ) {
+            if ( !_pendingLiveMoves.empty() ) {
+                _deferredWorldStates.push_back( std::move( _latestWorldStatePayload ) );
+            }
+            else {
+                applyWorldStatePayload( _latestWorldStatePayload );
+            }
+            _hasLatestWorldState = false;
+            _latestWorldStatePayload.clear();
         }
     }
 
@@ -770,13 +808,9 @@ namespace Network
                 if ( !_pendingLiveMoves.empty() ) {
                     _deferredWorldStates.push_back( event.message.payload );
                 }
-                else if ( Game::DeserializeWorldState( event.message.payload ) ) {
-                    if ( !_spectator && _joined && _localColor == PlayerColor::NONE ) {
-                        const std::vector<PlayerColor> hostHumanColors = PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN ) );
-                        _localColor = colorForSlot( hostHumanColors, _playerSlot );
-                    }
-                    _worldSynced = true;
-                    ++_worldStateUpdates;
+                else {
+                    _latestWorldStatePayload = event.message.payload;
+                    _hasLatestWorldState = true;
                 }
             }
             else if ( event.message.type == MessageType::LiveMoveStart ) {
@@ -791,13 +825,15 @@ namespace Network
                 if ( deserializeLobbyState( event.message.payload, state ) ) {
                     _lobbyState = std::move( state );
                     _hasLobbyState = true;
-                    if ( !_spectator && _joined && _localColor == PlayerColor::NONE ) {
+                    if ( !_spectator && _joined ) {
+                        PlayerColor assignedColor = PlayerColor::NONE;
                         for ( const LobbySlotInfo & slot : _lobbyState.slots ) {
                             if ( slot.playerSlot == static_cast<int32_t>( _playerSlot ) && slot.color != 0 ) {
-                                _localColor = static_cast<PlayerColor>( slot.color );
+                                assignedColor = static_cast<PlayerColor>( slot.color );
                                 break;
                             }
                         }
+                        _localColor = assignedColor;
                     }
                 }
             }

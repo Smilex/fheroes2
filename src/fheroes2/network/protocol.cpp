@@ -244,7 +244,7 @@ namespace Network
         }
 
         std::vector<uint8_t> out;
-        if ( !writeString( out, message.hostName ) ) {
+        if ( !writeString( out, message.hostName ) || !writeString( out, message.mapId ) ) {
             return {};
         }
         writeU32( out, static_cast<uint32_t>( message.slots.size() ) );
@@ -273,7 +273,7 @@ namespace Network
     {
         size_t offset = 0;
         LobbyStateMessage decoded;
-        if ( !readString( data, offset, decoded.hostName ) ) {
+        if ( !readString( data, offset, decoded.hostName ) || !readString( data, offset, decoded.mapId ) ) {
             return false;
         }
 

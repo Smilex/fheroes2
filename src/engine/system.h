@@ -1,6 +1,6 @@
 /***************************************************************************
  *   fheroes2: https://github.com/ihhub/fheroes2                           *
- *   Copyright (C) 2019 - 2025                                             *
+ *   Copyright (C) 2019 - 2026                                             *
  *                                                                         *
  *   Free Heroes2 Engine: http://sourceforge.net/projects/fheroes2         *
  *   Copyright (C) 2013 by Andrey Afletdinov <fheroes2@gmail.com>          *
@@ -63,6 +63,9 @@ namespace System
 
     bool IsFile( const std::string_view path );
     bool IsDirectory( const std::string_view path );
+
+    // Returns local non-loopback IPv4 addresses for sharing a LAN host address.
+    std::vector<std::string> GetLocalIPv4Addresses();
 
     bool GetCaseInsensitivePath( const std::string_view path, std::string & correctedPath );
 

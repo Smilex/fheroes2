@@ -173,6 +173,7 @@ namespace Network
 
     private:
         void handleSessionEvent( const SessionEvent & event );
+        bool applyWorldStatePayload( const std::vector<uint8_t> & payload );
 
         ClientSession _session;
         std::vector<PlayerColor> _humanColors;
@@ -190,6 +191,8 @@ namespace Network
         std::vector<Battle::TraceEvent> _battleEvents;
         std::deque<TurnOrders> _pendingLiveMoves;
         std::deque<std::vector<uint8_t>> _deferredWorldStates;
+        std::vector<uint8_t> _latestWorldStatePayload;
+        bool _hasLatestWorldState{ false };
         std::unique_ptr<BattleSpectatorStream> _spectatorStream;
     };
 }

@@ -114,6 +114,10 @@ target_link_libraries(
 	${USE_SDL_VERSION}::${USE_SDL_VERSION}main
 	)
 
+if(WIN32)
+	target_link_libraries(fheroes2 iphlpapi)
+endif()
+
 if(ENABLE_NETWORKING)
 	find_package(GameNetworkingSockets CONFIG REQUIRED)
 

@@ -443,7 +443,7 @@ namespace Network
                     else if ( protocolMessage.type == MessageType::Welcome ) {
                         WelcomeMessage welcome;
                         if ( !deserializeWelcome( protocolMessage.payload, welcome ) || welcome.spectator != _spectator
-                             || ( !_mapId.empty() && welcome.mapId != _mapId ) || welcome.mapId.empty() ) {
+                             || ( !_mapId.empty() && !welcome.mapId.empty() && welcome.mapId != _mapId ) ) {
                             failHandshake( "invalid welcome message" );
                             break;
                         }

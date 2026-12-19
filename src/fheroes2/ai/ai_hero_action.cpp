@@ -2377,7 +2377,6 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
                     if ( AIIsShowAnimationForHero( hero, colors ) ) {
                         gameArea.SetCenter( hero.GetCenter() );
                     }
-                    Game::notifyNetworkHostAIUpdate();
                 }
                 else {
                     const fheroes2::Point movement( hero.MovementDirection() );

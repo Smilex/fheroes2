@@ -2567,6 +2567,7 @@ return false;
 
         Network::LobbyStateMessage lobbyState;
         lobbyState.hostName = "HostPlayer";
+        lobbyState.mapId = "map-A";
         Network::LobbySlotInfo hostSlot;
         hostSlot.color = static_cast<uint8_t>( PlayerColor::BLUE );
         hostSlot.human = true;
@@ -2591,7 +2592,8 @@ return false;
         const std::vector<uint8_t> lobbyStateEncoded = Network::serializeLobbyState( lobbyState );
         Network::LobbyStateMessage lobbyStateDecoded;
         if ( lobbyStateEncoded.empty() || !Network::deserializeLobbyState( lobbyStateEncoded, lobbyStateDecoded )
-             || lobbyStateDecoded.hostName != lobbyState.hostName || lobbyStateDecoded.slots.size() != 2 ) {
+             || lobbyStateDecoded.hostName != lobbyState.hostName || lobbyStateDecoded.mapId != lobbyState.mapId
+             || lobbyStateDecoded.slots.size() != 2 ) {
 return false;
         }
         const Network::LobbySlotInfo & hostSlotDecoded = lobbyStateDecoded.slots[0];
@@ -2606,7 +2608,7 @@ return false;
         }
 
         std::vector<uint8_t> invalidLobby = lobbyStateEncoded;
-        invalidLobby[16] = 0;
+        invalidLobby[23] = 0;
         if ( Network::deserializeLobbyState( invalidLobby, lobbyStateDecoded )
              || Network::deserializeLobbyState( std::vector<uint8_t>( lobbyStateEncoded.begin(), lobbyStateEncoded.end() - 1 ), lobbyStateDecoded ) ) {
 return false;
@@ -4100,7 +4102,7 @@ return false;
         }
 
         Network::HostLobby host( std::move( hostTransport ), "multi-lobby-map", "HostMulti", initialHumanColors );
-        if ( host.slots().size() != 3 || host.isConfigurationLocked() ) {
+        if ( host.slots().size() != 3 ) {
             return false;
         }
 
@@ -4159,7 +4161,7 @@ return false;
             extraClient.process();
         }
 
-        if ( !host.allPlayersJoined() || !host.isConfigurationLocked() || !client1.isJoined() || !client2.isJoined() || !extraClient.isRejected()
+        if ( !host.allPlayersJoined() || !client1.isJoined() || !client2.isJoined() || !extraClient.isRejected()
              || extraClient.rejectionReason() != "lobby is full" || host.setHumanSlot( addedHumanColor, false ) ) {
             return false;
         }
@@ -4376,6 +4378,106 @@ return false;
         return true;
     }
 
+    bool testNetworkLobbyMapAfterConnect( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> initialHumanColors;
+        if ( !loadMapFixture( mapPath, initialHumanColors ) || initialHumanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        Settings & conf = Settings::Get();
+        Maps::FileInfo & mapInfo = conf.getCurrentMapInfo();
+        Players & players = conf.GetPlayers();
+
+        PlayerColor addedHumanColor = PlayerColor::NONE;
+        for ( const PlayerColor color : PlayerColorsVector( Color::allPlayerColors() ) ) {
+            if ( Players::Get( color ) == nullptr ) {
+                addedHumanColor = color;
+                break;
+            }
+        }
+        if ( addedHumanColor == PlayerColor::NONE ) {
+            return false;
+        }
+
+        Player * addedPlayer = new Player( addedHumanColor );
+        addedPlayer->SetRace( Race::KNGT );
+        addedPlayer->SetControl( CONTROL_AI );
+        addedPlayer->SetFriends( static_cast<PlayerColorsSet>( addedHumanColor ) );
+        addedPlayer->SetPlay( true );
+        players.push_back( addedPlayer );
+        Players::Set( addedHumanColor, addedPlayer );
+        mapInfo.kingdomColors |= addedHumanColor;
+        mapInfo.colorsAvailableForHumans |= addedHumanColor;
+        mapInfo.colorsAvailableForComp |= addedHumanColor;
+
+        std::vector<PlayerColor> expectedHumanColors{ initialHumanColors[0], initialHumanColors[1], addedHumanColor };
+        std::sort( expectedHumanColors.begin(), expectedHumanColors.end() );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto client1Transport = network.createTransport();
+        auto client2Transport = network.createTransport();
+        if ( !hostTransport || !client1Transport || !client2Transport ) {
+            return false;
+        }
+
+        Network::HostLobby host( std::move( hostTransport ), std::string(), "HostLateMap", std::vector<PlayerColor>() );
+        Network::ClientLobby client1( std::move( client1Transport ), std::string(), "LateA", std::vector<PlayerColor>() );
+        Network::ClientLobby client2( std::move( client2Transport ), std::string(), "LateB", std::vector<PlayerColor>() );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24693 };
+        if ( !host.start( endpoint ) || !client1.connect( endpoint ) || !client2.connect( endpoint ) ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 20 && ( !client1.isJoined() || !client2.isJoined() ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( !client1.isJoined() || !client2.isJoined() || host.allPlayersJoined() || !host.slots().empty() || host.requiredHumanSlots() != 3 ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && ( !client1.hasLobbyState() || !client2.hasLobbyState() ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( !client1.hasLobbyState() || !client2.hasLobbyState() || client1.lobbyState().hostName != "HostLateMap"
+             || !client1.lobbyState().mapId.empty() || client1.localColor() != PlayerColor::NONE ) {
+            return false;
+        }
+
+        if ( !host.applyMapConfiguration( "late-map", expectedHumanColors, false ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && ( client1.localColor() == PlayerColor::NONE || client2.localColor() == PlayerColor::NONE ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( client1.lobbyState().mapId != "late-map" || client1.localColor() != expectedHumanColors[1]
+             || client2.localColor() != expectedHumanColors[2] || host.requiredHumanSlots() != 3 ) {
+            return false;
+        }
+        if ( !host.allPlayersJoined() || !host.startGame() ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !client1.isReadyToStart() || !client2.isReadyToStart() ); ++i ) {
+            client1.process();
+            client2.process();
+        }
+        if ( !client1.isReadyToStart() || !client2.isReadyToStart() ) {
+            return false;
+        }
+
+        client2.shutdown();
+        client1.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testNetworkLobby( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -4560,6 +4662,28 @@ return false;
             spectator.process();
         }
         if ( client.worldStateUpdates() != 2 || spectator.worldStateUpdates() != 2 ) {
+            return false;
+        }
+
+        // Multiple AI snapshots queued in one network batch should collapse to
+        // the latest authoritative state instead of deserializing every update.
+        const int32_t goldBeforeBatch = World::Get().GetKingdom( humanColors[0] ).GetFunds().gold;
+        Funds secondFunds;
+        secondFunds.gold = 888;
+        World::Get().GetKingdom( humanColors[0] ).AddFundsResource( secondFunds );
+        if ( !host.syncWorldStateIfChanged() ) {
+            return false;
+        }
+        Funds thirdFunds;
+        thirdFunds.gold = 999;
+        World::Get().GetKingdom( humanColors[0] ).AddFundsResource( thirdFunds );
+        if ( !host.syncWorldStateIfChanged() ) {
+            return false;
+        }
+        client.process();
+        spectator.process();
+        if ( client.worldStateUpdates() != 3 || spectator.worldStateUpdates() != 3
+             || World::Get().GetKingdom( humanColors[0] ).GetFunds().gold != goldBeforeBatch + 888 + 999 ) {
             return false;
         }
 
@@ -6003,6 +6127,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.lobby", [&mapPath]() { return testNetworkLobby( mapPath ); } },
         { "state.network.multiplayer_lobby", [&mapPath]() { return testNetworkMultiplayerLobby( mapPath ); } },
         { "state.network.save_load_lobby", [&mapPath]() { return testNetworkSaveLoadLobby( mapPath ); } },
+        { "state.network.lobby_map_after_connect", [&mapPath]() { return testNetworkLobbyMapAfterConnect( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS

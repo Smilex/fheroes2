@@ -596,13 +596,20 @@ fheroes2::GameMode Game::SelectScenario( const uint8_t humanPlayerCount )
     return LoadNewMap();
 }
 
-fheroes2::GameMode Game::SelectNetworkScenario()
+fheroes2::GameMode Game::SelectNetworkScenario( const uint8_t minimumHumanPlayers )
 {
     AudioManager::PlayMusicAsync( MUS::MAINMENU, Music::PlaybackMode::RESUME_AND_PLAY_INFINITE );
 
+    const int requiredHumanPlayers = std::clamp<int>( minimumHumanPlayers, 2, maxNumOfPlayers );
+
     MapsFileInfoList maps = Maps::getAllMapFileInfos( 0 );
+    maps.erase( std::remove_if( maps.begin(), maps.end(),
+                                [requiredHumanPlayers]( const Maps::FileInfo & info ) {
+                                    return Color::Count( info.colorsAvailableForHumans & info.kingdomColors ) < requiredHumanPlayers;
+                                } ),
+                maps.end() );
     if ( maps.empty() ) {
-        fheroes2::showStandardTextMessage( _( "Warning" ), _( "No maps available!" ), Dialog::OK );
+        fheroes2::showStandardTextMessage( _( "Warning" ), _( "No maps available for the current number of players!" ), Dialog::OK );
         return fheroes2::GameMode::MAIN_MENU;
     }
 
@@ -612,7 +619,10 @@ fheroes2::GameMode Game::SelectNetworkScenario()
     }
 
     Settings & conf = Settings::Get();
-    if ( !configureNetworkPlayers( conf.getCurrentMapInfo(), conf.GetPlayers(), 0 ) ) {
+    const Maps::FileInfo & mapInfo = conf.getCurrentMapInfo();
+    const int forcedHumans = Color::Count( mapInfo.HumanOnlyColors() & mapInfo.kingdomColors );
+    const int desiredHumans = std::max( requiredHumanPlayers, forcedHumans );
+    if ( !configureNetworkPlayers( mapInfo, conf.GetPlayers(), static_cast<uint8_t>( desiredHumans ) ) ) {
         fheroes2::showStandardTextMessage( _( "Network Game" ), _( "This map does not support enough human players." ), Dialog::OK );
         return fheroes2::GameMode::MAIN_MENU;
     }
