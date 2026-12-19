@@ -1656,3 +1656,35 @@ no source edits before Step 0 map; no commits on master.
     then moves the hero onto the cleared tile.
 - Verification: default Make build 74 passed, 0 failed; GNS-enabled CMake build
   76 passed, 0 failed.
+
+## Preserve camera across battles/turns and animate streamed AI movement
+
+- Camera preservation:
+  - Added `Interface::AdventureMap::ResetFocusKeepingCamera()` which restores
+    focus/UI state without changing the adventure map's center.
+  - Network host/client update loops and live-move refresh paths now use it so
+    authoritative updates and remote battle completion no longer jump the
+    camera to the first hero or castle.
+  - Network `HumanTurn()` retains the existing selected hero/castle focus and
+    camera center across turn boundaries instead of resetting to the first hero.
+- Animated AI movement streaming:
+  - AI hero tile steps now broadcast a single-step `LiveMoveStart` event on the
+    same reliable channel before the matching authoritative `WorldState`
+    snapshot, so clients receive and defer the snapshot until the movement
+    animation is played.
+  - The host filters AI step events to steps visible to at least one human
+    player and forces a matching snapshot for each animated step; hidden
+    movement continues using throttled snapshots.
+  - Previews for AI-controlled heroes skip `SetFocus` and the AI movement hook
+    via `Heroes::SetMove( true, false )`, skip AI planner/action side effects,
+    use AI animation delays/speed, and follow the moving visible bot without
+    changing local player focus/UI.
+  - `ClientGameSession::applyWorldStatePayload()` now clears stale changed-AI
+    hero tracking before detecting the next snapshot's changed hero.
+- Added headless test:
+  - `state.network.ai_move_animation_stream`: verifies visible AI step
+    `LiveMoveStart` payload fields, deferred matching snapshot application,
+    changed AI hero detection, and clearing stale AI hero tracking on a
+    subsequent unchanged snapshot.
+- Verification: default Make build 75 passed, 0 failed; GNS-enabled CMake build
+  77 passed, 0 failed.

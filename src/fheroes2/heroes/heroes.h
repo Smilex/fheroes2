@@ -563,7 +563,7 @@ public:
     void Move2Dest( const int32_t destinationIndex );
     bool isMoveEnabled() const;
     bool CanMove() const;
-    void SetMove( const bool enable );
+    void SetMove( const bool enable, const bool notifyAI = true );
 
     bool isAction() const
     {

@@ -1663,7 +1663,7 @@ bool Heroes::CanMove() const
     return _movePoints >= ( tile.isRoad() ? Maps::Ground::roadPenalty : Maps::Ground::GetPenalty( tile, GetLevelSkill( Skill::Secondary::PATHFINDING ) ) );
 }
 
-void Heroes::SetMove( const bool enable )
+void Heroes::SetMove( const bool enable, const bool notifyAI /* = true */ )
 {
     if ( enable ) {
         if ( Modes( ENABLEMOVE ) ) {
@@ -1672,7 +1672,7 @@ void Heroes::SetMove( const bool enable )
 
         ResetModes( SLEEPER );
 
-        if ( isControlAI() ) {
+        if ( notifyAI && isControlAI() ) {
             AI::Planner::Get().HeroesBeginMovement( *this );
         }
 
@@ -2059,7 +2059,7 @@ void Heroes::ActionNewPosition( const bool allowMonsterAttack )
         }
     }
 
-    if ( isControlAI() ) {
+    if ( isControlAI() && !Game::isNetworkPreviewMode() ) {
         AI::Planner::Get().HeroesActionNewPosition( *this );
     }
 

@@ -53,6 +53,7 @@
 #include "game_network.h"
 #include "game_over.h"
 #include "game_static.h"
+#include "game_turn_orders.h"
 #include "heroes.h"
 #include "interface_base.h"
 #include "interface_gamearea.h"
@@ -84,6 +85,29 @@
 
 namespace
 {
+    bool buildNetworkAIMoveOrder( const Heroes & hero, PlayerOrder & order )
+    {
+        const Route::Path & path = hero.GetPath();
+        if ( !path.isValidForMovement() ) {
+            return false;
+        }
+
+        const Route::Step & step = path.front();
+        if ( step.GetFrom() != hero.GetIndex() || !Maps::isValidAbsIndex( step.GetIndex() ) ) {
+            return false;
+        }
+
+        order = PlayerOrder{};
+        order.type = OrderType::MoveHero;
+        order.heroId = hero.GetID();
+        order.tileIndex = step.GetIndex();
+        order.path.push_back( step );
+        order.pathShown = false;
+        order.destinationObjectType = world.getTile( step.GetIndex() ).getMainObjectType();
+        order.destinationObjectOwner = world.ColorCapturedObject( step.GetIndex() );
+        return true;
+    }
+
     PlayerColorsSet AIGetAllianceColors()
     {
         // accumulate colors
@@ -2322,8 +2346,16 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
             // ready for jump steps.
             hero.resetHeroSprite();
 
+            PlayerOrder networkMoveOrder;
+            const bool hasNetworkMoveOrder = buildNetworkAIMoveOrder( hero, networkMoveOrder );
+
             hero.Move( true );
-            Game::notifyNetworkHostAIUpdate();
+            if ( hasNetworkMoveOrder && hero.GetIndex() == networkMoveOrder.tileIndex ) {
+                Game::notifyNetworkHostAIMovement( hero, networkMoveOrder );
+            }
+            else {
+                Game::notifyNetworkHostAIUpdate();
+            }
             recenterNeeded = true;
 
             if ( hero.isAction() ) {
@@ -2374,8 +2406,16 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
                     hero.SetSpriteIndex( heroAnimationSpriteId - 1 );
                 }
 
+                PlayerOrder networkMoveOrder;
+                const bool hasNetworkMoveOrder = buildNetworkAIMoveOrder( hero, networkMoveOrder );
+
                 if ( hero.Move( noMovementAnimation ) ) {
-                    Game::notifyNetworkHostAIUpdate();
+                    if ( hasNetworkMoveOrder && hero.GetIndex() == networkMoveOrder.tileIndex ) {
+                        Game::notifyNetworkHostAIMovement( hero, networkMoveOrder );
+                    }
+                    else {
+                        Game::notifyNetworkHostAIUpdate();
+                    }
                     if ( AIIsShowAnimationForHero( hero, colors ) ) {
                         gameArea.SetCenter( hero.GetCenter() );
                     }

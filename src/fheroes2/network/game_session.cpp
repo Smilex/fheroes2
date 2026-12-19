@@ -39,6 +39,7 @@
 #include "heroes.h"
 #include "kingdom.h"
 #include "localevent.h"
+#include "maps.h"
 #include "players.h"
 #include "protocol.h"
 #include "settings.h"
@@ -348,6 +349,36 @@ namespace Network
     bool HostGameSession::broadcastAITurnEnd()
     {
         return _session.broadcast( MessageType::AITurnEnd, {}, Channel::Control, SendMode::ReliableOrdered );
+    }
+
+    bool HostGameSession::broadcastHeroMoveStart( const PlayerColor color, const PlayerOrder & order )
+    {
+        if ( _joinedPlayerInfo.empty() || color == PlayerColor::NONE || order.type != OrderType::MoveHero || order.path.empty() ) {
+            return false;
+        }
+
+        PlayerColorsSet observerColors = 0;
+        for ( const PlayerColor humanColor : _humanColors ) {
+            observerColors |= Players::GetPlayerFriends( humanColor );
+        }
+        if ( observerColors == 0 ) {
+            return false;
+        }
+
+        const Route::Step & step = order.path.front();
+        if ( !Maps::isTileVisibleForColors( step.GetFrom(), observerColors ) && !Maps::isTileVisibleForColors( step.GetIndex(), observerColors ) ) {
+            return false;
+        }
+
+        TurnOrders orders;
+        orders.color = color;
+        orders.orders.push_back( order );
+        const std::vector<uint8_t> payload = serializeTurnOrdersPayload( orders );
+        if ( payload.empty() ) {
+            return false;
+        }
+        // Use the same channel as WorldState to preserve event/snapshot ordering.
+        return _session.broadcast( MessageType::LiveMoveStart, payload, Channel::Control, SendMode::ReliableOrdered );
     }
 
     bool HostGameSession::requestOrders()
@@ -1295,6 +1326,8 @@ namespace Network
 
     bool ClientGameSession::applyWorldStatePayload( const std::vector<uint8_t> & payload )
     {
+        _lastChangedAIHeroId = -1;
+
         std::map<int32_t, int32_t> aiHeroPositions;
         if ( _activeAITurnColor != PlayerColor::NONE ) {
             for ( const Heroes * hero : world.GetKingdom( _activeAITurnColor ).GetHeroes() ) {

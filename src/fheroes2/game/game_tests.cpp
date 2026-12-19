@@ -5408,6 +5408,162 @@ return false;
         return true;
     }
 
+    bool testNetworkAIMoveAnimationStream( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor aiColor = humanColors[1];
+        Heroes * aiHero = findHeroForColor( aiColor );
+        if ( runStart < 0 || aiHero == nullptr ) {
+            return false;
+        }
+
+        const int32_t aiHeroId = aiHero->GetID();
+        aiHero->GetPath().Reset();
+        aiHero->SetMove( false );
+        aiHero->Move2Dest( runStart );
+        for ( const PlayerColor color : humanColors ) {
+            currentWorld.ClearFog( color );
+        }
+        currentWorld.resetPathfinder();
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "ai-animation-map", humanColors, "HostAI" );
+        Network::ClientGameSession client( *clientTransport, "ai-animation-map", "RemoteAI", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24697 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != humanColors[1] ) {
+            return false;
+        }
+
+        aiHero = currentWorld.GetHeroes( aiHeroId );
+        if ( aiHero == nullptr ) {
+            return false;
+        }
+
+        TurnOrders pathOrders;
+        pathOrders.color = aiColor;
+        if ( !collectHeroMoveOrder( pathOrders, *aiHero, runStart + 1 ) ) {
+            return false;
+        }
+        const PlayerOrder * pathOrder = pathOrders.findHeroMove( aiHeroId );
+        if ( pathOrder == nullptr || pathOrder->path.empty() ) {
+            return false;
+        }
+
+        PlayerOrder stepOrder = *pathOrder;
+        stepOrder.path.clear();
+        stepOrder.path.push_back( pathOrder->path.front() );
+        stepOrder.tileIndex = stepOrder.path.front().GetIndex();
+        stepOrder.pathShown = false;
+        stepOrder.destinationObjectType = currentWorld.getTile( stepOrder.tileIndex ).getMainObjectType();
+        stepOrder.destinationObjectOwner = currentWorld.ColorCapturedObject( stepOrder.tileIndex );
+
+        if ( !host.broadcastAITurnStart( aiColor ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.activeAITurnColor() != aiColor; ++i ) {
+            client.process();
+        }
+        if ( client.activeAITurnColor() != aiColor ) {
+            return false;
+        }
+
+        const int32_t fromIndex = aiHero->GetIndex();
+        const std::vector<uint8_t> beforeMoveState = Game::SerializeWorldState();
+        if ( !host.broadcastHeroMoveStart( aiColor, stepOrder ) ) {
+            return false;
+        }
+
+        // Apply the authoritative step and broadcast the matching snapshot.
+        aiHero->Move2Dest( stepOrder.tileIndex );
+        if ( !host.syncWorldState() ) {
+            return false;
+        }
+
+        // Simulate the client's pre-step world so the deferred snapshot detects
+        // the AI hero position change after the move event is consumed.
+        if ( !Game::DeserializeWorldState( beforeMoveState ) ) {
+            return false;
+        }
+
+        const uint32_t updatesBeforeMove = client.worldStateUpdates();
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == updatesBeforeMove; ++i ) {
+            client.process();
+        }
+
+        TurnOrders pendingMove;
+        if ( !client.takePendingLiveMove( pendingMove ) || pendingMove.color != aiColor || pendingMove.orders.size() != 1
+             || pendingMove.orders.front().type != OrderType::MoveHero || pendingMove.orders.front().heroId != aiHeroId
+             || pendingMove.orders.front().path.size() != 1 || pendingMove.orders.front().path.front().GetFrom() != fromIndex
+             || pendingMove.orders.front().path.front().GetIndex() != stepOrder.tileIndex || pendingMove.orders.front().tileIndex != stepOrder.tileIndex
+             || pendingMove.orders.front().destinationObjectType != stepOrder.destinationObjectType
+             || pendingMove.orders.front().destinationObjectOwner != stepOrder.destinationObjectOwner ) {
+            return false;
+        }
+
+        // The matching snapshot must be deferred until the animation event is consumed.
+        if ( client.worldStateUpdates() != updatesBeforeMove ) {
+            return false;
+        }
+        if ( !client.applyNextDeferredWorldState() || client.worldStateUpdates() != updatesBeforeMove + 1 ) {
+            return false;
+        }
+        const Heroes * movedAIHero = currentWorld.GetHeroes( aiHeroId );
+        if ( movedAIHero == nullptr || movedAIHero->GetIndex() != stepOrder.tileIndex || client.lastChangedAIHeroId() != aiHeroId ) {
+            return false;
+        }
+
+        // A snapshot without a hero position change must clear stale AI hero tracking.
+        if ( !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == updatesBeforeMove + 1; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != updatesBeforeMove + 2 || client.lastChangedAIHeroId() != -1 ) {
+            return false;
+        }
+
+        if ( !host.broadcastAITurnEnd() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.activeAITurnColor() != PlayerColor::NONE; ++i ) {
+            client.process();
+        }
+        if ( client.activeAITurnColor() != PlayerColor::NONE ) {
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testNetworkGameFlow( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -7119,6 +7275,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.ally_battle_viewer", [&mapPath]() { return testNetworkAllyBattleViewer( mapPath ); } },
         { "state.network.remote_battle_monster_removed", [&mapPath]() { return testRemoteBattleMonsterRemoved( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
+        { "state.network.ai_move_animation_stream", [&mapPath]() { return testNetworkAIMoveAnimationStream( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },

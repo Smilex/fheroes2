@@ -112,6 +112,8 @@ namespace Interface
         void SetFocus( Heroes *, const bool retainScrollBarPosition );
         void SetFocus( Castle * );
         void ResetFocus( const int priority, const bool retainScrollBarPosition );
+        // Restores focus without moving the adventure map camera.
+        void ResetFocusKeepingCamera( const int priority, const bool retainScrollBarPosition );
         void RedrawFocus();
         void updateFocus();
 

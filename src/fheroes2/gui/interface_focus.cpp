@@ -143,6 +143,13 @@ void Interface::AdventureMap::updateFocus()
     }
 }
 
+void Interface::AdventureMap::ResetFocusKeepingCamera( const int priority, const bool retainScrollBarPosition )
+{
+    const fheroes2::Point center = _gameArea.getCurrentCenterInPixels();
+    ResetFocus( priority, retainScrollBarPosition );
+    _gameArea.SetCenterInPixels( center );
+}
+
 void Interface::AdventureMap::ResetFocus( const int priority, const bool retainScrollBarPosition )
 {
     Player * player = Settings::Get().GetPlayers().GetCurrent();

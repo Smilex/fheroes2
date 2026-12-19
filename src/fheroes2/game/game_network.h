@@ -26,6 +26,7 @@
 
 #include "color.h"
 
+class Heroes;
 struct PlayerOrder;
 struct TurnOrders;
 
@@ -57,6 +58,10 @@ namespace Game
     // Called by AI action/movement code on the host to stream authoritative
     // intermediate world updates to network clients and spectators.
     void notifyNetworkHostAIUpdate();
+    // Called after a single AI hero tile step. Broadcasts a move-start event
+    // (for visible steps) followed by the matching authoritative snapshot so
+    // clients can animate the movement instead of teleporting between snapshots.
+    void notifyNetworkHostAIMovement( const Heroes & hero, const PlayerOrder & order );
 
     struct NetworkLaunchOptions
     {

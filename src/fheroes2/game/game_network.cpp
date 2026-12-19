@@ -40,6 +40,7 @@
 #include "game_mainmenu_ui.h"
 #include "game_mode.h"
 #include "gns_transport.h"
+#include "heroes.h"
 #include "image.h"
 #include "lobby.h"
 #include "localevent.h"
@@ -63,6 +64,8 @@
 
 namespace
 {
+    std::chrono::steady_clock::time_point lastNetworkHostAIUpdate{};
+
     struct NetworkSessionHolder
     {
         std::unique_ptr<Network::HostLobby> hostLobby;
@@ -943,16 +946,37 @@ void Game::notifyNetworkHostAIUpdate()
     // Throttle intermediate AI updates so streaming does not flood slower
     // remote machines with full world snapshots faster than they can consume
     // them. The host explicitly syncs the final state after each AI turn.
-    static std::chrono::steady_clock::time_point lastUpdate{};
     const auto now = std::chrono::steady_clock::now();
-    if ( lastUpdate.time_since_epoch().count() != 0 && now - lastUpdate < std::chrono::milliseconds( 120 ) ) {
+    if ( lastNetworkHostAIUpdate.time_since_epoch().count() != 0 && now - lastNetworkHostAIUpdate < std::chrono::milliseconds( 120 ) ) {
         return;
     }
-    lastUpdate = now;
+    lastNetworkHostAIUpdate = now;
 
     if ( Network::HostGameSession * session = Game::activeNetworkHostSession() ) {
         session->syncWorldStateIfChanged();
     }
+}
+
+void Game::notifyNetworkHostAIMovement( const Heroes & hero, const PlayerOrder & order )
+{
+    if ( !Game::isNetworkHost() ) {
+        return;
+    }
+
+    Network::HostGameSession * session = Game::activeNetworkHostSession();
+    if ( session == nullptr ) {
+        return;
+    }
+
+    if ( Settings::Get().AIMoveSpeed() == 0 || !session->broadcastHeroMoveStart( hero.GetColor(), order ) ) {
+        Game::notifyNetworkHostAIUpdate();
+        return;
+    }
+
+    // Send the matching authoritative snapshot right after the animation
+    // event and reset the AI update throttle so the next step is also streamed.
+    lastNetworkHostAIUpdate = std::chrono::steady_clock::now();
+    session->syncWorldStateIfChanged();
 }
 
 bool Game::parseNetworkCheat( const std::string & name, NetworkCheat & cheat )

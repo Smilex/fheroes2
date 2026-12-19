@@ -95,6 +95,8 @@ namespace Network
         bool broadcastLobbyState( const LobbyStateMessage & state );
         bool broadcastAITurnStart( PlayerColor color );
         bool broadcastAITurnEnd();
+        // Broadcasts a hero movement start event for a visible AI step.
+        bool broadcastHeroMoveStart( PlayerColor color, const PlayerOrder & order );
         bool requestOrders();
         bool broadcastLobbyStart();
         bool broadcastTurnStatus( TurnStatusState state, const std::vector<PlayerColor> & colors = {} );

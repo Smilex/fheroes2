@@ -1252,7 +1252,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                         Settings::Get().SetCurrentColor( networkHostSession->localColor() );
                         Interface::GameArea::updateMapFogDirections();
                         reset();
-                        ResetFocus( GameFocus::HEROES, false );
+                        ResetFocusKeepingCamera( GameFocus::HEROES, false );
                         _radar.SetHide( false );
                         _statusPanel.Reset();
                         _gameArea.SetUpdateCursor();
@@ -1279,7 +1279,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     Settings::Get().SetCurrentColor( networkHostSession->localColor() );
                     Interface::GameArea::updateMapFogDirections();
                     reset();
-                    ResetFocus( GameFocus::HEROES, false );
+                    ResetFocusKeepingCamera( GameFocus::HEROES, false );
                     _radar.SetHide( false );
                     _statusPanel.Reset();
                     _gameArea.SetUpdateCursor();
@@ -1656,6 +1656,9 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
         return false;
     }
 
+    const Player * orderingPlayer = Players::Get( color );
+    const bool aiControlled = orderingPlayer != nullptr && orderingPlayer->isControlAI();
+
     Settings & conf = Settings::Get();
     const PlayerColor previousColor = conf.CurrentColor();
     const bool previousHeadless = Game::isHeadlessMode();
@@ -1665,10 +1668,17 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     const bool hostLocalManualBattle = Game::isNetworkHost() && color == viewerColor && !previousAutoResolve;
     Game::setNetworkPreviewMode( !Game::isNetworkHost() );
 
-    conf.SetCurrentColor( color );
+    if ( !aiControlled ) {
+        conf.SetCurrentColor( color );
+    }
     if ( !hostLocalManualBattle ) {
         Game::setHeadlessMode( true );
         conf.setBattleAutoResolve( true );
+    }
+    if ( aiControlled ) {
+        // Follow the visible AI hero during its movement animation while
+        // keeping the local player's focus and UI context unchanged.
+        _gameArea.SetCenter( hero->GetCenter() );
     }
 
     TurnOrders orders;
@@ -1753,7 +1763,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                     Interface::GameArea::updateMapFogDirections();
                 }
                 reset();
-                ResetFocus( isSpectator ? GameFocus::UNSEL : GameFocus::HEROES, false );
+                ResetFocusKeepingCamera( isSpectator ? GameFocus::UNSEL : GameFocus::HEROES, false );
 
                 const int32_t aiHeroId = session->lastChangedAIHeroId();
                 if ( aiHeroId >= 0 ) {
@@ -1849,6 +1859,12 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
 
     if ( isLoadedFromSave ) {
         updateFocus();
+    }
+    else if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) && GetFocusType() != GameFocus::UNSEL ) {
+        // Keep the selected hero/castle and camera position across network turns.
+        const fheroes2::Point center = _gameArea.getCurrentCenterInPixels();
+        updateFocus();
+        _gameArea.SetCenterInPixels( center );
     }
     else {
         ResetFocus( GameFocus::FIRSTHERO, false );
@@ -2025,7 +2041,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     _activeOrders = &orders;
                     _ordersAreDeferred = isOrderCollectionOnly;
                     setActiveOrderCollection( isOrderCollectionOnly ? &orders : nullptr );
-                    ResetFocus( GameFocus::HEROES, false );
+                    ResetFocusKeepingCamera( GameFocus::HEROES, false );
                     _radar.SetHide( false );
                     _statusPanel.Reset();
                     _gameArea.SetUpdateCursor();
@@ -2053,7 +2069,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     _activeOrders = &orders;
                     _ordersAreDeferred = isOrderCollectionOnly;
                     setActiveOrderCollection( isOrderCollectionOnly ? &orders : nullptr );
-                    ResetFocus( GameFocus::HEROES, false );
+                    ResetFocusKeepingCamera( GameFocus::HEROES, false );
                     _radar.SetHide( false );
                     _statusPanel.Reset();
                     _gameArea.SetUpdateCursor();
@@ -2588,8 +2604,6 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
     LocalEvent & le = LocalEvent::Get();
     Cursor & cursor = Cursor::Get();
 
-    const std::vector<Game::DelayType> delayTypes = { Game::DelayType::CURRENT_HERO_DELAY, Game::DelayType::MAPS_DELAY };
-
     const auto resetCursor = [this, &cursor]() {
         cursor.SetThemes( Cursor::POINTER );
 
@@ -2662,13 +2676,28 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
             reportBlockedPath();
         }
 
+        const bool isNetworkAIPreview = hero->isControlAI() && Game::isNetworkPreviewMode();
+        const Game::DelayType heroDelay = isNetworkAIPreview ? Game::DelayType::CURRENT_AI_DELAY : Game::DelayType::CURRENT_HERO_DELAY;
+        const std::vector<Game::DelayType> delayTypes = { heroDelay, Game::DelayType::MAPS_DELAY };
+        const auto heroAnimSpeedMultiplier = [isNetworkAIPreview]() {
+            return isNetworkAIPreview ? Game::AIHeroAnimSpeedMultiplier() : Game::HumanHeroAnimSpeedMultiplier();
+        };
+        const bool jumpToNextTile = isNetworkAIPreview ? ( conf.AIMoveSpeed() == 10 ) : ( conf.HeroesMoveSpeed() == 10 );
+
         if ( !hero->MayStillMove( false, true ) ) {
             // The hero cannot spend any movement points this turn. Keep the
             // route visible as a red next-turn movement plan.
             continue;
         }
 
-        _startHeroMove( *hero );
+        if ( isNetworkAIPreview ) {
+            _gameArea.SetCenter( hero->GetCenter() );
+            hero->SetMove( true, false );
+            Game::passAnimationDelay( heroDelay );
+        }
+        else {
+            _startHeroMove( *hero );
+        }
 
         bool stopHero = false;
         int heroAnimationFrameCount = 0;
@@ -2690,10 +2719,10 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                 stopHero = true;
             }
 
-            if ( Game::validateAnimationDelay( Game::DelayType::CURRENT_HERO_DELAY ) ) {
+            if ( Game::validateAnimationDelay( heroDelay ) ) {
                 bool resetHeroSprite = false;
                 if ( heroAnimationFrameCount > 0 ) {
-                    const int32_t heroMovementSkipValue = Game::HumanHeroAnimSpeedMultiplier();
+                    const int32_t heroMovementSkipValue = heroAnimSpeedMultiplier();
 
                     _gameArea.ShiftCenter( { heroAnimationOffset.x * heroMovementSkipValue, heroAnimationOffset.y * heroMovementSkipValue } );
                     _gameArea.SetRedraw();
@@ -2724,7 +2753,7 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                     }
 
                     if ( hero->isMoveEnabled() ) {
-                        if ( hero->Move( 10 == conf.HeroesMoveSpeed() ) ) {
+                        if ( hero->Move( jumpToNextTile ) ) {
                             const RedrawLocker redrawLocker( *this );
 
                             _gameArea.SetCenter( hero->GetCenter() );
@@ -2737,7 +2766,7 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                         else {
                             if ( const fheroes2::Point movement( hero->MovementDirection() ); movement != fheroes2::Point() ) {
                                 const RedrawLocker redrawLocker( *this );
-                                const int32_t heroMovementSkipValue = Game::HumanHeroAnimSpeedMultiplier();
+                                const int32_t heroMovementSkipValue = heroAnimSpeedMultiplier();
 
                                 heroAnimationOffset = movement;
                                 _gameArea.ShiftCenter( movement );
