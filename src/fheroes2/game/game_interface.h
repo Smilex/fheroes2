@@ -151,7 +151,8 @@ namespace Interface
         // Applies collected orders through the same hero path/movement/action code path
         // used by interactive input, with animation. Prefer Game::ResolveTurnOrders()
         // as the single external entry point.
-        fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions = nullptr );
+        fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions = nullptr,
+                                              const bool allowCameraMovement = true );
 
         // Returns the planned move for a hero in the currently active order collection, if any.
         const PlayerOrder * findActivePlayerOrder( const Heroes & hero ) const;
@@ -195,5 +196,10 @@ namespace Interface
         TurnOrders * _activeOrders{ nullptr };
         bool _ordersAreDeferred{ false };
         bool _resolveOrdersRequested{ false };
+
+        // Host-side network turn camera tracking. Remote clients store the
+        // equivalent state in ClientGameSession so TurnStart resets it.
+        bool _networkHostSleeping{ false };
+        bool _networkHostCameraMovedAfterSleep{ false };
     };
 }

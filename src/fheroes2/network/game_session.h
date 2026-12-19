@@ -212,6 +212,10 @@ namespace Network
         bool isLocalReady() const;
         const TurnStatusMessage & turnStatus() const;
         int32_t lastChangedAIHeroId() const;
+        bool isPlayerSleeping() const;
+        bool hasCameraMovedAfterSleep() const;
+        void setPlayerSleeping( bool sleeping );
+        void markCameraMovedAfterSleep();
         bool setLocalReady( bool ready );
         uint32_t worldStateUpdates() const;
         uint32_t turnStarts() const;
@@ -249,6 +253,8 @@ namespace Network
         bool _spectator{ false };
         bool _joined{ false };
         bool _hostShutdown{ false };
+        bool _playerSleeping{ false };
+        bool _cameraMovedAfterSleep{ false };
         bool _worldSynced{ false };
         bool _gameStarted{ false };
         bool _localReady{ false };

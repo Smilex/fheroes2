@@ -1236,7 +1236,12 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 _iconsPanel.showIcons( ICON_ANY );
                 _iconsPanel.setRedraw();
 
+                _networkHostSleeping = false;
+                _networkHostCameraMovedAfterSleep = false;
                 res = HumanTurn( isLoadedFromSave, localOrders, true );
+                if ( res == fheroes2::GameMode::END_TURN ) {
+                    _networkHostSleeping = true;
+                }
 
                 if ( res != fheroes2::GameMode::END_TURN ) {
                     conf.SetCurrentColor( PlayerColor::NONE );
@@ -1666,11 +1671,27 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     const Player * orderingPlayer = Players::Get( color );
     const bool aiControlled = orderingPlayer != nullptr && orderingPlayer->isControlAI();
 
+    Network::ClientGameSession * clientSession = Game::activeNetworkClientSession();
+    const bool ownMove = ( color == viewerColor );
+    bool followCamera = ownMove;
+    if ( !ownMove ) {
+        if ( clientSession != nullptr ) {
+            followCamera = clientSession->isPlayerSleeping() && !clientSession->hasCameraMovedAfterSleep();
+        }
+        else if ( Game::isNetworkHost() ) {
+            followCamera = _networkHostSleeping && !_networkHostCameraMovedAfterSleep;
+        }
+        else {
+            followCamera = false;
+        }
+    }
+
     Settings & conf = Settings::Get();
     const PlayerColor previousColor = conf.CurrentColor();
     const bool previousHeadless = Game::isHeadlessMode();
     const bool previousAutoResolve = conf.BattleAutoResolve();
     const bool previousPreviewMode = Game::isNetworkPreviewMode();
+    const fheroes2::Point cameraBefore = _gameArea.getCurrentCenterInPixels();
 
     const bool hostLocalManualBattle = Game::isNetworkHost() && color == viewerColor && !previousAutoResolve;
     Game::setNetworkPreviewMode( !Game::isNetworkHost() );
@@ -1682,7 +1703,7 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
         Game::setHeadlessMode( true );
         conf.setBattleAutoResolve( true );
     }
-    if ( aiControlled ) {
+    if ( aiControlled && followCamera ) {
         // Follow the visible AI hero during its movement animation while
         // keeping the local player's focus and UI context unchanged.
         _gameArea.SetCenter( hero->GetCenter() );
@@ -1694,7 +1715,16 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     TurnResolutionResult result;
     // Use the normal interactive resolution path so movement uses the
     // adventure map animation loop; headless mode only suppresses dialogs.
-    const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, true );
+    const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, true, nullptr, followCamera );
+
+    if ( !ownMove && _gameArea.getCurrentCenterInPixels() != cameraBefore ) {
+        if ( clientSession != nullptr ) {
+            clientSession->markCameraMovedAfterSleep();
+        }
+        else if ( Game::isNetworkHost() ) {
+            _networkHostCameraMovedAfterSleep = true;
+        }
+    }
 
     const bool previewBattleTriggered = Game::isNetworkPreviewBattle();
     if ( previewBattleTriggered ) {
@@ -1721,6 +1751,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
     }
 
     const bool isSpectator = session->isSpectator();
+    session->setPlayerSleeping( true );
 
     reset();
 
@@ -1774,12 +1805,16 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                 ResetFocusKeepingCamera( isSpectator ? GameFocus::UNSEL : GameFocus::HEROES, false );
 
                 const int32_t aiHeroId = session->lastChangedAIHeroId();
-                if ( aiHeroId >= 0 ) {
+                if ( aiHeroId >= 0 && session->isPlayerSleeping() && !session->hasCameraMovedAfterSleep() ) {
                     const Heroes * aiHero = world.GetHeroes( aiHeroId );
                     if ( aiHero != nullptr && aiHero->isActive() ) {
                         const PlayerColorsSet viewerColors = isSpectator ? 0 : Players::GetPlayerFriends( session->localColor() );
                         if ( isSpectator || Maps::isTileVisibleForColors( aiHero->GetIndex(), viewerColors ) ) {
+                            const fheroes2::Point cameraBefore = _gameArea.getCurrentCenterInPixels();
                             _gameArea.SetCenter( aiHero->GetCenter() );
+                            if ( _gameArea.getCurrentCenterInPixels() != cameraBefore ) {
+                                session->markCameraMovedAfterSleep();
+                            }
                         }
                     }
                 }
@@ -1800,6 +1835,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             }
         }
         ++processedTurnStarts;
+        session->setPlayerSleeping( isSpectator );
 
         reset();
         _radar.Build();
@@ -1843,10 +1879,12 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
 
         TurnOrders orders;
         orders.color = session->localColor();
+        session->setPlayerSleeping( false );
         const fheroes2::GameMode collectMode = HumanTurn( false, orders, true );
         if ( collectMode != fheroes2::GameMode::END_TURN ) {
             return collectMode;
         }
+        session->setPlayerSleeping( true );
 
         if ( !Game::DeserializeWorldState( snapshot ) ) {
             return fheroes2::GameMode::MAIN_MENU;
@@ -1865,6 +1903,10 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
     _ordersAreDeferred = isOrderCollectionOnly;
     _resolveOrdersRequested = false;
     setActiveOrderCollection( isOrderCollectionOnly ? &orders : nullptr );
+
+    if ( Network::ClientGameSession * clientSession = Game::activeNetworkClientSession() ) {
+        clientSession->setPlayerSleeping( false );
+    }
 
     if ( isLoadedFromSave ) {
         updateFocus();
@@ -2614,7 +2656,8 @@ const PlayerOrder * Interface::AdventureMap::findActivePlayerOrder( const Heroes
     return _activeOrders->findHeroMove( hero.GetID() );
 }
 
-fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions )
+fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions,
+                                                               const bool allowCameraMovement )
 {
     const ResolutionDecisionScope decisionScope( result, providedDecisions );
 
@@ -2696,6 +2739,7 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
         }
 
         const bool isNetworkAIPreview = hero->isControlAI() && Game::isNetworkPreviewMode();
+        const bool skipFocusForPreview = !allowCameraMovement || isNetworkAIPreview;
         const Game::DelayType heroDelay = isNetworkAIPreview ? Game::DelayType::CURRENT_AI_DELAY : Game::DelayType::CURRENT_HERO_DELAY;
         const std::vector<Game::DelayType> delayTypes = { heroDelay, Game::DelayType::MAPS_DELAY };
         const auto heroAnimSpeedMultiplier = [isNetworkAIPreview]() {
@@ -2709,8 +2753,10 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
             continue;
         }
 
-        if ( isNetworkAIPreview ) {
-            _gameArea.SetCenter( hero->GetCenter() );
+        if ( skipFocusForPreview ) {
+            if ( allowCameraMovement ) {
+                _gameArea.SetCenter( hero->GetCenter() );
+            }
             hero->SetMove( true, false );
             Game::passAnimationDelay( heroDelay );
         }
@@ -2743,7 +2789,9 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                 if ( heroAnimationFrameCount > 0 ) {
                     const int32_t heroMovementSkipValue = heroAnimSpeedMultiplier();
 
-                    _gameArea.ShiftCenter( { heroAnimationOffset.x * heroMovementSkipValue, heroAnimationOffset.y * heroMovementSkipValue } );
+                    if ( allowCameraMovement ) {
+                        _gameArea.ShiftCenter( { heroAnimationOffset.x * heroMovementSkipValue, heroAnimationOffset.y * heroMovementSkipValue } );
+                    }
                     _gameArea.SetRedraw();
 
                     if ( heroAnimationOffset != fheroes2::Point() ) {
@@ -2775,7 +2823,9 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                         if ( hero->Move( jumpToNextTile ) ) {
                             const RedrawLocker redrawLocker( *this );
 
-                            _gameArea.SetCenter( hero->GetCenter() );
+                            if ( allowCameraMovement ) {
+                                _gameArea.SetCenter( hero->GetCenter() );
+                            }
 
                             if ( stopHero ) {
                                 hero->SetMove( false );
@@ -2788,7 +2838,9 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                                 const int32_t heroMovementSkipValue = heroAnimSpeedMultiplier();
 
                                 heroAnimationOffset = movement;
-                                _gameArea.ShiftCenter( movement );
+                                if ( allowCameraMovement ) {
+                                    _gameArea.ShiftCenter( movement );
+                                }
 
                                 heroAnimationFrameCount = 32 - heroMovementSkipValue;
                                 heroAnimationSpriteId = hero->GetSpriteIndex();
@@ -2849,10 +2901,11 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
     return fheroes2::GameMode::CANCEL;
 }
 
-fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive, const std::vector<DecisionOrder> * providedDecisions )
+fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive, const std::vector<DecisionOrder> * providedDecisions,
+                                            const bool allowCameraMovement )
 {
     if ( interactive ) {
-        return Interface::AdventureMap::Get().ResolveTurnOrders( orders, result, providedDecisions );
+        return Interface::AdventureMap::Get().ResolveTurnOrders( orders, result, providedDecisions, allowCameraMovement );
     }
 
     const ResolutionDecisionScope decisionScope( result, providedDecisions );

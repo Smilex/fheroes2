@@ -1105,6 +1105,8 @@ namespace Network
         _session.shutdown();
         _joined = false;
         _hostShutdown = false;
+        _playerSleeping = false;
+        _cameraMovedAfterSleep = false;
         _worldSynced = false;
         _gameStarted = false;
         _localReady = false;
@@ -1184,6 +1186,28 @@ namespace Network
     int32_t ClientGameSession::lastChangedAIHeroId() const
     {
         return _lastChangedAIHeroId;
+    }
+
+    bool ClientGameSession::isPlayerSleeping() const
+    {
+        return _playerSleeping;
+    }
+
+    bool ClientGameSession::hasCameraMovedAfterSleep() const
+    {
+        return _cameraMovedAfterSleep;
+    }
+
+    void ClientGameSession::setPlayerSleeping( const bool sleeping )
+    {
+        _playerSleeping = sleeping;
+    }
+
+    void ClientGameSession::markCameraMovedAfterSleep()
+    {
+        if ( _playerSleeping ) {
+            _cameraMovedAfterSleep = true;
+        }
     }
 
     bool ClientGameSession::setLocalReady( const bool ready )
@@ -1432,6 +1456,8 @@ namespace Network
             _playerSlot = event.playerSlot;
             _spectator = event.spectator;
             _hostShutdown = false;
+            _playerSleeping = false;
+            _cameraMovedAfterSleep = false;
             if ( _spectator ) {
                 _localColor = PlayerColor::NONE;
                 _joined = true;
@@ -1450,6 +1476,8 @@ namespace Network
         }
         case SessionEventType::Disconnected:
             _joined = false;
+            _playerSleeping = false;
+            _cameraMovedAfterSleep = false;
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
@@ -1458,6 +1486,8 @@ namespace Network
         case SessionEventType::HostShutdown:
             _joined = false;
             _hostShutdown = true;
+            _playerSleeping = false;
+            _cameraMovedAfterSleep = false;
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
@@ -1532,6 +1562,8 @@ namespace Network
             else if ( event.message.type == MessageType::TurnStart ) {
                 _activeAITurnColor = PlayerColor::NONE;
                 _lastChangedAIHeroId = -1;
+                _playerSleeping = false;
+                _cameraMovedAfterSleep = false;
                 ++_turnStarts;
             }
             else if ( event.message.type == MessageType::ResolutionResult ) {

@@ -5408,6 +5408,75 @@ return false;
         return true;
     }
 
+    bool testNetworkCameraSleepState( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "camera-sleep-map", humanColors, "HostCamera" );
+        Network::ClientGameSession client( *clientTransport, "camera-sleep-map", "ClientCamera", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24699 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || client.isPlayerSleeping() || client.hasCameraMovedAfterSleep() ) {
+            return false;
+        }
+
+        // Camera movement tracking is only active while the player is sleeping.
+        client.markCameraMovedAfterSleep();
+        if ( client.hasCameraMovedAfterSleep() ) {
+            return false;
+        }
+        client.setPlayerSleeping( true );
+        if ( !client.isPlayerSleeping() || client.hasCameraMovedAfterSleep() ) {
+            return false;
+        }
+        client.markCameraMovedAfterSleep();
+        if ( !client.hasCameraMovedAfterSleep() ) {
+            return false;
+        }
+
+        // Starting the next turn resets the sleeping camera-moved boolean.
+        if ( !host.requestOrders() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.turnStarts() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.turnStarts() != 1 || client.isPlayerSleeping() || client.hasCameraMovedAfterSleep() ) {
+            return false;
+        }
+
+        client.setPlayerSleeping( true );
+        client.markCameraMovedAfterSleep();
+        if ( !client.hasCameraMovedAfterSleep() || !host.requestOrders() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.turnStarts() == 1; ++i ) {
+            client.process();
+        }
+        const bool resetAgain = client.turnStarts() == 2 && !client.hasCameraMovedAfterSleep();
+
+        client.shutdown();
+        host.shutdown();
+        return resetAgain;
+    }
+
     bool testNetworkHostShutdownMessage( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -7320,6 +7389,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
         { "state.network.ai_move_animation_stream", [&mapPath]() { return testNetworkAIMoveAnimationStream( mapPath ); } },
         { "state.network.host_shutdown_message", [&mapPath]() { return testNetworkHostShutdownMessage( mapPath ); } },
+        { "state.network.camera_sleep_state", [&mapPath]() { return testNetworkCameraSleepState( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },

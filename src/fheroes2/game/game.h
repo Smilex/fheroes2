@@ -87,7 +87,7 @@ namespace Game
     // In interactive mode it animates movement; in headless mode it executes the
     // same gameplay movement/action calls without display/UI interaction.
     fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive = true,
-                                          const std::vector<DecisionOrder> * providedDecisions = nullptr );
+                                          const std::vector<DecisionOrder> * providedDecisions = nullptr, const bool allowCameraMovement = true );
 
     // Battle entry point used during turn resolution. Records the battle setup,
     // command trace and outcome into the active TurnResolutionResult before

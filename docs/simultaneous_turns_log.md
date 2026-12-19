@@ -1709,3 +1709,24 @@ no source edits before Step 0 map; no commits on master.
     remains reported after subsequent transport disconnect processing.
 - Verification: default Make build 76 passed, 0 failed; GNS-enabled CMake build
   78 passed, 0 failed.
+
+## Sleep-aware network camera follow
+
+- Network movement animations no longer pull the camera while the local player
+  is actively taking their turn. Own hero movements still center normally.
+- When the local player is sleeping (after submitting orders/waiting through
+  resolution and AI turns), the camera may follow the first visible remote/AI
+  movement. A new `ClientGameSession` boolean tracks whether the camera has
+  moved after sleeping (`hasCameraMovedAfterSleep()`), and it is reset whenever
+  the next `TurnStart` arrives.
+- Once that boolean is set, further streamed movement during the same sleep
+  period is animated without moving the camera again, until the next turn
+  starts. The host tracks equivalent waiting/camera state for remote live-move
+  playback.
+- Movement preview resolution accepts an `allowCameraMovement` flag so remote
+  animations can run without changing focus or shifting the adventure camera.
+- Added headless test:
+  - `state.network.camera_sleep_state`: verifies camera movement is only
+    recorded while sleeping and that the boolean resets on the next turn start.
+- Verification: default Make build 77 passed, 0 failed; GNS-enabled CMake build
+  79 passed, 0 failed.
