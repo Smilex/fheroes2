@@ -27,6 +27,7 @@
 #include "color.h"
 
 struct PlayerOrder;
+struct TurnOrders;
 
 namespace Network
 {
@@ -48,7 +49,9 @@ namespace Game
     bool showNetworkCheatMenu();
 
     // Requests immediate host-authoritative movement; queues behind any move
-    // already pending on the host.
+    // already pending on the host. The order list may include preceding
+    // non-move orders that have already been applied to the local preview.
+    bool requestNetworkLiveMove( const TurnOrders & orders );
     bool requestNetworkLiveMove( const PlayerOrder & order );
 
     // Called by AI action/movement code on the host to stream authoritative

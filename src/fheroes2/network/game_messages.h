@@ -39,7 +39,13 @@ namespace Network
     std::vector<uint8_t> serializeBattleEventPayload( const Battle::TraceEvent & event );
     bool deserializeBattleEventPayload( const std::vector<uint8_t> & payload, Battle::TraceEvent & event );
 
+    std::vector<uint8_t> serializeInteractiveBattleStart( uint32_t battleId, uint64_t battleSeed, const Battle::Setup & setup );
+    bool deserializeInteractiveBattleStart( const std::vector<uint8_t> & payload, uint32_t & battleId, uint64_t & battleSeed, Battle::Setup & setup );
+    std::vector<uint8_t> serializeInteractiveBattleResult( uint32_t battleId, const std::vector<Battle::CommandBatch> & batches );
+    bool deserializeInteractiveBattleResult( const std::vector<uint8_t> & payload, uint32_t & battleId, std::vector<Battle::CommandBatch> & batches );
+
     constexpr uint8_t gameResolutionResultFormatVersion = 1;
+    constexpr uint8_t gameInteractiveBattleFormatVersion = 1;
     constexpr uint32_t maxGameMessageCollectionSize = 100000U;
     constexpr uint32_t maxGameMessagePayloadSize = 16U * 1024U * 1024U;
 }

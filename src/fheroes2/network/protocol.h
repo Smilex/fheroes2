@@ -27,7 +27,7 @@
 namespace Network
 {
     constexpr uint32_t protocolMagic = 0x46484E57U; // "FHNW"
-    constexpr uint16_t protocolVersion = 7;
+    constexpr uint16_t protocolVersion = 9;
     constexpr uint32_t maxProtocolPayloadSize = 16U * 1024U * 1024U;
     constexpr size_t maxProtocolStringSize = 256;
 
@@ -48,7 +48,12 @@ namespace Network
         LiveMoveStart,
         LobbyState,
         AITurnStart,
-        AITurnEnd
+        AITurnEnd,
+        LobbyReady,
+        LobbyStart,
+        BattleInteractiveStart,
+        BattleInteractiveResult,
+        BattleSettings
     };
 
     constexpr uint32_t maxLobbySlots = 6;
@@ -65,6 +70,7 @@ namespace Network
         std::string mapId;
         std::string playerName;
         bool spectator{ false };
+        bool autoResolveBattles{ true };
     };
 
     struct WelcomeMessage
@@ -86,6 +92,7 @@ namespace Network
         bool humanAllowed{ false };
         bool aiAllowed{ false };
         bool occupied{ false };
+        bool ready{ false };
         int32_t playerSlot{ -1 };
         uint32_t team{ 1 };
         std::string playerName;

@@ -501,10 +501,10 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
     const bool isHumanBattle = attackingArmy.isControlHuman() || defendingArmy.isControlHuman();
 
     const Settings & conf = Settings::Get();
-    bool showBattle = !conf.BattleAutoResolve() && isHumanBattle;
+    bool showBattle = !Game::isHeadlessMode() && !conf.BattleAutoResolve() && isHumanBattle;
 
 #ifdef WITH_DEBUG
-    if ( !showBattle ) {
+    if ( !showBattle && !Game::isHeadlessMode() ) {
         // The battle is always shown either in battle debugging mode ...
         if ( IS_DEBUG( DBG_BATTLE, DBG_TRACE ) ) {
             showBattle = true;
@@ -702,6 +702,38 @@ Battle::Result Battle::Replay( const Trace & trace, const bool showInterface )
 
     loaded.attackingArmy->resetInvalidMonsters();
     loaded.defendingArmy->resetInvalidMonsters();
+
+    return result;
+}
+
+Battle::Result Battle::RunInteractiveSnapshot( const Trace & setupTrace, std::vector<CommandBatch> & batches, const PlayerColor ownerColor )
+{
+    Result result;
+
+    LoadedBattleSetup loaded;
+    if ( !loaded.load( setupTrace.setup ) ) {
+        return result;
+    }
+
+    const bool showInterface = !Game::isHeadlessMode();
+    Rand::PCG32 randomGenerator( setupTrace.battleSeed );
+    Arena arena( *loaded.attackingArmy, *loaded.defendingArmy, setupTrace.setup.tileIndex, showInterface, randomGenerator, loaded.castle.get() );
+    if ( showInterface ) {
+        arena.enableAutoCombatExcept( ownerColor );
+    }
+
+    CommandBatchObserver observer = [&batches]( const CommandBatch & batch ) { batches.push_back( batch ); };
+    arena.setCommandBatchObserver( &observer );
+
+    while ( arena.BattleValid() ) {
+        arena.Turns();
+    }
+
+    result = arena.GetResult();
+    if ( showInterface ) {
+        arena.FadeArena( false );
+        arena.DialogBattleSummary( result, {}, false );
+    }
 
     return result;
 }

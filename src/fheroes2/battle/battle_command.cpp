@@ -283,6 +283,86 @@ bool Battle::deserializeBattleTrace( const std::vector<uint8_t> & buffer, Trace 
     return true;
 }
 
+std::vector<uint8_t> Battle::serializeCommandBatches( const std::vector<CommandBatch> & batches )
+{
+    if ( batches.size() > 1000000U ) {
+        return {};
+    }
+
+    RWStreamBuf buffer;
+    buffer.setBigendian( true );
+    buffer << battleTraceFormatVersion << static_cast<uint32_t>( batches.size() );
+
+    for ( const CommandBatch & batch : batches ) {
+        if ( batch.commands.size() > 256U ) {
+            return {};
+        }
+
+        buffer << batch.turnNumber << batch.unitUid << static_cast<uint32_t>( batch.commands.size() );
+        for ( const Command & command : batch.commands ) {
+            buffer << static_cast<int32_t>( command.GetType() ) << static_cast<const std::vector<int> &>( command );
+        }
+    }
+
+    if ( buffer.fail() ) {
+        return {};
+    }
+    return buffer.getRaw( 0 );
+}
+
+bool Battle::deserializeCommandBatches( const std::vector<uint8_t> & buffer, std::vector<CommandBatch> & batches )
+{
+    if ( buffer.empty() ) {
+        return false;
+    }
+
+    ROStreamBuf stream( buffer );
+    stream.setBigendian( true );
+
+    uint8_t version = 0;
+    uint32_t count = 0;
+    stream >> version >> count;
+    if ( stream.fail() || version != battleTraceFormatVersion || count > 1000000U ) {
+        return false;
+    }
+
+    std::vector<CommandBatch> decoded;
+    decoded.reserve( count );
+
+    for ( uint32_t i = 0; i < count; ++i ) {
+        CommandBatch batch;
+        uint32_t commandCount = 0;
+        stream >> batch.turnNumber >> batch.unitUid >> commandCount;
+        if ( stream.fail() || commandCount > 256U ) {
+            return false;
+        }
+
+        batch.commands.reserve( commandCount );
+        for ( uint32_t j = 0; j < commandCount; ++j ) {
+            int32_t commandTypeValue = 0;
+            std::vector<int> params;
+            stream >> commandTypeValue >> params;
+            if ( stream.fail() || !isValidCommandType( commandTypeValue ) || params.size() > 256U ) {
+                return false;
+            }
+            const Battle::CommandType commandType = static_cast<Battle::CommandType>( commandTypeValue );
+            if ( !isValidCommandShape( commandType, params ) ) {
+                return false;
+            }
+            batch.commands.emplace_back( commandType, std::move( params ) );
+        }
+
+        decoded.push_back( std::move( batch ) );
+    }
+
+    if ( stream.fail() || !stream.getRaw( 0 ).empty() ) {
+        return false;
+    }
+
+    batches = std::move( decoded );
+    return true;
+}
+
 std::vector<uint8_t> Battle::serializeTraceEvent( const TraceEvent & event )
 {
     RWStreamBuf payload;

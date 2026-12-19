@@ -21,17 +21,23 @@
 #include "game_session.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#include "battle_arena.h"
+#include "battle_troop.h"
 #include "color.h"
 #include "game.h"
 #include "game_io.h"
 #include "game_messages.h"
 #include "heroes.h"
+#include "localevent.h"
 #include "players.h"
 #include "protocol.h"
 #include "settings.h"
@@ -65,6 +71,29 @@ namespace Network
             }
             return hash;
         }
+
+        bool splitLiveMoveOrders( const TurnOrders & orders, PlayerColor & color, std::vector<PlayerOrder> & prefix, PlayerOrder & moveOrder )
+        {
+            if ( orders.color == PlayerColor::NONE || orders.orders.empty() ) {
+                return false;
+            }
+
+            const PlayerOrder & last = orders.orders.back();
+            if ( last.type != OrderType::MoveHero ) {
+                return false;
+            }
+
+            for ( size_t i = 0; i + 1 < orders.orders.size(); ++i ) {
+                if ( orders.orders[i].type == OrderType::MoveHero ) {
+                    return false;
+                }
+            }
+
+            color = orders.color;
+            prefix.assign( orders.orders.begin(), orders.orders.end() - 1 );
+            moveOrder = last;
+            return true;
+        }
     }
 
     HostGameSession::HostGameSession( Transport & transport, std::string mapId, std::vector<PlayerColor> humanColors )
@@ -73,14 +102,7 @@ namespace Network
     {
         _localColor = _humanColors.empty() ? PlayerColor::NONE : _humanColors.front();
 
-        _battleObserver.onSetup = [this]( const uint64_t seed, const Battle::Setup & setup ) {
-            _battleSeed = seed;
-            Battle::TraceEvent event;
-            event.type = Battle::TraceEventType::Setup;
-            event.battleSeed = seed;
-            event.setup = setup;
-            broadcastBattleEvent( event );
-        };
+        _battleObserver.onSetup = [this]( const uint64_t seed, const Battle::Setup & setup ) { handleBattleSetup( seed, setup ); };
         _battleObserver.onEntry = [this]( const Battle::TraceEntry & entry ) {
             Battle::TraceEvent event;
             event.type = Battle::TraceEventType::Entry;
@@ -126,29 +148,68 @@ namespace Network
             return false;
         }
 
+        const PlayerColor hostColor = humanColors.front();
+        std::map<uint32_t, PlayerColor> slotColors;
+        slotColors[0] = hostColor;
+
         for ( const auto & [peer, info] : _joinedPlayerInfo ) {
-            if ( !info.spectator && info.slot >= humanColors.size() ) {
+            if ( info.spectator ) {
+                continue;
+            }
+            if ( info.slot >= humanColors.size() ) {
+                return false;
+            }
+            slotColors[info.slot] = humanColors[info.slot];
+        }
+
+        return configurePlayerAssignments( std::move( humanColors ), hostColor, slotColors );
+    }
+
+    bool HostGameSession::configurePlayerAssignments( std::vector<PlayerColor> humanColors, const PlayerColor hostColor,
+                                                      const std::map<uint32_t, PlayerColor> & slotColors )
+    {
+        humanColors = normalizedHumanColors( std::move( humanColors ) );
+        if ( humanColors.empty() || hostColor == PlayerColor::NONE
+             || std::find( humanColors.begin(), humanColors.end(), hostColor ) == humanColors.end() ) {
+            return false;
+        }
+
+        std::set<PlayerColor> usedColors;
+        usedColors.insert( hostColor );
+
+        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( info.spectator ) {
+                continue;
+            }
+
+            const auto iter = slotColors.find( info.slot );
+            if ( iter == slotColors.end() || iter->second == PlayerColor::NONE
+                 || std::find( humanColors.begin(), humanColors.end(), iter->second ) == humanColors.end() || !usedColors.insert( iter->second ).second ) {
                 return false;
             }
         }
 
         _humanColors = std::move( humanColors );
-        _localColor = _humanColors.front();
+        _localColor = hostColor;
         _session.setMaxPlayers( static_cast<uint32_t>( _humanColors.size() ) );
 
-        // Reassign already-connected peer colors according to their fixed
-        // player slot numbers. This allows map or slot changes inside the lobby
-        // while clients are connected.
         for ( auto & [peer, info] : _joinedPlayerInfo ) {
             if ( info.spectator ) {
                 continue;
             }
-            info.color = colorForSlot( _humanColors, info.slot );
-            if ( info.color != PlayerColor::NONE ) {
-                _peerColors[peer] = info.color;
-            }
+
+            info.color = slotColors.at( info.slot );
+            _peerColors[peer] = info.color;
         }
+
         return true;
+    }
+
+    void HostGameSession::resetReadyStates()
+    {
+        for ( auto & [peer, info] : _joinedPlayerInfo ) {
+            info.ready = false;
+        }
     }
 
     std::vector<PeerId> HostGameSession::joinedPeers() const
@@ -178,19 +239,29 @@ namespace Network
 
     bool HostGameSession::allPlayersJoined() const
     {
-        if ( _humanColors.empty() ) {
+        if ( _humanColors.empty() || _localColor == PlayerColor::NONE ) {
             return false;
         }
 
-        for ( size_t i = 1; i < _humanColors.size(); ++i ) {
-            bool found = false;
-            for ( const auto & entry : _peerColors ) {
-                if ( entry.second == _humanColors[i] ) {
-                    found = true;
-                    break;
-                }
+        std::set<PlayerColor> assignedColors;
+        assignedColors.insert( _localColor );
+
+        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( info.spectator ) {
+                continue;
             }
-            if ( !found ) {
+            if ( info.color == PlayerColor::NONE || !assignedColors.insert( info.color ).second ) {
+                return false;
+            }
+        }
+
+        return assignedColors.size() == _humanColors.size();
+    }
+
+    bool HostGameSession::allClientsReady() const
+    {
+        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( !info.spectator && !info.ready ) {
                 return false;
             }
         }
@@ -271,6 +342,11 @@ namespace Network
         return _session.broadcast( MessageType::TurnStart, {}, Channel::Orders, SendMode::ReliableOrdered );
     }
 
+    bool HostGameSession::broadcastLobbyStart()
+    {
+        return _session.broadcast( MessageType::LobbyStart, {}, Channel::Control, SendMode::ReliableOrdered );
+    }
+
     bool HostGameSession::broadcastBattleEvent( const Battle::TraceEvent & event )
     {
         const std::vector<uint8_t> payload = serializeBattleEventPayload( event );
@@ -298,6 +374,8 @@ namespace Network
             info.name = event.text;
             info.slot = event.playerSlot;
             info.spectator = event.spectator;
+            info.ready = false;
+            info.autoResolveBattles = event.autoResolveBattles;
 
             if ( event.spectator ) {
                 if ( std::find( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ) == _spectatorPeers.end() ) {
@@ -315,6 +393,9 @@ namespace Network
             break;
         }
         case SessionEventType::Disconnected: {
+            if ( event.peer == _pendingInteractiveBattlePeer ) {
+                _remoteBattleReady = true;
+            }
             _spectatorPeers.erase( std::remove( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ), _spectatorPeers.end() );
             _joinedPlayerInfo.erase( event.peer );
             const auto iter = _peerColors.find( event.peer );
@@ -325,6 +406,36 @@ namespace Network
             break;
         }
         case SessionEventType::MessageReceived: {
+            if ( event.message.type == MessageType::LobbyReady ) {
+                const auto infoIter = _joinedPlayerInfo.find( event.peer );
+                if ( infoIter != _joinedPlayerInfo.end() && !infoIter->second.spectator && event.message.payload.size() == 1
+                     && event.message.payload.front() <= 1 ) {
+                    infoIter->second.ready = ( event.message.payload.front() != 0 );
+                }
+                break;
+            }
+            if ( event.message.type == MessageType::BattleSettings ) {
+                const auto infoIter = _joinedPlayerInfo.find( event.peer );
+                if ( infoIter != _joinedPlayerInfo.end() && !infoIter->second.spectator && event.message.payload.size() == 1
+                     && event.message.payload.front() <= 1 ) {
+                    infoIter->second.autoResolveBattles = ( event.message.payload.front() != 0 );
+                }
+                break;
+            }
+            if ( event.message.type == MessageType::BattleInteractiveResult ) {
+                uint32_t battleId = 0;
+                std::vector<Battle::CommandBatch> batches;
+                if ( event.peer == _pendingInteractiveBattlePeer && deserializeInteractiveBattleResult( event.message.payload, battleId, batches )
+                     && battleId == _pendingInteractiveBattleId && _pendingInteractiveBattleColor == _activeResolutionColor ) {
+                    _remoteBattleBatches = std::move( batches );
+                    _remoteBattleReady = true;
+                }
+                break;
+            }
+            if ( event.message.type == MessageType::LobbyStart ) {
+                break;
+            }
+
             const auto colorIter = _peerColors.find( event.peer );
             if ( colorIter == _peerColors.end() ) {
                 break;
@@ -337,11 +448,15 @@ namespace Network
             }
             else if ( event.message.type == MessageType::LiveMove ) {
                 TurnOrders orders;
-                if ( deserializeTurnOrdersPayload( event.message.payload, orders ) && orders.color == colorIter->second && orders.orders.size() == 1
-                     && orders.orders.front().type == OrderType::MoveHero ) {
+                PlayerColor moveColor = PlayerColor::NONE;
+                std::vector<PlayerOrder> prefix;
+                PlayerOrder moveOrder;
+                if ( deserializeTurnOrdersPayload( event.message.payload, orders ) && splitLiveMoveOrders( orders, moveColor, prefix, moveOrder )
+                     && moveColor == colorIter->second ) {
                     PendingLiveMove pending;
-                    pending.color = orders.color;
-                    pending.order = std::move( orders.orders.front() );
+                    pending.color = moveColor;
+                    pending.prefixOrders = std::move( prefix );
+                    pending.order = std::move( moveOrder );
                     _pendingLiveMoves.push_back( std::move( pending ) );
                 }
             }
@@ -350,6 +465,113 @@ namespace Network
         default:
             break;
         }
+    }
+
+    bool HostGameSession::isManualBattleColor( const PlayerColor color ) const
+    {
+        if ( color == PlayerColor::NONE ) {
+            return false;
+        }
+        if ( color == _localColor ) {
+            return !Settings::Get().BattleAutoResolve();
+        }
+        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( !info.spectator && info.color == color ) {
+                return !info.autoResolveBattles;
+            }
+        }
+        return false;
+    }
+
+    void HostGameSession::handleBattleSetup( const uint64_t battleSeed, const Battle::Setup & setup )
+    {
+        _battleSeed = battleSeed;
+
+        Battle::TraceEvent event;
+        event.type = Battle::TraceEventType::Setup;
+        event.battleSeed = battleSeed;
+        event.setup = setup;
+        broadcastBattleEvent( event );
+
+        if ( _activeResolutionColor == PlayerColor::NONE || _activeResolutionColor == _localColor
+             || !isManualBattleColor( _activeResolutionColor ) ) {
+            return;
+        }
+
+        PeerId ownerPeer = INVALID_PEER_ID;
+        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( !info.spectator && info.color == _activeResolutionColor ) {
+                ownerPeer = peer;
+                break;
+            }
+        }
+        if ( ownerPeer == INVALID_PEER_ID ) {
+            return;
+        }
+
+        _pendingInteractiveBattleId = ++_nextInteractiveBattleId;
+        _pendingInteractiveBattlePeer = ownerPeer;
+        _pendingInteractiveBattleColor = _activeResolutionColor;
+        _remoteBattleBatches.clear();
+        _remoteBattleBatchIndex = 0;
+        _remoteBattleActive = false;
+        _remoteBattleReady = false;
+
+        const std::vector<uint8_t> payload = serializeInteractiveBattleStart( _pendingInteractiveBattleId, battleSeed, setup );
+        if ( payload.empty() || !_session.send( ownerPeer, MessageType::BattleInteractiveStart, payload, Channel::Battle, SendMode::ReliableOrdered ) ) {
+            _remoteBattleReady = true;
+            return;
+        }
+
+        const auto startTime = std::chrono::steady_clock::now();
+        while ( !_remoteBattleReady ) {
+            _session.process();
+            const std::vector<SessionEvent> events = _session.takeEvents();
+            for ( const SessionEvent & sessionEvent : events ) {
+                handleSessionEvent( sessionEvent );
+            }
+
+            if ( !Game::isHeadlessMode() && !LocalEvent::Get().HandleEvents( false, false ) ) {
+                break;
+            }
+
+            if ( std::chrono::steady_clock::now() - startTime > std::chrono::minutes( 30 ) ) {
+                break;
+            }
+
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+
+        _remoteBattleActive = _remoteBattleReady;
+        _remoteBattleBatchIndex = 0;
+    }
+
+    bool HostGameSession::consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions )
+    {
+        if ( !_remoteBattleActive ) {
+            return false;
+        }
+
+        if ( _remoteBattleBatchIndex >= _remoteBattleBatches.size() ) {
+            _remoteBattleActive = false;
+            return false;
+        }
+
+        const Battle::CommandBatch & batch = _remoteBattleBatches[_remoteBattleBatchIndex];
+        if ( batch.turnNumber != arena.GetTurnNumber() || batch.unitUid != unit.GetUID() ) {
+            // The remote battle diverged from the authoritative state. Fall
+            // back to authoritative AI resolution for the remainder.
+            _remoteBattleBatches.clear();
+            _remoteBattleBatchIndex = 0;
+            _remoteBattleActive = false;
+            return false;
+        }
+
+        for ( const Battle::Command & command : batch.commands ) {
+            actions.push_back( command );
+        }
+        ++_remoteBattleBatchIndex;
+        return true;
     }
 
     void HostGameSession::beginTurn()
@@ -403,17 +625,33 @@ namespace Network
         return true;
     }
 
+    bool HostGameSession::submitLocalLiveMove( const TurnOrders & orders )
+    {
+        PlayerColor color = PlayerColor::NONE;
+        std::vector<PlayerOrder> prefix;
+        PlayerOrder moveOrder;
+        if ( !splitLiveMoveOrders( orders, color, prefix, moveOrder ) || color != _localColor ) {
+            return false;
+        }
+
+        PendingLiveMove pending;
+        pending.color = color;
+        pending.prefixOrders = std::move( prefix );
+        pending.order = std::move( moveOrder );
+        _pendingLiveMoves.push_back( std::move( pending ) );
+        return true;
+    }
+
     bool HostGameSession::submitLocalLiveMove( const PlayerOrder & order )
     {
         if ( _localColor == PlayerColor::NONE || order.type != OrderType::MoveHero ) {
             return false;
         }
 
-        PendingLiveMove pending;
-        pending.color = _localColor;
-        pending.order = order;
-        _pendingLiveMoves.push_back( std::move( pending ) );
-        return true;
+        TurnOrders orders;
+        orders.color = _localColor;
+        orders.orders.push_back( order );
+        return submitLocalLiveMove( orders );
     }
 
     bool HostGameSession::processPendingLiveMove( const LiveMoveAnimator & animator )
@@ -440,8 +678,34 @@ namespace Network
         };
 
         const LiveResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve };
-        Game::setHeadlessMode( true );
-        Settings::Get().setBattleAutoResolve( true );
+
+        const bool manualBattle = isManualBattleColor( action.color );
+        const bool localInteractiveBattle = ( action.color == _localColor && !previousHeadless && manualBattle );
+        Game::setHeadlessMode( localInteractiveBattle ? previousHeadless : true );
+        Settings::Get().setBattleAutoResolve( !manualBattle );
+
+        _activeResolutionColor = action.color;
+        struct ActiveResolutionColorGuard
+        {
+            HostGameSession & session;
+
+            ~ActiveResolutionColorGuard()
+            {
+                session._activeResolutionColor = PlayerColor::NONE;
+                session._remoteBattleActive = false;
+            }
+        };
+        const ActiveResolutionColorGuard activeResolutionGuard{ *this };
+
+        Battle::CommandProvider remoteBattleProvider;
+        std::unique_ptr<BattleCommandProviderScope> remoteBattleProviderScope;
+        if ( action.color != _localColor && manualBattle ) {
+            remoteBattleProvider = [this]( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions ) {
+                return consumeRemoteBattleActions( arena, unit, actions );
+            };
+            remoteBattleProviderScope = std::make_unique<BattleCommandProviderScope>( &remoteBattleProvider );
+        }
+        const BattleTraceObserverScope liveBattleObserverScope( &_battleObserver );
 
         if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState ) ) {
             return false;
@@ -451,6 +715,20 @@ namespace Network
             if ( !Game::applyNetworkCheat( cheat, _humanColors ) ) {
                 return false;
             }
+        }
+
+        if ( !action.prefixOrders.empty() ) {
+            TurnOrders prefix;
+            prefix.color = action.color;
+            prefix.orders = action.prefixOrders;
+
+            TurnResolutionResult prefixResult;
+            const fheroes2::GameMode prefixMode = Game::ResolveTurnOrders( prefix, prefixResult, false );
+            if ( prefixMode != fheroes2::GameMode::CANCEL ) {
+                return false;
+            }
+
+            _turnStartState = Game::SerializeWorldState();
         }
 
         Heroes * hero = world.GetHeroes( action.order.heroId );
@@ -509,8 +787,10 @@ namespace Network
         results.reserve( _humanColors.size() );
 
         // Authoritative host resolution must not open local battle or decision
-        // interfaces for remote players. Preserve the local UI settings while
-        // forcing deterministic headless resolution of every submitted order.
+        // interfaces for remote players. Preserve the caller's UI settings and
+        // configure per-player battle interaction: local manual battles open
+        // the host UI, remote manual battles solicit decision batches from the
+        // owning client, and auto-resolve/headless flows stay deterministic.
         const bool previousHeadless = Game::isHeadlessMode();
         const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
         struct ResolutionModeGuard
@@ -526,8 +806,6 @@ namespace Network
         };
 
         const ResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve };
-        Game::setHeadlessMode( true );
-        Settings::Get().setBattleAutoResolve( true );
 
         for ( const PlayerColor color : _humanColors ) {
             const TurnOrders * orders = nullptr;
@@ -544,6 +822,33 @@ namespace Network
 
             if ( orders->color != color ) {
                 return false;
+            }
+
+            const bool manualBattle = isManualBattleColor( color );
+            const bool localInteractiveBattle = ( color == _localColor && !previousHeadless && manualBattle );
+            Game::setHeadlessMode( localInteractiveBattle ? previousHeadless : true );
+            Settings::Get().setBattleAutoResolve( manualBattle ? false : true );
+
+            _activeResolutionColor = color;
+            struct ActiveResolutionColorGuard
+            {
+                HostGameSession & session;
+
+                ~ActiveResolutionColorGuard()
+                {
+                    session._activeResolutionColor = PlayerColor::NONE;
+                    session._remoteBattleActive = false;
+                }
+            };
+            const ActiveResolutionColorGuard activeResolutionGuard{ *this };
+
+            Battle::CommandProvider remoteBattleProvider;
+            std::unique_ptr<BattleCommandProviderScope> remoteBattleProviderScope;
+            if ( color != _localColor && manualBattle ) {
+                remoteBattleProvider = [this]( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions ) {
+                    return consumeRemoteBattleActions( arena, unit, actions );
+                };
+                remoteBattleProviderScope = std::make_unique<BattleCommandProviderScope>( &remoteBattleProvider );
             }
 
             TurnResolutionResult result;
@@ -592,6 +897,8 @@ namespace Network
         _session.shutdown();
         _joined = false;
         _worldSynced = false;
+        _gameStarted = false;
+        _localReady = false;
     }
 
     bool ClientGameSession::isJoined() const
@@ -642,6 +949,31 @@ namespace Network
         return _worldSynced;
     }
 
+    bool ClientGameSession::isGameStarted() const
+    {
+        return _gameStarted;
+    }
+
+    bool ClientGameSession::isLocalReady() const
+    {
+        return _localReady;
+    }
+
+    bool ClientGameSession::setLocalReady( const bool ready )
+    {
+        if ( !_joined || _spectator ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> payload{ static_cast<uint8_t>( ready ? 1 : 0 ) };
+        if ( !_session.send( MessageType::LobbyReady, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
+            return false;
+        }
+
+        _localReady = ready;
+        return true;
+    }
+
     uint32_t ClientGameSession::worldStateUpdates() const
     {
         return _worldStateUpdates;
@@ -672,7 +1004,33 @@ namespace Network
         if ( payload.empty() ) {
             return false;
         }
+
+        const std::vector<uint8_t> settingsPayload{ static_cast<uint8_t>( Settings::Get().BattleAutoResolve() ? 1 : 0 ) };
+        if ( !_session.send( MessageType::BattleSettings, settingsPayload, Channel::Orders, SendMode::ReliableOrdered ) ) {
+            return false;
+        }
         return _session.send( MessageType::TurnOrders, payload, Channel::Orders, SendMode::ReliableOrdered );
+    }
+
+    bool ClientGameSession::submitLiveMove( const TurnOrders & orders )
+    {
+        PlayerColor color = PlayerColor::NONE;
+        std::vector<PlayerOrder> prefix;
+        PlayerOrder moveOrder;
+        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || !splitLiveMoveOrders( orders, color, prefix, moveOrder ) || color != _localColor ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> payload = serializeTurnOrdersPayload( orders );
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> settingsPayload{ static_cast<uint8_t>( Settings::Get().BattleAutoResolve() ? 1 : 0 ) };
+        if ( !_session.send( MessageType::BattleSettings, settingsPayload, Channel::Orders, SendMode::ReliableOrdered ) ) {
+            return false;
+        }
+        return _session.send( MessageType::LiveMove, payload, Channel::Orders, SendMode::ReliableOrdered );
     }
 
     bool ClientGameSession::submitLiveMove( const PlayerOrder & order )
@@ -684,11 +1042,7 @@ namespace Network
         TurnOrders orders;
         orders.color = _localColor;
         orders.orders.push_back( order );
-        const std::vector<uint8_t> payload = serializeTurnOrdersPayload( orders );
-        if ( payload.empty() ) {
-            return false;
-        }
-        return _session.send( MessageType::LiveMove, payload, Channel::Orders, SendMode::ReliableOrdered );
+        return submitLiveMove( orders );
     }
 
     bool ClientGameSession::takePendingLiveMove( TurnOrders & orders )
@@ -699,6 +1053,28 @@ namespace Network
         orders = std::move( _pendingLiveMoves.front() );
         _pendingLiveMoves.pop_front();
         return true;
+    }
+
+    bool ClientGameSession::takePendingInteractiveBattle( PendingInteractiveBattle & request )
+    {
+        if ( _pendingInteractiveBattles.empty() ) {
+            return false;
+        }
+        request = std::move( _pendingInteractiveBattles.front() );
+        _pendingInteractiveBattles.pop_front();
+        return true;
+    }
+
+    bool ClientGameSession::submitInteractiveBattleResult( const uint32_t battleId, const std::vector<Battle::CommandBatch> & batches )
+    {
+        if ( !_joined || _spectator ) {
+            return false;
+        }
+        const std::vector<uint8_t> payload = serializeInteractiveBattleResult( battleId, batches );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.send( MessageType::BattleInteractiveResult, payload, Channel::Battle, SendMode::ReliableOrdered );
     }
 
     bool ClientGameSession::applyWorldStatePayload( const std::vector<uint8_t> & payload )
@@ -802,6 +1178,8 @@ namespace Network
         case SessionEventType::Disconnected:
             _joined = false;
             _worldSynced = false;
+            _gameStarted = false;
+            _localReady = false;
             break;
         case SessionEventType::MessageReceived: {
             if ( event.message.type == MessageType::WorldState ) {
@@ -827,14 +1205,27 @@ namespace Network
                     _hasLobbyState = true;
                     if ( !_spectator && _joined ) {
                         PlayerColor assignedColor = PlayerColor::NONE;
+                        bool assignedReady = false;
                         for ( const LobbySlotInfo & slot : _lobbyState.slots ) {
                             if ( slot.playerSlot == static_cast<int32_t>( _playerSlot ) && slot.color != 0 ) {
                                 assignedColor = static_cast<PlayerColor>( slot.color );
+                                assignedReady = slot.ready;
                                 break;
                             }
                         }
                         _localColor = assignedColor;
+                        _localReady = assignedReady;
                     }
+                }
+            }
+            else if ( event.message.type == MessageType::LobbyStart ) {
+                _gameStarted = true;
+            }
+            else if ( event.message.type == MessageType::BattleInteractiveStart ) {
+                PendingInteractiveBattle request;
+                if ( deserializeInteractiveBattleStart( event.message.payload, request.battleId, request.battleSeed, request.setup ) ) {
+                    request.ownerColor = _localColor;
+                    _pendingInteractiveBattles.push_back( std::move( request ) );
                 }
             }
             else if ( event.message.type == MessageType::AITurnStart ) {

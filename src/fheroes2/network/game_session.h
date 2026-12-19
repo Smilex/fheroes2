@@ -45,6 +45,16 @@ namespace Network
         uint32_t slot{ 0 };
         PlayerColor color{ PlayerColor::NONE };
         bool spectator{ false };
+        bool ready{ false };
+        bool autoResolveBattles{ true };
+    };
+
+    struct PendingInteractiveBattle
+    {
+        uint32_t battleId{ 0 };
+        uint64_t battleSeed{ 0 };
+        Battle::Setup setup;
+        PlayerColor ownerColor{ PlayerColor::NONE };
     };
 
     // Host-authoritative gameplay coordinator built on HostSession and the
@@ -70,10 +80,15 @@ namespace Network
         // remote players join. Returns false if a remote player is already
         // assigned or the new assignment is empty.
         bool configureHumanColors( std::vector<PlayerColor> humanColors );
+        // Updates the complete host-authoritative slot assignment while
+        // preserving already connected peers (identified by fixed session slot).
+        bool configurePlayerAssignments( std::vector<PlayerColor> humanColors, PlayerColor hostColor, const std::map<uint32_t, PlayerColor> & slotColors );
+        void resetReadyStates();
         std::vector<PeerId> joinedPeers() const;
         std::vector<PeerId> spectatorPeers() const;
         std::vector<JoinedPlayerInfo> joinedPlayerInfo() const;
         bool allPlayersJoined() const;
+        bool allClientsReady() const;
 
         bool syncWorldState();
         bool syncWorldStateIfChanged();
@@ -81,6 +96,7 @@ namespace Network
         bool broadcastAITurnStart( PlayerColor color );
         bool broadcastAITurnEnd();
         bool requestOrders();
+        bool broadcastLobbyStart();
         void beginTurn();
         bool submitLocalOrders( const TurnOrders & orders );
         bool allOrdersReady() const;
@@ -95,7 +111,11 @@ namespace Network
         // Queues a move action to be resolved on the authoritative world in
         // order, one at a time. Host-local moves and remote LiveMove requests
         // share the same queue so players wait for each other's movement.
+        // The request may include preceding non-move orders which have already
+        // been applied as local preview mutations (for example a recruited
+        // hero) and must be applied on the authoritative world before the move.
         using LiveMoveAnimator = std::function<void( PlayerColor, const PlayerOrder & )>;
+        bool submitLocalLiveMove( const TurnOrders & orders );
         bool submitLocalLiveMove( const PlayerOrder & order );
         bool processPendingLiveMove( const LiveMoveAnimator & animator = LiveMoveAnimator() );
 
@@ -106,6 +126,9 @@ namespace Network
         bool broadcastLiveMoveStart( PlayerColor color, const PlayerOrder & order );
         bool broadcastBattleEvent( const Battle::TraceEvent & event );
         void handleSessionEvent( const SessionEvent & event );
+        bool isManualBattleColor( PlayerColor color ) const;
+        void handleBattleSetup( uint64_t battleSeed, const Battle::Setup & setup );
+        bool consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions );
 
         std::vector<PlayerColor> _humanColors;
         HostSession _session;
@@ -123,10 +146,20 @@ namespace Network
         struct PendingLiveMove
         {
             PlayerColor color{ PlayerColor::NONE };
+            std::vector<PlayerOrder> prefixOrders;
             PlayerOrder order;
         };
         std::deque<PendingLiveMove> _pendingLiveMoves;
         Battle::TraceObserver _battleObserver;
+        PlayerColor _activeResolutionColor{ PlayerColor::NONE };
+        uint32_t _nextInteractiveBattleId{ 0 };
+        uint32_t _pendingInteractiveBattleId{ 0 };
+        PeerId _pendingInteractiveBattlePeer{ INVALID_PEER_ID };
+        PlayerColor _pendingInteractiveBattleColor{ PlayerColor::NONE };
+        std::vector<Battle::CommandBatch> _remoteBattleBatches;
+        size_t _remoteBattleBatchIndex{ 0 };
+        bool _remoteBattleActive{ false };
+        bool _remoteBattleReady{ false };
     };
 
     // Client-side gameplay coordinator: joins a host session, receives world
@@ -155,14 +188,20 @@ namespace Network
         const LobbyStateMessage & lobbyState() const;
         PlayerColor activeAITurnColor() const;
         bool isWorldSynced() const;
+        bool isGameStarted() const;
+        bool isLocalReady() const;
+        bool setLocalReady( bool ready );
         uint32_t worldStateUpdates() const;
         uint32_t turnStarts() const;
         PlayerColor localColor() const;
         uint32_t playerSlot() const;
 
         bool submitOrders( const TurnOrders & orders );
+        bool submitLiveMove( const TurnOrders & orders );
         bool submitLiveMove( const PlayerOrder & order );
         bool takePendingLiveMove( TurnOrders & orders );
+        bool takePendingInteractiveBattle( PendingInteractiveBattle & request );
+        bool submitInteractiveBattleResult( uint32_t battleId, const std::vector<Battle::CommandBatch> & batches );
         bool applyNextDeferredWorldState();
         void applyDeferredWorldStates();
 
@@ -185,11 +224,14 @@ namespace Network
         bool _spectator{ false };
         bool _joined{ false };
         bool _worldSynced{ false };
+        bool _gameStarted{ false };
+        bool _localReady{ false };
         uint32_t _worldStateUpdates{ 0 };
         uint32_t _turnStarts{ 0 };
         std::vector<TurnResolutionResult> _resolutionResults;
         std::vector<Battle::TraceEvent> _battleEvents;
         std::deque<TurnOrders> _pendingLiveMoves;
+        std::deque<PendingInteractiveBattle> _pendingInteractiveBattles;
         std::deque<std::vector<uint8_t>> _deferredWorldStates;
         std::vector<uint8_t> _latestWorldStatePayload;
         bool _hasLatestWorldState{ false };

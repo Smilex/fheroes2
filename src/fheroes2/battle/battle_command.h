@@ -207,6 +207,17 @@ namespace Battle
         }
     };
 
+    struct CommandBatch
+    {
+        uint32_t turnNumber{ 0 };
+        uint32_t unitUid{ 0 };
+        std::vector<Command> commands;
+    };
+
+    // One decision batch is recorded for each unit turn before commands are
+    // applied. It can be replayed on the authoritative arena by a host.
+    using CommandBatchObserver = std::function<void( const CommandBatch & batch )>;
+
     struct Result;
 
     struct TraceObserver
@@ -224,6 +235,8 @@ namespace Battle
 
     std::vector<uint8_t> serializeBattleTrace( const Trace & trace );
     bool deserializeBattleTrace( const std::vector<uint8_t> & buffer, Trace & trace );
+    std::vector<uint8_t> serializeCommandBatches( const std::vector<CommandBatch> & batches );
+    bool deserializeCommandBatches( const std::vector<uint8_t> & buffer, std::vector<CommandBatch> & batches );
 }
 
 namespace std

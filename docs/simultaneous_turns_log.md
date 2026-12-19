@@ -1455,3 +1455,74 @@ no source edits before Step 0 map; no commits on master.
     game.
 - Verification: default Make build 68 passed, 0 failed; GNS-enabled CMake build
   70 passed, 0 failed.
+
+
+## Slot assignment, readiness, sleep UI, pending-order live moves and manual battles
+
+- Host lobby slot reassignment and readiness signaling:
+  - Each connected player has a fixed session slot but the host can now assign
+    that player to any compatible map color slot by clicking the player cell in
+    the host lobby. Moving onto an occupied slot swaps the two players; moving
+    into a human-allowed AI slot converts the old slot back to AI when allowed.
+    Assignment changes are streamed to clients through `LobbyState`, and each
+    client updates its local assigned color live.
+  - Clients can toggle a `READY` / `CANCEL READY` control in the lobby. Host
+    slot rows show `[Ready]` / `[Not ready]`; the host start button is enabled
+    only when a map is selected, all human seats are occupied and every
+    connected human client is ready. Changing map configuration or player
+    assignments resets readiness.
+  - Protocol version 9 adds `LobbyReady` and host `LobbyStart` messages (plus a
+    ready flag in `LobbyState` slots). When the host starts, `LobbyStart` is
+    broadcast and every client enters the game automatically instead of
+    requiring a separate client `OK` click. CLI `--network-auto-start` clients
+    automatically signal ready and wait for the host start.
+- Sleeping hero UI:
+  - Added effective `Heroes::isSleeping()` which combines the persisted
+    `SLEEPER` state with any queued `ToggleSleep` order in the active order
+    collection window without mutating the world during collection.
+  - Hero portraits, hero dialog sleep popup, focus reset and `MayStillMove`
+    now use the effective state, so pressing sleep immediately shows the
+    sleeping icon and skips the hero for next-hero/UI movement checks in
+    deferred network/simultaneous windows.
+- Live movement after pending actions:
+  - `LiveMove` requests now carry any preceding non-move orders that were
+    already applied to the local preview (for example recruiting a hero in a
+    second town) followed by the move order.
+  - The host restores the turn-start snapshot, applies the preceding orders,
+    updates the live baseline, and only then validates/animates the move. This
+    fixes newly recruited heroes disappearing and the camera resetting to the
+    first town after a double-click move.
+- Manual network battles:
+  - Clients publish their `BattleAutoResolve` setting in the handshake and
+    refresh it before submitting turn orders or live moves; hosts track the
+    setting per connected player.
+  - Host-local manual battles now open the battle UI on the host instead of
+    being forced into auto-resolve. Remote player manual battles send the
+    authoritative battle setup snapshot to the owning client; the client plays
+    the battle with the normal battle UI while recording per-turn
+    `Battle::CommandBatch` decisions, then the host deterministically replays
+    those batches on its authoritative arena (with the client's enemy human
+    army auto-controlled when applicable). Headless test runs still force
+    headless resolution.
+  - Added `BattleInteractiveStart` / `BattleInteractiveResult` and
+    `BattleSettings` protocol messages plus versioned command batch codecs.
+    Host waiting loops pump local UI events to reduce apparent hangs while a
+    remote battle is being played.
+- Added/extended headless tests:
+  - `state.network.live_move_pending_order`: recruit-preview + live move
+    preserves the recruited hero and moves it to the destination.
+  - `state.hero_sleep_order`: verifies pending sleep is reflected by
+    `isSleeping()` without mutating world state.
+  - `state.network.multiplayer_lobby`: slot swap assignments, readiness,
+    readiness reset on assignment, and automatic client game start after
+    `LobbyStart`.
+  - `state.battle.interactive_batches`: records command batches from a battle
+    setup snapshot, round-trips serialization, and deterministically replays
+    them through `Battle::Loader` with a command provider with identical result.
+  - `state.network.game_messages`: interactive battle start/result payload
+    round-trips and malformed guards.
+- Interactive validation: CLI auto-start host and client both started ready and
+  entered Day 1 of `4_dimensions.fh2m` automatically after the host start
+  signal without requiring a client OK click.
+- Verification: default Make build 70 passed, 0 failed; GNS-enabled CMake build
+  72 passed, 0 failed.

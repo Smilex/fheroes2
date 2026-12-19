@@ -117,6 +117,12 @@ namespace Battle
         {
             _traceObserver = observer;
         }
+        void setCommandBatchObserver( const CommandBatchObserver * observer )
+        {
+            _commandBatchObserver = observer;
+        }
+        // Forces auto combat for human-controlled armies other than the owner.
+        void enableAutoCombatExcept( PlayerColor ownerColor );
         void setCommandProvider( const CommandProvider * provider )
         {
             _commandProvider = provider != nullptr ? *provider : CommandProvider{};
@@ -358,6 +364,7 @@ namespace Battle
 
         Trace * _trace{ nullptr };
         const TraceObserver * _traceObserver{ nullptr };
+        const CommandBatchObserver * _commandBatchObserver{ nullptr };
         CommandProvider _commandProvider;
         std::unique_ptr<Units> _replayOrderHistory;
         bool _isSpectatorMode{ false };

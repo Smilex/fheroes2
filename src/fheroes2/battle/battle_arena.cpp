@@ -478,6 +478,8 @@ void Battle::Arena::UnitTurn( const Units & orderHistory )
 
         Actions actions;
 
+        bool recordCommandBatch = false;
+
         if ( _interface ) {
             _interface->getPendingActions( actions );
         }
@@ -485,6 +487,7 @@ void Battle::Arena::UnitTurn( const Units & orderHistory )
         if ( !actions.empty() ) {
             // Pending actions from the user interface (such as toggling the auto combat on/off) have "already occurred"
             // and therefore should be handled first, before any other actions. Just skip the rest of the branches.
+            recordCommandBatch = true;
         }
         else if ( _currentUnit->GetSpeed() == Speed::STANDING ) {
             // Unit has either finished its turn, is dead, or has become immovable due to some spell. Even if the
@@ -518,6 +521,16 @@ void Battle::Arena::UnitTurn( const Units & orderHistory )
 
                 _interface->HumanTurn( *_currentUnit, actions );
             }
+
+            recordCommandBatch = true;
+        }
+
+        if ( recordCommandBatch && _commandBatchObserver != nullptr && *_commandBatchObserver ) {
+            CommandBatch batch;
+            batch.turnNumber = _turnNumber;
+            batch.unitUid = _currentUnit != nullptr ? _currentUnit->GetUID() : 0;
+            batch.commands.assign( actions.begin(), actions.end() );
+            ( *_commandBatchObserver )( batch );
         }
 
         const uint64_t newStream = std::accumulate( actions.cbegin(), actions.cend(), _randomGenerator.getStream(),
@@ -1571,6 +1584,16 @@ Battle::Force & Battle::Arena::getEnemyForce( const PlayerColor color ) const
 Battle::Force & Battle::Arena::GetCurrentForce() const
 {
     return getForce( GetCurrentColor() );
+}
+
+void Battle::Arena::enableAutoCombatExcept( const PlayerColor ownerColor )
+{
+    if ( ( _attackingArmy->GetControl() & CONTROL_HUMAN ) && _attackingArmy->GetColor() != ownerColor ) {
+        _autoCombatColors |= _attackingArmy->GetColor();
+    }
+    if ( ( _defendingArmy->GetControl() & CONTROL_HUMAN ) && _defendingArmy->GetColor() != ownerColor ) {
+        _autoCombatColors |= _defendingArmy->GetColor();
+    }
 }
 
 bool Battle::Arena::AutoCombatInProgress() const

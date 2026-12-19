@@ -47,6 +47,7 @@ namespace Network
         std::string text;
         uint32_t playerSlot{ 0 };
         bool spectator{ false };
+        bool autoResolveBattles{ true };
         int reason{ 0 };
     };
 

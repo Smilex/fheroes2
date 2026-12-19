@@ -21,6 +21,7 @@
 #include "lobby.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -122,7 +123,7 @@ namespace Network
         LobbyPlayer hostPlayer;
         hostPlayer.name = _playerName;
         hostPlayer.slot = 0;
-        hostPlayer.color = _humanColors.empty() ? PlayerColor::NONE : _humanColors.front();
+        hostPlayer.color = _session.localColor();
         hostPlayer.local = true;
         result.push_back( std::move( hostPlayer ) );
 
@@ -163,6 +164,7 @@ namespace Network
             slot.local = ( slot.color == _session.localColor() );
             if ( slot.local ) {
                 slot.occupied = true;
+                slot.ready = true;
                 slot.playerSlot = 0;
                 slot.playerName = _playerName;
             }
@@ -170,6 +172,7 @@ namespace Network
                 for ( const JoinedPlayerInfo & info : joined ) {
                     if ( !info.spectator && info.color == slot.color ) {
                         slot.occupied = true;
+                        slot.ready = info.ready;
                         slot.playerSlot = static_cast<int32_t>( info.slot );
                         slot.playerName = info.name;
                         break;
@@ -196,6 +199,7 @@ namespace Network
             info.humanAllowed = slot.humanAllowed;
             info.aiAllowed = slot.aiAllowed;
             info.occupied = slot.occupied;
+            info.ready = slot.ready;
             info.playerSlot = slot.playerSlot;
             info.team = slot.team;
             info.playerName = slot.playerName;
@@ -228,6 +232,11 @@ namespace Network
         return !_mapId.empty() && !_humanColors.empty() && _session.allPlayersJoined();
     }
 
+    bool HostLobby::allClientsReady() const
+    {
+        return _session.allClientsReady();
+    }
+
     bool HostLobby::isStarted() const
     {
         return _started;
@@ -258,6 +267,7 @@ namespace Network
         if ( !_session.configureHumanColors( humanColors ) ) {
             return false;
         }
+        _session.resetReadyStates();
 
         _mapId = std::move( mapId );
         _humanColors = std::move( humanColors );
@@ -337,15 +347,171 @@ namespace Network
         Players::SetPlayerControl( color, human ? CONTROL_HUMAN : CONTROL_AI );
         const std::vector<PlayerColor> newHumanColors
             = normalizedColors( PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN, true ) ) );
-        if ( newHumanColors.size() < static_cast<size_t>( requiredHumanSlots() ) || !_session.configureHumanColors( newHumanColors ) ) {
+
+        std::map<uint32_t, PlayerColor> slotColors;
+        slotColors[0] = _session.localColor();
+        for ( const JoinedPlayerInfo & info : _session.joinedPlayerInfo() ) {
+            if ( !info.spectator ) {
+                slotColors[info.slot] = info.color;
+            }
+        }
+
+        if ( newHumanColors.size() < static_cast<size_t>( requiredHumanSlots() )
+             || !_session.configurePlayerAssignments( newHumanColors, _session.localColor(), slotColors ) ) {
             Players::SetPlayerControl( color, previousControl );
             return false;
         }
 
         _humanColors = newHumanColors;
+        _session.resetReadyStates();
         applyAlliances();
+        _lastLobbyStateSignature.clear();
         refreshLobbyState();
         return true;
+    }
+
+    bool HostLobby::assignPlayerToColor( const uint32_t playerSlot, const PlayerColor targetColor )
+    {
+        if ( _started || _mapId.empty() || targetColor == PlayerColor::NONE ) {
+            return false;
+        }
+
+        Settings & conf = Settings::Get();
+        const Maps::FileInfo & mapInfo = conf.getCurrentMapInfo();
+        Player * targetPlayer = Players::Get( targetColor );
+        if ( targetPlayer == nullptr ) {
+            return false;
+        }
+
+        std::map<uint32_t, PlayerColor> slotColors;
+        slotColors[0] = _session.localColor();
+
+        std::vector<uint32_t> connectedSlots{ 0 };
+        for ( const JoinedPlayerInfo & info : _session.joinedPlayerInfo() ) {
+            if ( !info.spectator ) {
+                slotColors[info.slot] = info.color;
+                connectedSlots.push_back( info.slot );
+            }
+        }
+
+        const auto playerIter = slotColors.find( playerSlot );
+        if ( playerIter == slotColors.end() ) {
+            return false;
+        }
+
+        const PlayerColor oldColor = playerIter->second;
+        if ( oldColor == targetColor ) {
+            return true;
+        }
+
+        const bool targetWasHuman = targetPlayer->isControlHuman();
+        if ( !targetWasHuman && ( mapInfo.colorsAvailableForHumans & targetColor ) == 0 ) {
+            return false;
+        }
+
+        uint32_t targetOccupantSlot = UINT32_MAX;
+        for ( const auto & [slot, assignedColor] : slotColors ) {
+            if ( assignedColor == targetColor ) {
+                targetOccupantSlot = slot;
+                break;
+            }
+        }
+
+        Player * oldPlayer = Players::Get( oldColor );
+        const int previousTargetControl = targetPlayer->GetControl();
+        const int previousOldControl = ( oldPlayer != nullptr ) ? oldPlayer->GetControl() : CONTROL_NONE;
+
+        if ( targetOccupantSlot != UINT32_MAX ) {
+            // Swap the two connected players between their color slots.
+            slotColors[targetOccupantSlot] = oldColor;
+            slotColors[playerSlot] = targetColor;
+        }
+        else {
+            slotColors[playerSlot] = targetColor;
+
+            if ( !targetWasHuman ) {
+                Players::SetPlayerControl( targetColor, CONTROL_HUMAN );
+            }
+
+            // The old color is now unoccupied. Return it to AI control when the
+            // map allows it so the number of human seats does not grow when a
+            // player is moved into a previously AI-controlled slot.
+            if ( oldPlayer != nullptr && oldColor != targetColor && ( mapInfo.HumanOnlyColors() & oldColor ) == 0
+                 && ( mapInfo.AllowCompHumanColors() & oldColor ) != 0 ) {
+                Players::SetPlayerControl( oldColor, CONTROL_AI );
+            }
+        }
+
+        const std::vector<PlayerColor> newHumanColors
+            = normalizedColors( PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN, true ) ) );
+        const PlayerColor hostColor = slotColors.at( 0 );
+
+        if ( newHumanColors.size() < static_cast<size_t>( requiredHumanSlots() )
+             || !_session.configurePlayerAssignments( newHumanColors, hostColor, slotColors ) ) {
+            Players::SetPlayerControl( targetColor, previousTargetControl );
+            if ( oldPlayer != nullptr ) {
+                Players::SetPlayerControl( oldColor, previousOldControl );
+            }
+            return false;
+        }
+
+        _humanColors = newHumanColors;
+        _session.resetReadyStates();
+        applyAlliances();
+        _lastLobbyStateSignature.clear();
+        refreshLobbyState();
+        return true;
+    }
+
+    bool HostLobby::cycleSlotPlayer( const PlayerColor color )
+    {
+        if ( _started || _mapId.empty() ) {
+            return false;
+        }
+
+        const Player * player = Players::Get( color );
+        if ( player == nullptr || !player->isControlHuman() ) {
+            return false;
+        }
+
+        std::vector<uint32_t> connectedSlots{ 0 };
+        for ( const JoinedPlayerInfo & info : _session.joinedPlayerInfo() ) {
+            if ( !info.spectator ) {
+                connectedSlots.push_back( info.slot );
+            }
+        }
+        std::sort( connectedSlots.begin(), connectedSlots.end() );
+        if ( connectedSlots.size() <= 1 ) {
+            return false;
+        }
+
+        uint32_t occupantSlot = UINT32_MAX;
+        if ( _session.localColor() == color ) {
+            occupantSlot = 0;
+        }
+        else {
+            for ( const JoinedPlayerInfo & info : _session.joinedPlayerInfo() ) {
+                if ( !info.spectator && info.color == color ) {
+                    occupantSlot = info.slot;
+                    break;
+                }
+            }
+        }
+
+        uint32_t nextSlot = connectedSlots.front();
+        if ( occupantSlot != UINT32_MAX ) {
+            const auto iter = std::find( connectedSlots.begin(), connectedSlots.end(), occupantSlot );
+            if ( iter != connectedSlots.end() ) {
+                const size_t index = static_cast<size_t>( std::distance( connectedSlots.begin(), iter ) );
+                nextSlot = connectedSlots[( index + 1 ) % connectedSlots.size()];
+            }
+        }
+
+        if ( nextSlot == occupantSlot ) {
+            return false;
+        }
+
+        return assignPlayerToColor( nextSlot, color );
     }
 
     bool HostLobby::setTeam( const PlayerColor color, const uint32_t team )
@@ -416,12 +582,12 @@ namespace Network
 
     bool HostLobby::startGame()
     {
-        if ( _started || _mapId.empty() || !_session.allPlayersJoined() ) {
+        if ( _started || _mapId.empty() || !_session.allPlayersJoined() || !_session.allClientsReady() ) {
             return false;
         }
         applyAlliances();
         refreshLobbyState();
-        if ( !_session.syncWorldState() ) {
+        if ( !_session.syncWorldState() || !_session.broadcastLobbyStart() ) {
             return false;
         }
         _started = true;
@@ -518,6 +684,29 @@ namespace Network
             return false;
         }
         return _session.isSpectator() || _session.localColor() != PlayerColor::NONE;
+    }
+
+    bool ClientLobby::isGameStarted() const
+    {
+        return _session.isGameStarted();
+    }
+
+    bool ClientLobby::isLocalReady() const
+    {
+        return _session.isLocalReady();
+    }
+
+    bool ClientLobby::canSignalReady() const
+    {
+        if ( !_session.isJoined() || _session.isSpectator() ) {
+            return false;
+        }
+        return !mapId().empty() && _session.localColor() != PlayerColor::NONE;
+    }
+
+    bool ClientLobby::setLocalReady( const bool ready )
+    {
+        return _session.setLocalReady( ready );
     }
 
     ClientGameSession & ClientLobby::gameSession()

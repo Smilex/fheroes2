@@ -1921,13 +1921,29 @@ void Heroes::_levelUpSecondarySkill( const HeroSeedsForLevelUp & seeds, const in
     }
 }
 
+bool Heroes::isSleeping() const
+{
+    bool sleeping = Modes( SLEEPER );
+
+    const TurnOrders * orders = activeOrderCollection();
+    if ( orders != nullptr && orders->color == GetColor() ) {
+        for ( const PlayerOrder & order : orders->orders ) {
+            if ( order.type == OrderType::ToggleSleep && order.heroId == GetID() ) {
+                sleeping = !sleeping;
+            }
+        }
+    }
+
+    return sleeping;
+}
+
 bool Heroes::MayStillMove( const bool ignorePath, const bool ignoreSleeper ) const
 {
     if ( !isActive() ) {
         return false;
     }
 
-    if ( !ignoreSleeper && Modes( SLEEPER ) ) {
+    if ( !ignoreSleeper && isSleeping() ) {
         return false;
     }
 
@@ -2132,7 +2148,7 @@ void Heroes::PortraitRedraw( const int32_t px, const int32_t py, const PortraitT
         return;
     }
 
-    if ( Modes( Heroes::SLEEPER ) ) {
+    if ( isSleeping() ) {
         if ( type == PORT_SMALL ) {
             const bool isEvilInterface = Settings::Get().isEvilInterfaceEnabled();
             const fheroes2::Sprite & icon = Assets::getImage( ICN::SLEEPING_HERO_ICON, isEvilInterface ? 2 : 1 );

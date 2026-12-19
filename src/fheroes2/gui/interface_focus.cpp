@@ -161,7 +161,7 @@ void Interface::AdventureMap::ResetFocus( const int priority, const bool retainS
     case GameFocus::FIRSTHERO: {
         const VecHeroes & heroes = myKingdom.GetHeroes();
         // Find first hero excluding sleeping ones.
-        const VecHeroes::const_iterator it = std::find_if( heroes.begin(), heroes.end(), []( const Heroes * hero ) { return !hero->Modes( Heroes::SLEEPER ); } );
+        const VecHeroes::const_iterator it = std::find_if( heroes.begin(), heroes.end(), []( const Heroes * hero ) { return !hero->isSleeping(); } );
 
         if ( it != heroes.end() ) {
             SetFocus( *it, false );

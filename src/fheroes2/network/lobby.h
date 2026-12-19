@@ -50,6 +50,7 @@ namespace Network
         bool aiAllowed{ false };
         bool local{ false };
         bool occupied{ false };
+        bool ready{ false };
         int32_t playerSlot{ -1 };
         std::string playerName;
         uint32_t team{ 1 };
@@ -84,6 +85,7 @@ namespace Network
         // (host plus connected non-spectator clients).
         int requiredHumanSlots() const;
         bool allPlayersJoined() const;
+        bool allClientsReady() const;
         bool isStarted() const;
 
         // Applies a newly loaded map/save while preserving the transport and
@@ -91,6 +93,12 @@ namespace Network
         // assigned human colors in slot order.
         bool applyMapConfiguration( std::string mapId, std::vector<PlayerColor> humanColors, bool preserveSavedConfiguration );
         bool setHumanSlot( PlayerColor color, bool human );
+        // Assigns the connected player with the given fixed session slot to a
+        // map color slot. If the target slot is occupied, the two players swap.
+        bool assignPlayerToColor( uint32_t playerSlot, PlayerColor targetColor );
+        // Cycles the connected player assigned to a human slot (swapping with
+        // the player currently occupying the target color).
+        bool cycleSlotPlayer( PlayerColor color );
         // Assigns a team number (1..player count). Players on the same team are allies.
         bool setTeam( PlayerColor color, uint32_t team );
         uint32_t teamOf( PlayerColor color ) const;
@@ -144,6 +152,10 @@ namespace Network
         uint32_t playerSlot() const;
         PlayerColor localColor() const;
         bool isReadyToStart() const;
+        bool isGameStarted() const;
+        bool isLocalReady() const;
+        bool canSignalReady() const;
+        bool setLocalReady( bool ready );
 
         ClientGameSession & gameSession();
 

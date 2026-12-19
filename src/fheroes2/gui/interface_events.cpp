@@ -91,8 +91,23 @@ void Interface::AdventureMap::ShowPathOrStartMoveHero( Heroes * hero, const int3
             if ( _ordersAreDeferred ) {
                 if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
                     const PlayerOrder orderCopy = *existing;
-                    if ( Game::requestNetworkLiveMove( orderCopy ) ) {
-                        removeHeroMoveOrder( *_activeOrders, orderCopy.heroId );
+                    TurnOrders liveOrders;
+                    liveOrders.color = _activeOrders->color;
+                    for ( const PlayerOrder & queued : _activeOrders->orders ) {
+                        if ( queued.type != OrderType::MoveHero ) {
+                            liveOrders.orders.push_back( queued );
+                        }
+                    }
+                    liveOrders.orders.push_back( orderCopy );
+
+                    if ( Game::requestNetworkLiveMove( liveOrders ) ) {
+                        _activeOrders->orders.erase( std::remove_if( _activeOrders->orders.begin(), _activeOrders->orders.end(),
+                                                                     [&orderCopy]( const PlayerOrder & queued ) {
+                                                                         return queued.type != OrderType::MoveHero
+                                                                                || ( queued.heroId == orderCopy.heroId
+                                                                                     && queued.tileIndex == orderCopy.tileIndex );
+                                                                     } ),
+                                                      _activeOrders->orders.end() );
                         _gameArea.SetRedraw();
                         _buttonsPanel.setRedraw();
                     }

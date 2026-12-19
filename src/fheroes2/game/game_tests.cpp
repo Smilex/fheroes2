@@ -453,13 +453,17 @@ namespace
         TurnOrders orders;
         orders.color = hero->GetColor();
         const uint64_t beforeHash = Game::HashWorldState();
-        if ( !collectHeroActionOrder( orders, *hero, OrderType::ToggleSleep ) || Game::HashWorldState() != beforeHash ) {
+        setActiveOrderCollection( &orders );
+        const bool collected = collectHeroActionOrder( orders, *hero, OrderType::ToggleSleep );
+        const bool pendingSleeping = hero->isSleeping();
+        setActiveOrderCollection( nullptr );
+        if ( !collected || Game::HashWorldState() != beforeHash || pendingSleeping == wasSleeping ) {
             return false;
         }
 
         TurnResolutionResult result;
         const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
-        return mode == fheroes2::GameMode::CANCEL && ( hero->Modes( Heroes::SLEEPER ) != wasSleeping );
+        return mode == fheroes2::GameMode::CANCEL && ( hero->Modes( Heroes::SLEEPER ) != wasSleeping ) && hero->isSleeping() == pendingSleeping;
     }
 
     bool testOrderSerialization( const std::string & mapPath )
@@ -2359,6 +2363,111 @@ namespace
                && battle.result.attackerExperience == replayResult.attackerExperience && battle.result.defenderExperience == replayResult.defenderExperience;
     }
 
+    bool testBattleInteractiveBatches( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            return false;
+        }
+
+        const PlayerColor attackerColor = humanColors[0];
+        const PlayerColor defenderColor = humanColors[1];
+
+        const auto makeArmies = [attackerColor, defenderColor]( Army & attacker, Army & defender ) {
+            attacker.SetColor( attackerColor );
+            attacker.JoinTroop( Monster( Monster::PEASANT ), 25, false );
+            attacker.JoinTroop( Monster( Monster::ARCHER ), 10, false );
+            defender.SetColor( defenderColor );
+            defender.JoinTroop( Monster( Monster::PEASANT ), 20, false );
+            defender.JoinTroop( Monster( Monster::ARCHER ), 8, false );
+        };
+
+        const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
+        Settings::Get().setBattleAutoResolve( true );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        Army attacker;
+        Army defender;
+        makeArmies( attacker, defender );
+        Battle::Trace trace;
+        const Battle::Result initialResult = Battle::Loader( attacker, defender, battleTile, &trace );
+        if ( initialResult.attacker == 0 && initialResult.defender == 0 ) {
+            return false;
+        }
+
+        Battle::Trace setupTrace;
+        setupTrace.battleSeed = trace.battleSeed;
+        setupTrace.setup = trace.setup;
+        std::vector<Battle::CommandBatch> batches;
+        const Battle::Result interactiveResult = Battle::RunInteractiveSnapshot( setupTrace, batches, attackerColor );
+        if ( batches.empty() ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> batchBytes = Battle::serializeCommandBatches( batches );
+        std::vector<Battle::CommandBatch> decodedBatches;
+        if ( batchBytes.empty() || !Battle::deserializeCommandBatches( batchBytes, decodedBatches ) || decodedBatches.size() != batches.size() ) {
+            return false;
+        }
+        for ( size_t i = 0; i < batches.size(); ++i ) {
+            if ( decodedBatches[i].turnNumber != batches[i].turnNumber || decodedBatches[i].unitUid != batches[i].unitUid
+                 || decodedBatches[i].commands.size() != batches[i].commands.size() ) {
+                return false;
+            }
+            for ( size_t j = 0; j < batches[i].commands.size(); ++j ) {
+                if ( decodedBatches[i].commands[j].GetType() != batches[i].commands[j].GetType()
+                     || static_cast<const std::vector<int> &>( decodedBatches[i].commands[j] )
+                            != static_cast<const std::vector<int> &>( batches[i].commands[j] ) ) {
+                    return false;
+                }
+            }
+        }
+
+        Army replayAttacker;
+        Army replayDefender;
+        makeArmies( replayAttacker, replayDefender );
+
+        size_t batchIndex = 0;
+        bool mismatch = false;
+        Battle::CommandProvider provider = [&]( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions ) {
+            if ( batchIndex >= batches.size() ) {
+                mismatch = true;
+                return false;
+            }
+            const Battle::CommandBatch & batch = batches[batchIndex];
+            if ( batch.turnNumber != arena.GetTurnNumber() || batch.unitUid != unit.GetUID() ) {
+                mismatch = true;
+                return false;
+            }
+            for ( const Battle::Command & command : batch.commands ) {
+                actions.push_back( command );
+            }
+            ++batchIndex;
+            return true;
+        };
+
+        Battle::Trace replayTrace;
+        const Battle::Result replayResult = Battle::Loader( replayAttacker, replayDefender, battleTile, &replayTrace, nullptr, &provider );
+        return !mismatch && batchIndex == batches.size() && interactiveResult.attacker == replayResult.attacker
+               && interactiveResult.defender == replayResult.defender && interactiveResult.attackerExperience == replayResult.attackerExperience
+               && interactiveResult.defenderExperience == replayResult.defenderExperience
+               && interactiveResult.numOfDeadUnitsForNecromancy == replayResult.numOfDeadUnitsForNecromancy;
+    }
+
     bool testNetworkLoopbackTransport( const std::string & mapPath )
     {
         (void)mapPath;
@@ -2542,9 +2651,11 @@ return false;
         hello.mapId = "map-A";
         hello.playerName = "Alice";
         hello.spectator = true;
+        hello.autoResolveBattles = false;
         Network::HelloMessage helloOut;
         if ( !Network::deserializeHello( Network::serializeHello( hello ), helloOut ) || helloOut.mapId != hello.mapId
-             || helloOut.playerName != hello.playerName || helloOut.spectator != hello.spectator ) {
+             || helloOut.playerName != hello.playerName || helloOut.spectator != hello.spectator
+             || helloOut.autoResolveBattles != hello.autoResolveBattles ) {
             return false;
         }
 
@@ -2574,6 +2685,7 @@ return false;
         hostSlot.humanAllowed = true;
         hostSlot.aiAllowed = false;
         hostSlot.occupied = true;
+        hostSlot.ready = true;
         hostSlot.playerSlot = 0;
         hostSlot.team = 1;
         hostSlot.playerName = "HostPlayer";
@@ -2585,6 +2697,7 @@ return false;
         openSlot.humanAllowed = true;
         openSlot.aiAllowed = true;
         openSlot.occupied = false;
+        openSlot.ready = false;
         openSlot.playerSlot = -1;
         openSlot.team = 2;
         lobbyState.slots.push_back( openSlot );
@@ -2967,6 +3080,41 @@ return false;
              || !Network::deserializeBattleEventPayload( clientBattleEvents[0].message.payload, decodedEvent )
              || decodedEvent.type != Battle::TraceEventType::Entry || decodedEvent.entry.command.GetType() != Battle::CommandType::SKIP
              || decodedEvent.entry.currentUnitUid != 7 ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> interactiveStartPayload = Network::serializeInteractiveBattleStart( 9, trace.battleSeed, trace.setup );
+        uint32_t decodedBattleId = 0;
+        uint64_t decodedSeed = 0;
+        Battle::Setup decodedSetup;
+        if ( interactiveStartPayload.empty()
+             || !Network::deserializeInteractiveBattleStart( interactiveStartPayload, decodedBattleId, decodedSeed, decodedSetup )
+             || decodedBattleId != 9 || decodedSeed != trace.battleSeed || decodedSetup.tileIndex != trace.setup.tileIndex ) {
+            return false;
+        }
+        std::vector<uint8_t> malformedInteractiveStart = interactiveStartPayload;
+        malformedInteractiveStart[0] = static_cast<uint8_t>( malformedInteractiveStart[0] + 1 );
+        if ( Network::deserializeInteractiveBattleStart( malformedInteractiveStart, decodedBattleId, decodedSeed, decodedSetup )
+             || Network::deserializeInteractiveBattleStart( std::vector<uint8_t>( interactiveStartPayload.begin(), interactiveStartPayload.end() - 1 ),
+                                                            decodedBattleId, decodedSeed, decodedSetup ) ) {
+            return false;
+        }
+
+        std::vector<Battle::CommandBatch> batches( 1 );
+        batches[0].turnNumber = 3;
+        batches[0].unitUid = 7;
+        batches[0].commands.emplace_back( Battle::Command::SKIP, 7 );
+        const std::vector<uint8_t> interactiveResultPayload = Network::serializeInteractiveBattleResult( 9, batches );
+        std::vector<Battle::CommandBatch> decodedBatches;
+        if ( interactiveResultPayload.empty()
+             || !Network::deserializeInteractiveBattleResult( interactiveResultPayload, decodedBattleId, decodedBatches ) || decodedBattleId != 9
+             || decodedBatches.size() != 1 || decodedBatches[0].turnNumber != 3 || decodedBatches[0].unitUid != 7 || decodedBatches[0].commands.size() != 1
+             || decodedBatches[0].commands[0].GetType() != Battle::CommandType::SKIP ) {
+            return false;
+        }
+        std::vector<uint8_t> malformedInteractiveResult = interactiveResultPayload;
+        malformedInteractiveResult.push_back( 0 );
+        if ( Network::deserializeInteractiveBattleResult( malformedInteractiveResult, decodedBattleId, decodedBatches ) ) {
             return false;
         }
 
@@ -3454,6 +3602,14 @@ return false;
             return false;
         }
 
+        if ( !client.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client.process();
+        }
+
         // Snapshot the cheated state first, then restore the pre-cheat fog so
         // the client must observe the cheat from the host's synchronized snapshot.
         if ( !host.startGame() || !Game::DeserializeWorldState( cheatedStateBefore ) ) {
@@ -3504,7 +3660,15 @@ return false;
             host.process();
             client.process();
         }
-        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+        if ( !host.allPlayersJoined() || !client.isJoined() || !client.setLocalReady( true ) ) {
+            std::cerr << "fog move: join/start fail" << std::endl;
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allClientsReady() || !host.startGame() ) {
             std::cerr << "fog move: join/start fail" << std::endl;
             return false;
         }
@@ -3603,7 +3767,14 @@ return false;
             host.process();
             client.process();
         }
-        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+        if ( !host.allPlayersJoined() || !client.isJoined() || !client.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allClientsReady() || !host.startGame() ) {
             return false;
         }
         for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
@@ -3693,6 +3864,108 @@ return false;
         return true;
     }
 
+    bool testNetworkLiveMoveWithPendingOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.empty() ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const PlayerColor hostColor = humanColors[0];
+        Kingdom & kingdom = currentWorld.GetKingdom( hostColor );
+        kingdom.AddFundsResource( Funds( 100000, 100000, 100000, 100000, 100000, 100000, 100000 ) );
+
+        Network::LoopbackNetwork network;
+        auto transport = network.createTransport();
+        if ( !transport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *transport, "pending-live-map", humanColors );
+        host.beginTurn();
+
+        TurnOrders liveOrders;
+        bool created = false;
+        int32_t heroId = -1;
+        int32_t destination = -1;
+
+        for ( Castle * castle : kingdom.GetCastles() ) {
+            if ( castle == nullptr || currentWorld.GetHero( *castle ) != nullptr ) {
+                continue;
+            }
+
+            Heroes * candidate = currentWorld.GetHeroForHire( Race::NONE );
+            if ( candidate == nullptr ) {
+                continue;
+            }
+
+            TurnOrders recruitOrders;
+            recruitOrders.color = hostColor;
+            setActiveOrderCollection( &recruitOrders );
+            Heroes * recruited = castle->RecruitHero( candidate );
+            setActiveOrderCollection( nullptr );
+            if ( recruited == nullptr || recruitOrders.orders.empty() || recruitOrders.orders.front().type != OrderType::RecruitCastleHero ) {
+                continue;
+            }
+
+            TurnOrders moveOrders;
+            moveOrders.color = hostColor;
+            const fheroes2::Point heroCenter = recruited->GetCenter();
+            const int32_t mapWidth = currentWorld.w();
+            const int32_t mapHeight = currentWorld.h();
+            for ( int32_t radius = 1; radius <= 12 && destination < 0; ++radius ) {
+                for ( int32_t dy = -radius; dy <= radius && destination < 0; ++dy ) {
+                    for ( int32_t dx = -radius; dx <= radius && destination < 0; ++dx ) {
+                        if ( std::abs( dx ) != radius && std::abs( dy ) != radius ) {
+                            continue;
+                        }
+                        const int32_t tx = heroCenter.x + dx;
+                        const int32_t ty = heroCenter.y + dy;
+                        if ( tx < 0 || ty < 0 || tx >= mapWidth || ty >= mapHeight ) {
+                            continue;
+                        }
+                        const int32_t candidateIndex = ty * mapWidth + tx;
+                        if ( !isSafeTile( candidateIndex ) ) {
+                            continue;
+                        }
+                        TurnOrders candidateOrders;
+                        candidateOrders.color = hostColor;
+                        if ( collectHeroMoveOrder( candidateOrders, *recruited, candidateIndex )
+                             && orderIsSafe( *recruited, candidateOrders.orders.front() ) ) {
+                            moveOrders = std::move( candidateOrders );
+                            destination = candidateIndex;
+                        }
+                    }
+                }
+            }
+            if ( destination < 0 || moveOrders.orders.empty() ) {
+                continue;
+            }
+
+            heroId = recruited->GetID();
+            liveOrders = std::move( recruitOrders );
+            liveOrders.orders.push_back( moveOrders.orders.front() );
+            created = true;
+            break;
+        }
+
+        if ( !created || heroId < 0 || destination < 0 || !host.submitLocalLiveMove( liveOrders ) ) {
+            return false;
+        }
+
+        // The authoritative turn-start snapshot does not contain the recruited
+        // hero yet. Processing must apply the preceding non-move orders before
+        // validating the live move instead of resetting the client view.
+        if ( !host.processPendingLiveMove() ) {
+            return false;
+        }
+
+        const Heroes * movedHero = currentWorld.GetHeroes( heroId );
+        return movedHero != nullptr && movedHero->isActive() && movedHero->GetIndex() == destination;
+    }
+
     bool testNetworkMoveSync( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -3741,7 +4014,14 @@ return false;
             host.process();
             client.process();
         }
-        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+        if ( !host.allPlayersJoined() || !client.isJoined() || !client.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allClientsReady() || !host.startGame() ) {
             return false;
         }
         for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
@@ -3847,7 +4127,14 @@ return false;
             host.process();
             client.process();
         }
-        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+        if ( !host.allPlayersJoined() || !client.isJoined() || !client.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allClientsReady() || !host.startGame() ) {
             return false;
         }
         for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
@@ -3952,7 +4239,14 @@ return false;
             host.process();
             client.process();
         }
-        if ( !host.allPlayersJoined() || !client.isJoined() || !host.startGame() ) {
+        if ( !host.allPlayersJoined() || !client.isJoined() || !client.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allClientsReady() || !host.startGame() ) {
             return false;
         }
         for ( int i = 0; i < 8 && !client.isReadyToStart(); ++i ) {
@@ -4176,6 +4470,82 @@ return false;
              || client2.localColor() != expectedHumanColors[2] ) {
             return false;
         }
+
+        const uint32_t client1Slot = client1.playerSlot();
+        const PlayerColor client1InitialColor = client1.localColor();
+        const PlayerColor client2InitialColor = client2.localColor();
+
+        // Host can swap connected players between map slots; lobby state
+        // streams the new assignment so each client updates its local color.
+        if ( !host.assignPlayerToColor( client1Slot, client2InitialColor ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( client1.localColor() != client2InitialColor || client2.localColor() != client1InitialColor ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( client1.localColor() != client2InitialColor || client2.localColor() != client1InitialColor ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !client1.hasLobbyState() || client1.localColor() != client2InitialColor ); ++i ) {
+            host.process();
+            client1.process();
+        }
+        bool sawSwappedAssignment = false;
+        for ( const Network::LobbySlotInfo & slot : client1.lobbyState().slots ) {
+            if ( slot.color == static_cast<uint8_t>( client2InitialColor ) && slot.playerSlot == static_cast<int32_t>( client1Slot ) ) {
+                sawSwappedAssignment = true;
+            }
+        }
+        if ( !sawSwappedAssignment ) {
+            return false;
+        }
+
+        if ( !host.assignPlayerToColor( client1Slot, client1InitialColor ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( client1.localColor() != client1InitialColor || client2.localColor() != client2InitialColor ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( client1.localColor() != client1InitialColor || client2.localColor() != client2InitialColor ) {
+            return false;
+        }
+
+        // Clients signal readiness; changing assignments resets readiness.
+        if ( !client1.setLocalReady( true ) || !client2.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( !host.allClientsReady() ) {
+            return false;
+        }
+        if ( !host.assignPlayerToColor( client1Slot, client2InitialColor ) ) {
+            return false;
+        }
+        host.process();
+        for ( int i = 0; i < 12 && ( client1.isLocalReady() || client2.isLocalReady() ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( host.allClientsReady() || client1.isLocalReady() || client2.isLocalReady() ) {
+            return false;
+        }
+        if ( !host.assignPlayerToColor( client1Slot, client1InitialColor ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( client1.localColor() != client1InitialColor || client2.localColor() != client2InitialColor ); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
         bool sawSyncedTeam1 = false;
         bool sawSyncedTeam2 = false;
         for ( const Network::LobbySlotInfo & slot : client1.lobbyState().slots ) {
@@ -4190,17 +4560,27 @@ return false;
             return false;
         }
 
-        // Alliance changes remain available after players join and are streamed
-        // to clients through updated lobby state.
-        if ( !host.setTeam( firstClientColor, 2 ) || !host.startGame() || !host.isStarted() ) {
+        // Host cannot start until connected players have signaled readiness.
+        if ( !host.setTeam( firstClientColor, 2 ) || host.startGame() || host.isStarted() ) {
             return false;
         }
-        for ( int i = 0; i < 8 && ( !client1.isReadyToStart() || !client2.isReadyToStart() ); ++i ) {
+        if ( !client1.setLocalReady( true ) || !client2.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && !host.allClientsReady(); ++i ) {
+            host.process();
             client1.process();
             client2.process();
         }
-        if ( !client1.isReadyToStart() || !client2.isReadyToStart() || client1.localColor() != expectedHumanColors[1]
-             || client2.localColor() != expectedHumanColors[2] ) {
+        if ( !host.allClientsReady() || !host.startGame() || !host.isStarted() ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !client1.isGameStarted() || !client2.isGameStarted() ); ++i ) {
+            client1.process();
+            client2.process();
+        }
+        if ( !client1.isGameStarted() || !client2.isGameStarted() || !client1.isReadyToStart() || !client2.isReadyToStart()
+             || client1.localColor() != expectedHumanColors[1] || client2.localColor() != expectedHumanColors[2] ) {
             return false;
         }
         if ( ( Players::Get( hostColor )->GetFriends() & firstClientColor ) != 0
@@ -4360,7 +4740,15 @@ return false;
             client1.process();
             client2.process();
         }
-        if ( !host.allPlayersJoined() || !host.startGame() ) {
+        if ( !host.allPlayersJoined() || !client1.setLocalReady( true ) || !client2.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( !host.allClientsReady() || !host.startGame() ) {
             return false;
         }
         for ( int i = 0; i < 12 && ( !client1.isReadyToStart() || !client2.isReadyToStart() ); ++i ) {
@@ -4461,7 +4849,15 @@ return false;
              || client2.localColor() != expectedHumanColors[2] || host.requiredHumanSlots() != 3 ) {
             return false;
         }
-        if ( !host.allPlayersJoined() || !host.startGame() ) {
+        if ( !host.allPlayersJoined() || !client1.setLocalReady( true ) || !client2.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client1.process();
+            client2.process();
+        }
+        if ( !host.allClientsReady() || !host.startGame() ) {
             return false;
         }
         for ( int i = 0; i < 12 && ( !client1.isReadyToStart() || !client2.isReadyToStart() ); ++i ) {
@@ -4560,7 +4956,14 @@ return false;
             return false;
         }
 
-        if ( client.isReadyToStart() || spectator.isReadyToStart() || !host.startGame() || !host.isStarted() || host.startGame() ) {
+        if ( client.isReadyToStart() || spectator.isReadyToStart() || host.startGame() || host.isStarted() || !client.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allClientsReady(); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( spectator.isLocalReady() || !host.allClientsReady() || !host.startGame() || !host.isStarted() || host.startGame() ) {
             return false;
         }
 
@@ -6113,6 +6516,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.spectator_stream", [&mapPath]() { return testBattleSpectatorStream( mapPath ); } },
         { "state.battle.event_framing", [&mapPath]() { return testBattleEventFraming( mapPath ); } },
         { "state.battle.command_orders", [&mapPath]() { return testBattleCommandOrders( mapPath ); } },
+        { "state.battle.interactive_batches", [&mapPath]() { return testBattleInteractiveBatches( mapPath ); } },
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
@@ -6121,6 +6525,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.cheat_persistence", [&mapPath]() { return testNetworkCheatPersistence( mapPath ); } },
         { "state.network.move_sync", [&mapPath]() { return testNetworkMoveSync( mapPath ); } },
         { "state.network.live_move", [&mapPath]() { return testNetworkLiveMove( mapPath ); } },
+        { "state.network.live_move_pending_order", [&mapPath]() { return testNetworkLiveMoveWithPendingOrder( mapPath ); } },
         { "state.network.fog_live_move", [&mapPath]() { return testNetworkFogLiveMove( mapPath ); } },
         { "state.network.hidden_live_move", [&mapPath]() { return testNetworkHiddenLiveMove( mapPath ); } },
         { "state.ai.fog_movement_visibility", [&mapPath]() { return testAiFogMovementVisibility( mapPath ); } },

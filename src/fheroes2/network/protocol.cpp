@@ -93,7 +93,7 @@ namespace Network
 
         bool isValidMessageType( const uint8_t type )
         {
-            return type <= static_cast<uint8_t>( MessageType::AITurnEnd );
+            return type <= static_cast<uint8_t>( MessageType::BattleSettings );
         }
 
         bool isValidLobbyColor( const uint8_t color )
@@ -167,6 +167,7 @@ namespace Network
             return {};
         }
         out.push_back( message.spectator ? 1 : 0 );
+        out.push_back( message.autoResolveBattles ? 1 : 0 );
         return out;
     }
 
@@ -174,11 +175,13 @@ namespace Network
     {
         size_t offset = 0;
         HelloMessage decoded;
-        if ( !readString( data, offset, decoded.mapId ) || !readString( data, offset, decoded.playerName ) || offset >= data.size() || data[offset] > 1 ) {
+        if ( !readString( data, offset, decoded.mapId ) || !readString( data, offset, decoded.playerName ) || offset + 1 >= data.size()
+             || data[offset] > 1 || data[offset + 1] > 1 ) {
             return false;
         }
         decoded.spectator = ( data[offset] != 0 );
-        ++offset;
+        decoded.autoResolveBattles = ( data[offset + 1] != 0 );
+        offset += 2;
         if ( offset != data.size() ) {
             return false;
         }
@@ -257,7 +260,7 @@ namespace Network
 
             out.push_back( slot.color );
             const uint8_t flags = static_cast<uint8_t>( ( slot.human ? 1 : 0 ) | ( slot.humanAllowed ? 2 : 0 ) | ( slot.aiAllowed ? 4 : 0 )
-                                                       | ( slot.occupied ? 8 : 0 ) );
+                                                       | ( slot.occupied ? 8 : 0 ) | ( slot.ready ? 16 : 0 ) );
             out.push_back( flags );
             writeU32( out, static_cast<uint32_t>( slot.playerSlot ) );
             writeU32( out, slot.team );
@@ -298,7 +301,7 @@ namespace Network
             LobbySlotInfo slot;
             slot.color = data[offset++];
             const uint8_t flags = data[offset++];
-            if ( !isValidLobbyColor( slot.color ) || ( flags & 0xF0 ) != 0 ) {
+            if ( !isValidLobbyColor( slot.color ) || ( flags & 0xE0 ) != 0 ) {
                 return false;
             }
             if ( std::find( seenColors.begin(), seenColors.end(), slot.color ) != seenColors.end() ) {
@@ -310,6 +313,7 @@ namespace Network
             slot.humanAllowed = ( flags & 2 ) != 0;
             slot.aiAllowed = ( flags & 4 ) != 0;
             slot.occupied = ( flags & 8 ) != 0;
+            slot.ready = ( flags & 16 ) != 0;
 
             uint32_t rawSlot = 0;
             uint32_t team = 0;

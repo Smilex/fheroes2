@@ -205,4 +205,102 @@ namespace Network
     {
         return Battle::deserializeTraceEvent( payload, event );
     }
+
+    std::vector<uint8_t> serializeInteractiveBattleStart( const uint32_t battleId, const uint64_t battleSeed, const Battle::Setup & setup )
+    {
+        Battle::Trace trace;
+        trace.battleSeed = battleSeed;
+        trace.setup = setup;
+        const std::vector<uint8_t> traceBytes = Battle::serializeBattleTrace( trace );
+        if ( traceBytes.empty() || traceBytes.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameInteractiveBattleFormatVersion << battleId;
+        writeBytes( stream, traceBytes );
+        if ( stream.fail() ) {
+            return {};
+        }
+        return stream.getRaw( 0 );
+    }
+
+    bool deserializeInteractiveBattleStart( const std::vector<uint8_t> & payload, uint32_t & battleId, uint64_t & battleSeed, Battle::Setup & setup )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        uint8_t version = 0;
+        uint32_t decodedBattleId = 0;
+        std::vector<uint8_t> traceBytes;
+        stream >> version >> decodedBattleId;
+        if ( stream.fail() || version != gameInteractiveBattleFormatVersion ) {
+            return false;
+        }
+        if ( !readBytes( stream, traceBytes ) || stream.fail() || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+
+        Battle::Trace trace;
+        if ( !Battle::deserializeBattleTrace( traceBytes, trace ) || !trace.entries.empty() || trace.setup.tileIndex < 0 ) {
+            return false;
+        }
+
+        battleId = decodedBattleId;
+        battleSeed = trace.battleSeed;
+        setup = std::move( trace.setup );
+        return true;
+    }
+
+    std::vector<uint8_t> serializeInteractiveBattleResult( const uint32_t battleId, const std::vector<Battle::CommandBatch> & batches )
+    {
+        const std::vector<uint8_t> batchBytes = Battle::serializeCommandBatches( batches );
+        if ( batchBytes.empty() || batchBytes.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameInteractiveBattleFormatVersion << battleId;
+        writeBytes( stream, batchBytes );
+        if ( stream.fail() ) {
+            return {};
+        }
+        return stream.getRaw( 0 );
+    }
+
+    bool deserializeInteractiveBattleResult( const std::vector<uint8_t> & payload, uint32_t & battleId, std::vector<Battle::CommandBatch> & batches )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        uint8_t version = 0;
+        uint32_t decodedBattleId = 0;
+        std::vector<uint8_t> batchBytes;
+        stream >> version >> decodedBattleId;
+        if ( stream.fail() || version != gameInteractiveBattleFormatVersion ) {
+            return false;
+        }
+        if ( !readBytes( stream, batchBytes ) || stream.fail() || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+
+        std::vector<Battle::CommandBatch> decodedBatches;
+        if ( !Battle::deserializeCommandBatches( batchBytes, decodedBatches ) ) {
+            return false;
+        }
+
+        battleId = decodedBattleId;
+        batches = std::move( decodedBatches );
+        return true;
+    }
 }

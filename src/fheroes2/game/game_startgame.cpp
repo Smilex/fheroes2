@@ -38,6 +38,7 @@
 #include "army.h"
 #include "audio.h"
 #include "audio_manager.h"
+#include "battle.h"
 #include "battle_only.h"
 #include "castle.h"
 #include "color.h"
@@ -96,6 +97,43 @@
 
 namespace
 {
+    bool processClientInteractiveBattle( Network::ClientGameSession & session )
+    {
+        Network::PendingInteractiveBattle request;
+        if ( !session.takePendingInteractiveBattle( request ) ) {
+            return false;
+        }
+
+        std::vector<Battle::CommandBatch> batches;
+        const bool previousHeadless = Game::isHeadlessMode();
+
+        if ( !previousHeadless ) {
+            Settings & conf = Settings::Get();
+            const PlayerColor previousColor = conf.CurrentColor();
+            const bool previousAutoResolve = conf.BattleAutoResolve();
+
+            conf.SetCurrentColor( request.ownerColor );
+            conf.setBattleAutoResolve( false );
+            Game::setHeadlessMode( false );
+
+            Battle::Trace setupTrace;
+            setupTrace.battleSeed = request.battleSeed;
+            setupTrace.setup = request.setup;
+            Battle::RunInteractiveSnapshot( setupTrace, batches, request.ownerColor );
+
+            Game::setHeadlessMode( previousHeadless );
+            conf.setBattleAutoResolve( previousAutoResolve );
+            conf.SetCurrentColor( previousColor );
+
+            Interface::AdventureMap & interface = Interface::AdventureMap::Get();
+            interface.redraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR | Interface::REDRAW_ICONS | Interface::REDRAW_BUTTONS
+                              | Interface::REDRAW_STATUS | Interface::REDRAW_BORDER );
+            fheroes2::Display::instance().render();
+        }
+
+        return session.submitInteractiveBattleResult( request.battleId, batches );
+    }
+
     bool SortPlayers( const Player * player1, const Player * player2 )
     {
         return ( player1->isControlHuman() && !player2->isControlHuman() )
@@ -1456,9 +1494,13 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     const bool previousHeadless = Game::isHeadlessMode();
     const bool previousAutoResolve = conf.BattleAutoResolve();
 
+    const bool hostLocalManualBattle = Game::isNetworkHost() && color == viewerColor && !previousAutoResolve;
+
     conf.SetCurrentColor( color );
-    Game::setHeadlessMode( true );
-    conf.setBattleAutoResolve( true );
+    if ( !hostLocalManualBattle ) {
+        Game::setHeadlessMode( true );
+        conf.setBattleAutoResolve( true );
+    }
 
     TurnOrders orders;
     orders.color = color;
@@ -1515,6 +1557,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                 session->applyNextDeferredWorldState();
             }
             session->applyDeferredWorldStates();
+            processClientInteractiveBattle( *session );
             if ( animatedUpdate || session->worldStateUpdates() != updatesBefore || session->activeAITurnColor() != aiTurnBefore ) {
                 Settings::Get().SetCurrentColor( isSpectator ? PlayerColor::NONE : session->localColor() );
                 if ( !isSpectator ) {
@@ -1744,6 +1787,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     networkSession->applyNextDeferredWorldState();
                 }
                 networkSession->applyDeferredWorldStates();
+                processClientInteractiveBattle( *networkSession );
                 if ( animateUpdate || networkSession->worldStateUpdates() != updatesBefore ) {
                     // The host applied an authoritative update (a cheat or live
                     // movement) while this client was collecting orders. Rebuild

@@ -25,6 +25,8 @@
 #include <utility>
 #include <vector>
 
+#include "settings.h"
+
 namespace Network
 {
     namespace
@@ -223,6 +225,7 @@ namespace Network
             event.text = hello.playerName;
             event.playerSlot = stateIter->second.slot;
             event.spectator = hello.spectator;
+            event.autoResolveBattles = hello.autoResolveBattles;
             _events.push_back( std::move( event ) );
             return;
         }
@@ -404,6 +407,7 @@ namespace Network
                 hello.mapId = _mapId;
                 hello.playerName = _playerName;
                 hello.spectator = _spectator;
+                hello.autoResolveBattles = Settings::Get().BattleAutoResolve();
                 const std::vector<uint8_t> payload = serializeHello( hello );
                 if ( payload.empty() || !sendEnvelope( _hostPeer, MessageType::Hello, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
                     failHandshake( "failed to send hello" );

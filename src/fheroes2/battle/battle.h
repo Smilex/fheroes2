@@ -127,6 +127,10 @@ namespace Battle
     // command input is processed, and UI-only commands are skipped.
     Result Replay( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const Trace & trace, const bool showInterface = false );
     Result Replay( const Trace & trace, const bool showInterface = false );
+    // Runs a battle interactively from a setup snapshot. Used by a network
+    // client to play its own manual battle while recording command batches for
+    // deterministic replay on the authoritative host.
+    Result RunInteractiveSnapshot( const Trace & setupTrace, std::vector<CommandBatch> & batches, PlayerColor ownerColor );
 
     // Incremental battle playback session for live spectators. Start with a
     // setup snapshot (and optional past entries for late join), then feed each

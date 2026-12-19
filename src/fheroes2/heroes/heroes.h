@@ -449,6 +449,10 @@ public:
         _movePoints += point;
     }
 
+    // Returns the effective sleeping state including any queued ToggleSleep order
+    // in the currently active order-collection window.
+    bool isSleeping() const;
+
     bool MayStillMove( const bool ignorePath, const bool ignoreSleeper ) const;
 
     void ResetMovePoints()
