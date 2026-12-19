@@ -2673,6 +2673,31 @@ namespace
         return allyPlaybackObserved;
     }
 
+    bool testNetworkConnectionFieldsPersistence( const std::string & mapPath )
+    {
+        (void)mapPath;
+        Settings & conf = Settings::Get();
+        const std::string previousName = conf.getNetworkPlayerName();
+        const std::string previousAddress = conf.getNetworkHostAddress();
+        const uint16_t previousPort = conf.getNetworkPort();
+
+        conf.setNetworkPlayerName( "AliceNet" );
+        conf.setNetworkHostAddress( "192.168.10.25" );
+        conf.setNetworkPort( 24655 );
+
+        const std::string options = conf.getOptionsString();
+        const bool present = options.find( "network player name = AliceNet" ) != std::string::npos
+                             && options.find( "network host address = 192.168.10.25" ) != std::string::npos
+                             && options.find( "network port = 24655" ) != std::string::npos
+                             && conf.getNetworkPlayerName() == "AliceNet" && conf.getNetworkHostAddress() == "192.168.10.25"
+                             && conf.getNetworkPort() == 24655;
+
+        conf.setNetworkPlayerName( previousName );
+        conf.setNetworkHostAddress( previousAddress );
+        conf.setNetworkPort( previousPort );
+        return present;
+    }
+
     bool testNetworkLoopbackTransport( const std::string & mapPath )
     {
         (void)mapPath;
@@ -7805,6 +7830,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.command_orders", [&mapPath]() { return testBattleCommandOrders( mapPath ); } },
         { "state.battle.interactive_batches", [&mapPath]() { return testBattleInteractiveBatches( mapPath ); } },
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
+        { "state.network.connection_fields_persistence", [&mapPath]() { return testNetworkConnectionFieldsPersistence( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
         { "state.network.cli_options", [&mapPath]() { return testNetworkCommandLineOptions( mapPath ); } },

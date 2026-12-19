@@ -855,12 +855,22 @@ fheroes2::GameMode Game::NetworkMenu()
         }
     }
 
-    std::string playerName = useCli ? launch.playerName : ( isHost ? "Host" : "Player" );
-    if ( !useCli && ( !askText( _( "Enter your name:" ), playerName, 16 ) || playerName.empty() ) ) {
-        return fheroes2::GameMode::MAIN_MENU;
+    std::string playerName;
+    if ( useCli ) {
+        playerName = launch.playerName;
+    }
+    else {
+        playerName = conf.getNetworkPlayerName();
+        if ( playerName.empty() ) {
+            playerName = isHost ? "Host" : "Player";
+        }
+        if ( !askText( _( "Enter your name:" ), playerName, 16 ) || playerName.empty() ) {
+            return fheroes2::GameMode::MAIN_MENU;
+        }
+        conf.setNetworkPlayerName( playerName );
     }
 
-    uint16_t port = launch.port;
+    uint16_t port = useCli ? launch.port : conf.getNetworkPort();
     if ( !useCli ) {
         std::string portText = std::to_string( port );
         if ( !askText( isHost ? _( "Enter listen port:" ) : _( "Enter host port:" ), portText, 5 ) ) {
@@ -872,9 +882,14 @@ fheroes2::GameMode Game::NetworkMenu()
             return fheroes2::GameMode::MAIN_MENU;
         }
         port = static_cast<uint16_t>( portValue );
+        conf.setNetworkPort( port );
     }
 
     if ( isHost ) {
+        if ( !useCli ) {
+            conf.Save( Settings::configFileName );
+        }
+
         auto lobby = std::make_unique<Network::HostLobby>( std::move( transport ), mapId, playerName, humanColors, loadedFromSave );
         if ( !lobby->start( Network::Endpoint{ "", port } ) ) {
             fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Unable to listen for connections." ), Dialog::OK );
@@ -888,16 +903,26 @@ fheroes2::GameMode Game::NetworkMenu()
         return result;
     }
 
-    std::string address = useCli ? launch.address : "127.0.0.1";
-    bool isSpectator = useCli && launch.spectator;
-    if ( !useCli ) {
+    std::string address;
+    if ( useCli ) {
+        address = launch.address;
+    }
+    else {
+        address = conf.getNetworkHostAddress();
+        if ( address.empty() ) {
+            address = "127.0.0.1";
+        }
         if ( !askText( _( "Enter host address:" ), address, 64 ) || address.empty() ) {
             return fheroes2::GameMode::MAIN_MENU;
         }
-
+        conf.setNetworkHostAddress( address );
+    }
+    bool isSpectator = useCli && launch.spectator;
+    if ( !useCli ) {
         const int spectatorAnswer
             = fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Join as a spectator (watch without playing)?" ), Dialog::YES | Dialog::NO );
         isSpectator = ( spectatorAnswer == Dialog::YES );
+        conf.Save( Settings::configFileName );
     }
 
     // Joining clients do not choose a map locally: the host's map ID and the

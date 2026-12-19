@@ -373,6 +373,24 @@ bool Settings::Read( const std::string & filePath )
         setEditorPassability( config.StrParams( "editor passability" ) == "on" );
     }
 
+    if ( config.Exists( "network player name" ) ) {
+        _networkPlayerName = config.StrParams( "network player name" );
+    }
+
+    if ( config.Exists( "network host address" ) ) {
+        const std::string address = config.StrParams( "network host address" );
+        if ( !address.empty() ) {
+            _networkHostAddress = address;
+        }
+    }
+
+    if ( config.Exists( "network port" ) ) {
+        const int portValue = config.IntParams( "network port" );
+        if ( portValue > 0 && portValue <= 65535 ) {
+            _networkPort = static_cast<uint16_t>( portValue );
+        }
+    }
+
     if ( config.Exists( "save file sorting" ) ) {
         if ( config.StrParams( "save file sorting" ) == "date" ) {
             _saveFileSortType = SaveFileSortingMethod::TIMESTAMP;
@@ -577,6 +595,15 @@ std::string Settings::getOptionsString() const
 
     os << std::endl << "# Show army size estimates: in 'canonical' (few, several, lots, ...) or 'numeric' (1-4, 5-9, 10-19, ...) way" << std::endl;
     os << "army estimation view type = " << ( _gameOptions.Modes( GAME_NUMERIC_ARMY_ESTIMATION_VIEW ) ? "numeric" : "canonical" ) << std::endl;
+
+    os << std::endl << "# Network player name" << std::endl;
+    os << "network player name = " << _networkPlayerName << std::endl;
+
+    os << std::endl << "# Network host address" << std::endl;
+    os << "network host address = " << _networkHostAddress << std::endl;
+
+    os << std::endl << "# Network port" << std::endl;
+    os << "network port = " << _networkPort << std::endl;
 
     return os.str();
 }

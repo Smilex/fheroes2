@@ -419,6 +419,38 @@ public:
 
     void SetProgramPath( const char * path );
 
+    const std::string & getNetworkPlayerName() const
+    {
+        return _networkPlayerName;
+    }
+
+    void setNetworkPlayerName( std::string name )
+    {
+        _networkPlayerName = std::move( name );
+    }
+
+    const std::string & getNetworkHostAddress() const
+    {
+        return _networkHostAddress;
+    }
+
+    void setNetworkHostAddress( std::string address )
+    {
+        _networkHostAddress = std::move( address );
+    }
+
+    uint16_t getNetworkPort() const
+    {
+        return _networkPort;
+    }
+
+    void setNetworkPort( const uint16_t port )
+    {
+        if ( port != 0 ) {
+            _networkPort = port;
+        }
+    }
+
     static const std::vector<std::string> & GetRootDirs();
 
     static ListFiles FindFiles( const std::string & prefixDir, const std::string & fileNameFilter, const bool exactMatch );
@@ -449,6 +481,10 @@ private:
     std::string _gameLanguage;
     // Not saved in the config file or savefile
     std::string _loadedFileLanguage;
+
+    std::string _networkPlayerName;
+    std::string _networkHostAddress{ "127.0.0.1" };
+    uint16_t _networkPort{ 24567 };
 
     Maps::FileInfo _currentMapInfo;
 

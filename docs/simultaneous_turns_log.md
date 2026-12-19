@@ -1826,3 +1826,20 @@ no source edits before Step 0 map; no commits on master.
   the turn-start state.
 - Verification: default Make build 81 passed, 0 failed; GNS-enabled CMake build
   83 passed, 0 failed.
+
+## Persistent network connection fields
+
+- Added persistent settings for the network connection form:
+  - `network player name`
+  - `network host address`
+  - `network port`
+- `Settings::Read()` and `Settings::getOptionsString()` load/save these values
+  in `fheroes2.cfg`.
+- Interactive host/client network prompts now prefill the saved values and save
+  changes for the next connection attempt. CLI launch options still override
+  saved values without overwriting them.
+- Added headless test:
+  - `state.network.connection_fields_persistence`: verifies the three fields
+    serialize into the configuration string and retain their values.
+- Verification: default Make build 82 passed, 0 failed; GNS-enabled CMake build
+  84 passed, 0 failed.
