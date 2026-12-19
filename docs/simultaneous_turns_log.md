@@ -1948,3 +1948,18 @@ no source edits before Step 0 map; no commits on master.
     receives `HostShutdown` while the host shuts down its GNS transport.
 - Verification: default Make build 89 passed, 0 failed; GNS-enabled CMake build
   92 passed, 0 failed.
+
+## Remote reward dialog capture during order collection
+
+- Fixed marketplace trade decisions shown on a remote client while it is still
+  collecting orders (for example during a live move): `recordMarketplaceTradeOrder`
+  now records a resolution `DecisionOrder` whenever a resolution dialog capture
+  is active instead of appending to the local player's pending order list.
+- Added regression tests:
+  - `state.network.remote_reward_chest`: verifies a remote treasure-chest
+    choice is applied on the host and delivered to the client in the final
+    authoritative snapshot.
+  - `state.decision.marketplace_during_order_collection`: verifies trades
+    chosen while an order list is active are captured as resolution decisions.
+- Verification: default Make build 91 passed, 0 failed; GNS-enabled CMake build
+  94 passed, 0 failed.

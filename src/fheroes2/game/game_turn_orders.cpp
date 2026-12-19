@@ -482,6 +482,11 @@ void recordResolutionDecision( const DecisionOrder & decision )
     }
 }
 
+bool isResolutionDecisionRecordingActive()
+{
+    return activeResolutionResult != nullptr;
+}
+
 void recordResolvedBattle( const Battle::Trace & trace, const Battle::Result & result )
 {
     if ( activeResolutionResult == nullptr || trace.setup.tileIndex < 0 ) {
@@ -789,7 +794,11 @@ void recordHeroBuySpellBookOrder( const Heroes & hero, const Castle & castle )
 
 void recordMarketplaceTradeOrder( const Kingdom & kingdom, const int resourceFrom, const int resourceTo, const uint32_t countSell, const uint32_t countBuy )
 {
-    if ( activeOrders != nullptr ) {
+    // A forwarded resolution dialog can be shown while the owning client is
+    // still collecting turn orders (for example during a live move). In that
+    // case the dialog choice belongs to the active resolution result, not to
+    // the local order collection list.
+    if ( !isResolutionDecisionRecordingActive() && activeOrders != nullptr ) {
         if ( kingdom.GetColor() != activeOrders->color ) {
             return;
         }

@@ -338,6 +338,7 @@ std::optional<std::vector<DecisionOrder>> tryRequestResolutionPrompt( const Reso
 void recordDialogButtonDecision( const int buttons, const int result );
 
 bool consumeResolutionDecision( const DecisionType type, DecisionOrder & decision );
+bool isResolutionDecisionRecordingActive();
 bool consumeResolutionDecisionSequence( const DecisionType type, std::vector<DecisionOrder> & decisions );
 void recordResolutionDecision( const DecisionOrder & decision );
 bool isResolutionDecisionAutomationActive();

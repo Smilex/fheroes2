@@ -628,6 +628,34 @@ namespace
                && result.decisions[0].count2 == 7;
     }
 
+    bool testDecisionMarketplaceDuringOrderCollection( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        Kingdom & kingdom = currentWorld.GetKingdom( humanColors[0] );
+        kingdom.AddFundsResource( Funds( Resource::WOOD, 10 ) );
+
+        TurnOrders activeOrders;
+        activeOrders.color = humanColors[0];
+        setActiveOrderCollection( &activeOrders );
+
+        TurnResolutionResult result;
+        bool traded = false;
+        {
+            const ResolutionDecisionScope scope( result, nullptr );
+            traded = executeMarketplaceTrade( kingdom, Resource::WOOD, Resource::GOLD, 1, 7 );
+        }
+        setActiveOrderCollection( nullptr );
+
+        return traded && activeOrders.orders.empty() && result.decisions.size() == 1 && result.decisions[0].type == DecisionType::MarketplaceTrade
+               && result.decisions[0].objectIndex == Resource::WOOD && result.decisions[0].secondaryIndex == Resource::GOLD
+               && result.decisions[0].count == 1 && result.decisions[0].count2 == 7;
+    }
+
     bool testDecisionArmyJoinWithCost( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -6372,6 +6400,137 @@ return false;
         return receivedRequest && sentResponse && requestType == ResolutionPromptType::ArenaSkill && applied;
     }
 
+    bool testNetworkRemoteRewardChest( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( true );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+        const int32_t remoteHeroId = remoteHero->GetID();
+        hostHero->Move2Dest( runStart + 4 );
+        remoteHero->Move2Dest( runStart );
+        const int32_t targetTile = runStart + 1;
+        Maps::Tile & chestTile = currentWorld.getTile( targetTile );
+        chestTile.getMainObjectPart() = Maps::ObjectPart( Maps::OBJECT_LAYER, 424242U, MP2::OBJ_ICN_TYPE_OBJNRSRC, 19 );
+        chestTile.setMainObjectType( MP2::OBJ_TREASURE_CHEST );
+        chestTile.metadata()[0] = Artifact::UNKNOWN;
+        chestTile.metadata()[1] = 1500;
+        currentWorld.ClearFog( hostColor );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+        const int32_t remoteGoldBefore = currentWorld.GetKingdom( remoteColor ).GetFunds().gold;
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+        Network::HostGameSession host( *hostTransport, "remote-reward-map", humanColors, "HostReward" );
+        Network::ClientGameSession client( *clientTransport, "remote-reward-map", "RemoteReward", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24706 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor ) {
+            return false;
+        }
+
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        PlayerOrder actionOrder;
+        actionOrder.type = OrderType::DefaultHeroAction;
+        actionOrder.heroId = remoteHeroId;
+        actionOrder.tileIndex = targetTile;
+        remoteOrders.orders.push_back( actionOrder );
+        if ( !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        bool receivedRequest = false;
+        bool sentResponse = false;
+        ResolutionPromptType requestType = ResolutionPromptType::TextButtons;
+        host.setWaitUiCallback( [&]( const std::string & ) -> bool {
+            for ( int i = 0; i < 8 && !sentResponse; ++i ) {
+                client.process();
+                Network::PendingResolutionDecision request;
+                if ( client.takePendingResolutionDecision( request ) ) {
+                    receivedRequest = true;
+                    requestType = request.prompt.type;
+                    sentResponse = client.submitResolutionDecision( request.requestId, Dialog::YES );
+                }
+            }
+            return true;
+        } );
+
+        const std::vector<uint8_t> preTurnState = Game::SerializeWorldState();
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, true ) || results.size() != 2 ) {
+            return false;
+        }
+
+        const bool hostRewarded = currentWorld.GetKingdom( remoteColor ).GetFunds().gold == remoteGoldBefore + 1500;
+        if ( !Game::DeserializeWorldState( preTurnState ) ) {
+            return false;
+        }
+        const uint32_t updatesBefore = client.worldStateUpdates();
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == updatesBefore; ++i ) {
+            client.process();
+        }
+        const bool clientRewarded = client.worldStateUpdates() > updatesBefore
+                                    && currentWorld.GetKingdom( remoteColor ).GetFunds().gold == remoteGoldBefore + 1500;
+
+        client.shutdown();
+        host.shutdown();
+        return receivedRequest && sentResponse && requestType == ResolutionPromptType::SelectGoldOrExp && hostRewarded && clientRewarded;
+    }
+
     bool testNetworkClientFocusAndBattleSettings( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -8629,6 +8788,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.remote_resolution_dialog", [&mapPath]() { return testNetworkRemoteResolutionDialog( mapPath ); } },
         { "state.network.resolution_decision_codec", []() { return testNetworkResolutionDecisionCodec(); } },
         { "state.network.remote_custom_resolution_dialog", [&mapPath]() { return testNetworkRemoteCustomResolutionDialog( mapPath ); } },
+        { "state.network.remote_reward_chest", [&mapPath]() { return testNetworkRemoteRewardChest( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },
@@ -8648,6 +8808,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.decision.buttons_and_count", [&mapPath]() { return testDecisionButtonsAndCount( mapPath ); } },
         { "state.decision.text_input_forwarding", [&mapPath]() { return testDecisionTextInputForwarding( mapPath ); } },
         { "state.decision.marketplace_sequence", [&mapPath]() { return testDecisionMarketplace( mapPath ); } },
+        { "state.decision.marketplace_during_order_collection", [&mapPath]() { return testDecisionMarketplaceDuringOrderCollection( mapPath ); } },
         { "state.decision.army_join_with_cost", [&mapPath]() { return testDecisionArmyJoinWithCost( mapPath ); } },
         { "state.decision.gold_or_exp", [&mapPath]() { return testDecisionGoldOrExp( mapPath ); } },
         { "state.decision.recruit_monster", [&mapPath]() { return testDecisionRecruitMonster( mapPath ); } },
