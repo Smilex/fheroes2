@@ -1816,3 +1816,13 @@ no source edits before Step 0 map; no commits on master.
     and completes resolution.
 - Verification: default Make build 81 passed, 0 failed; GNS-enabled CMake build
   83 passed, 0 failed.
+
+## Resolution icon assertion fix
+
+- `Interface::IconsPanel::resetIcons()` now skips UI work in headless mode.
+- Network host resolution now sets `Settings::CurrentColor()` to the player
+  whose orders are being resolved and restores the previous color on exit, so
+  host-local dialog/action UI always has a valid current player after restoring
+  the turn-start state.
+- Verification: default Make build 81 passed, 0 failed; GNS-enabled CMake build
+  83 passed, 0 failed.

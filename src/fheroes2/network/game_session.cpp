@@ -993,19 +993,23 @@ namespace Network
 
         const bool previousHeadless = Game::isHeadlessMode();
         const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
+        const PlayerColor previousColor = Settings::Get().CurrentColor();
         struct LiveResolutionModeGuard
         {
             bool headless;
             bool autoResolve;
+            PlayerColor color;
 
             ~LiveResolutionModeGuard()
             {
                 Game::setHeadlessMode( headless );
                 Settings::Get().setBattleAutoResolve( autoResolve );
+                Settings::Get().SetCurrentColor( color );
             }
         };
 
-        const LiveResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve };
+        const LiveResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve, previousColor };
+        Settings::Get().SetCurrentColor( action.color );
 
         const bool manualBattle = isManualBattleColor( action.color );
         const bool localPlayer = ( action.color == _localColor );
@@ -1148,19 +1152,22 @@ namespace Network
         const auto isManualColor = [this, localManualBattle]( const PlayerColor color ) {
             return color == _localColor ? localManualBattle : isManualBattleColor( color );
         };
+        const PlayerColor previousColor = Settings::Get().CurrentColor();
         struct ResolutionModeGuard
         {
             bool headless;
             bool autoResolve;
+            PlayerColor color;
 
             ~ResolutionModeGuard()
             {
                 Game::setHeadlessMode( headless );
                 Settings::Get().setBattleAutoResolve( autoResolve );
+                Settings::Get().SetCurrentColor( color );
             }
         };
 
-        const ResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve };
+        const ResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve, previousColor };
 
         for ( const PlayerColor color : _humanColors ) {
             const TurnOrders * orders = nullptr;
@@ -1183,6 +1190,7 @@ namespace Network
 
             const bool manualBattle = isManualColor( color );
             const bool localPlayer = ( color == _localColor );
+            Settings::Get().SetCurrentColor( color );
             Game::setHeadlessMode( localPlayer ? previousHeadless : true );
             Settings::Get().setBattleAutoResolve( manualBattle ? false : true );
 

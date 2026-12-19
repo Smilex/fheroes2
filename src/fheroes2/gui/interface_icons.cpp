@@ -448,6 +448,10 @@ void Interface::IconsPanel::select( Castle * const castle )
 
 void Interface::IconsPanel::resetIcons( const HeroesCastlesIcons type )
 {
+    if ( Game::isHeadlessMode() ) {
+        return;
+    }
+
     const PlayerColor color = Settings::Get().CurrentColor();
     Kingdom & kingdom = world.GetKingdom( color );
 
