@@ -643,6 +643,11 @@ namespace Network
         return _session.isRejected();
     }
 
+    bool ClientLobby::isHostShutdown() const
+    {
+        return _session.isHostShutdown();
+    }
+
     const std::string & ClientLobby::rejectionReason() const
     {
         return _session.rejectionReason();

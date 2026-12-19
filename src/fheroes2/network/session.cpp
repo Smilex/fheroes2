@@ -46,7 +46,10 @@ namespace Network
         , _maxPlayers( maxPlayers )
     {}
 
-    HostSession::~HostSession() = default;
+    HostSession::~HostSession()
+    {
+        shutdown();
+    }
 
     bool HostSession::start( const Endpoint & endpoint )
     {
@@ -60,6 +63,14 @@ namespace Network
 
     void HostSession::shutdown()
     {
+        if ( !_peerStates.empty() ) {
+            const std::vector<uint8_t> shutdownPayload;
+            for ( const auto & [peer, state] : _peerStates ) {
+                (void)state;
+                sendEnvelope( peer, MessageType::HostShutdown, shutdownPayload, Channel::Control, SendMode::ReliableOrdered );
+            }
+        }
+
         _transport.shutdown();
         _peerStates.clear();
         _started = false;
@@ -431,6 +442,23 @@ namespace Network
                 ProtocolMessage protocolMessage;
                 if ( !deserializeProtocolMessage( event.message.payload, protocolMessage ) ) {
                     failHandshake( "malformed message" );
+                    break;
+                }
+
+                if ( protocolMessage.type == MessageType::HostShutdown ) {
+                    const PeerId peer = _hostPeer;
+                    _hostPeer = INVALID_PEER_ID;
+                    _connecting = false;
+                    _joined = false;
+
+                    SessionEvent shutdownEvent;
+                    shutdownEvent.type = SessionEventType::HostShutdown;
+                    shutdownEvent.peer = peer;
+                    _events.push_back( std::move( shutdownEvent ) );
+
+                    if ( peer != INVALID_PEER_ID ) {
+                        _transport.disconnect( peer );
+                    }
                     break;
                 }
 

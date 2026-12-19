@@ -144,6 +144,7 @@ namespace Network
         const std::string & playerName() const;
         bool isJoined() const;
         bool isRejected() const;
+        bool isHostShutdown() const;
         const std::string & rejectionReason() const;
         bool isSpectator() const;
         bool isWorldSynced() const;

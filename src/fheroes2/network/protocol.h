@@ -27,7 +27,7 @@
 namespace Network
 {
     constexpr uint32_t protocolMagic = 0x46484E57U; // "FHNW"
-    constexpr uint16_t protocolVersion = 11;
+    constexpr uint16_t protocolVersion = 12;
     constexpr uint32_t maxProtocolPayloadSize = 16U * 1024U * 1024U;
     constexpr size_t maxProtocolStringSize = 256;
 
@@ -56,7 +56,8 @@ namespace Network
         BattleSettings,
         TurnStatus,
         BattleView,
-        BattleRelayedEvent
+        BattleRelayedEvent,
+        HostShutdown
     };
 
     constexpr uint32_t maxLobbySlots = 6;

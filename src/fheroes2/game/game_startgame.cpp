@@ -169,6 +169,13 @@ namespace
         text.draw( rect.x, rect.y + 5, rect.width, display );
     }
 
+    void showHostShutdownMessageIfNeeded( const Network::ClientGameSession & session )
+    {
+        if ( session.isHostShutdown() && !Game::isHeadlessMode() ) {
+            fheroes2::showStandardTextMessage( _( "Network Game" ), _( "The host has closed the game." ), Dialog::OK );
+        }
+    }
+
     bool processNetworkWaitTick( Interface::AdventureMap & interface, const std::string & message, std::string & lastRenderedMessage )
     {
         LocalEvent & le = LocalEvent::Get();
@@ -1734,6 +1741,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             const PlayerColor aiTurnBefore = session->activeAITurnColor();
             session->process();
             if ( !session->isJoined() ) {
+                showHostShutdownMessageIfNeeded( *session );
                 return fheroes2::GameMode::MAIN_MENU;
             }
             const bool allyBattleClosed = session->closeFinishedAllyBattle();
@@ -1845,6 +1853,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
         }
 
         if ( !session->submitOrders( orders ) ) {
+            showHostShutdownMessageIfNeeded( *session );
             return fheroes2::GameMode::MAIN_MENU;
         }
     }
@@ -1990,6 +1999,9 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
             if ( Game::isNetworkClient() ) {
                 Network::ClientGameSession * networkSession = Game::activeNetworkClientSession();
                 if ( networkSession == nullptr || !networkSession->isJoined() ) {
+                    if ( networkSession != nullptr ) {
+                        showHostShutdownMessageIfNeeded( *networkSession );
+                    }
                     _activeOrders = nullptr;
                     _ordersAreDeferred = false;
                     setActiveOrderCollection( nullptr );
@@ -1998,6 +2010,13 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
 
                 const uint32_t updatesBefore = networkSession->worldStateUpdates();
                 networkSession->process();
+                if ( !networkSession->isJoined() ) {
+                    showHostShutdownMessageIfNeeded( *networkSession );
+                    _activeOrders = nullptr;
+                    _ordersAreDeferred = false;
+                    setActiveOrderCollection( nullptr );
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
                 bool animateUpdate = false;
                 TurnOrders liveMove;
                 const PlayerColor viewerColor = networkSession->localColor();

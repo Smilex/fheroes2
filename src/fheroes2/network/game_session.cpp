@@ -1104,6 +1104,7 @@ namespace Network
     {
         _session.shutdown();
         _joined = false;
+        _hostShutdown = false;
         _worldSynced = false;
         _gameStarted = false;
         _localReady = false;
@@ -1120,6 +1121,11 @@ namespace Network
     bool ClientGameSession::isRejected() const
     {
         return _session.isRejected();
+    }
+
+    bool ClientGameSession::isHostShutdown() const
+    {
+        return _hostShutdown;
     }
 
     const std::string & ClientGameSession::rejectionReason() const
@@ -1425,6 +1431,7 @@ namespace Network
         case SessionEventType::Joined: {
             _playerSlot = event.playerSlot;
             _spectator = event.spectator;
+            _hostShutdown = false;
             if ( _spectator ) {
                 _localColor = PlayerColor::NONE;
                 _joined = true;
@@ -1446,6 +1453,16 @@ namespace Network
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
+            _allyBattleStream.reset();
+            break;
+        case SessionEventType::HostShutdown:
+            _joined = false;
+            _hostShutdown = true;
+            _worldSynced = false;
+            _gameStarted = false;
+            _localReady = false;
+            _turnStatus = TurnStatusMessage{};
+            _lastChangedAIHeroId = -1;
             _allyBattleStream.reset();
             break;
         case SessionEventType::MessageReceived: {

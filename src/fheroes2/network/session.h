@@ -36,7 +36,8 @@ namespace Network
         Joined,
         Rejected,
         MessageReceived,
-        Disconnected
+        Disconnected,
+        HostShutdown
     };
 
     struct SessionEvent

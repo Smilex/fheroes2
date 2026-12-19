@@ -595,6 +595,14 @@ namespace
         while ( le.HandleEvents() ) {
             lobby.process();
 
+            if ( lobby.isHostShutdown() ) {
+                lobby.shutdown();
+                if ( !Game::isHeadlessMode() ) {
+                    fheroes2::showStandardTextMessage( _( "Network Game" ), _( "The host has closed the game." ), Dialog::OK );
+                }
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+
             if ( lobby.isRejected() ) {
                 const std::string reason = lobby.rejectionReason();
                 lobby.shutdown();

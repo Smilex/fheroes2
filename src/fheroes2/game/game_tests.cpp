@@ -5408,6 +5408,49 @@ return false;
         return true;
     }
 
+    bool testNetworkHostShutdownMessage( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        auto host = std::make_unique<Network::HostGameSession>( *hostTransport, "shutdown-map", humanColors, "HostShutdown" );
+        Network::ClientGameSession client( *clientTransport, "shutdown-map", "ClientShutdown", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24698 };
+        if ( !host->start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host->allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host->process();
+            client.process();
+        }
+        if ( !host->allPlayersJoined() || !client.isJoined() || client.isHostShutdown() ) {
+            return false;
+        }
+
+        // Destroying the host session (normal host shutdown/exit) must notify clients.
+        host.reset();
+        for ( int i = 0; i < 8 && !client.isHostShutdown(); ++i ) {
+            client.process();
+        }
+        if ( !client.isHostShutdown() || client.isJoined() ) {
+            return false;
+        }
+
+        // The explicit shutdown message must still be reported after transport disconnect events.
+        client.process();
+        return client.isHostShutdown() && !client.isJoined();
+    }
+
     bool testNetworkAIMoveAnimationStream( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -7276,6 +7319,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.remote_battle_monster_removed", [&mapPath]() { return testRemoteBattleMonsterRemoved( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
         { "state.network.ai_move_animation_stream", [&mapPath]() { return testNetworkAIMoveAnimationStream( mapPath ); } },
+        { "state.network.host_shutdown_message", [&mapPath]() { return testNetworkHostShutdownMessage( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },

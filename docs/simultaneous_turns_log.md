@@ -1688,3 +1688,24 @@ no source edits before Step 0 map; no commits on master.
     subsequent unchanged snapshot.
 - Verification: default Make build 75 passed, 0 failed; GNS-enabled CMake build
   77 passed, 0 failed.
+
+## Host shutdown notification
+
+- Protocol version 12 adds `MessageType::HostShutdown`.
+  - `HostSession::shutdown()` now sends a `HostShutdown` message on the
+    reliable control channel to every connected peer before shutting down the
+    transport. `HostSession` destruction also performs this shutdown, so
+    normal host exit returns are covered as well as explicit lobby shutdowns.
+  - `ClientSession` handles `HostShutdown` before handshake completion as well
+    as during gameplay, emits `SessionEventType::HostShutdown`, and disconnects
+    from the host.
+  - `ClientGameSession` tracks `isHostShutdown()`, resets session state, and
+    keeps the flag available for UI messaging.
+  - Client lobby and in-game network paths show "The host has closed the game."
+    and return to the main menu instead of remaining on a stale waiting screen.
+- Added headless test:
+  - `state.network.host_shutdown_message`: verifies destroying the host session
+    delivers the explicit shutdown notice to a client and that the notice
+    remains reported after subsequent transport disconnect processing.
+- Verification: default Make build 76 passed, 0 failed; GNS-enabled CMake build
+  78 passed, 0 failed.

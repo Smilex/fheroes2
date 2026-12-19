@@ -200,6 +200,7 @@ namespace Network
 
         bool isJoined() const;
         bool isRejected() const;
+        bool isHostShutdown() const;
         const std::string & rejectionReason() const;
         bool isSpectator() const;
         const std::string & mapId() const;
@@ -247,6 +248,7 @@ namespace Network
         PlayerColor _activeAITurnColor{ PlayerColor::NONE };
         bool _spectator{ false };
         bool _joined{ false };
+        bool _hostShutdown{ false };
         bool _worldSynced{ false };
         bool _gameStarted{ false };
         bool _localReady{ false };
