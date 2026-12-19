@@ -47,6 +47,26 @@ namespace Network
     std::vector<uint8_t> serializeRelayedBattleEvent( uint32_t battleId, const Battle::TraceEvent & event );
     bool deserializeRelayedBattleEvent( const std::vector<uint8_t> & payload, uint32_t & battleId, Battle::TraceEvent & event );
 
+    struct BattleTurnRequest
+    {
+        uint32_t battleId{ 0 };
+        uint32_t turnNumber{ 0 };
+        uint32_t unitUid{ 0 };
+        PlayerColor lastActiveUnitArmyColor{ PlayerColor::NONE };
+    };
+
+    std::vector<uint8_t> serializeBattleTurnRequest( const BattleTurnRequest & request );
+    bool deserializeBattleTurnRequest( const std::vector<uint8_t> & payload, BattleTurnRequest & request );
+
+    struct BattleTurnResponse
+    {
+        uint32_t battleId{ 0 };
+        Battle::CommandBatch batch;
+    };
+
+    std::vector<uint8_t> serializeBattleTurnResponse( const BattleTurnResponse & response );
+    bool deserializeBattleTurnResponse( const std::vector<uint8_t> & payload, BattleTurnResponse & response );
+
     struct ResolutionDecisionRequest
     {
         uint32_t requestId{ 0 };
@@ -62,7 +82,7 @@ namespace Network
     bool deserializeResolutionDecisionResponse( const std::vector<uint8_t> & payload, uint32_t & requestId, std::vector<DecisionOrder> & decisions );
 
     constexpr uint8_t gameResolutionResultFormatVersion = 1;
-    constexpr uint8_t gameInteractiveBattleFormatVersion = 1;
+    constexpr uint8_t gameInteractiveBattleFormatVersion = 2;
     constexpr uint8_t gameResolutionDecisionFormatVersion = 3;
     constexpr uint32_t maxGameMessageCollectionSize = 100000U;
     constexpr uint32_t maxGameMessagePayloadSize = 16U * 1024U * 1024U;

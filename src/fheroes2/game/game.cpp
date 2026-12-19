@@ -69,6 +69,7 @@ namespace
     uint32_t maps_animation_frame = 0;
 
     bool headlessMode = false;
+    bool battleInterfaceOverride = false;
     bool networkPreviewMode = false;
     bool networkPreviewBattle = false;
 }
@@ -81,6 +82,16 @@ bool Game::isHeadlessMode()
 void Game::setHeadlessMode( const bool enable )
 {
     headlessMode = enable;
+}
+
+bool Game::isBattleInterfaceOverride()
+{
+    return battleInterfaceOverride;
+}
+
+void Game::setBattleInterfaceOverride( const bool enable )
+{
+    battleInterfaceOverride = enable;
 }
 
 bool Game::isNetworkPreviewMode()

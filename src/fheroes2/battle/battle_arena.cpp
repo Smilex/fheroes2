@@ -752,6 +752,56 @@ void Battle::Arena::applyTraceEntry( const TraceEntry & entry )
     }
 }
 
+bool Battle::Arena::prepareInteractiveTurn( const uint32_t turnNumber, const uint32_t unitUid, const PlayerColor lastActiveUnitArmyColor )
+{
+    if ( !_replayOrderHistory ) {
+        prepareReplay();
+    }
+
+    Units & orderHistory = *_replayOrderHistory;
+
+    while ( _turnNumber < turnNumber ) {
+        ++_turnNumber;
+
+        if ( _interface ) {
+            _interface->RedrawActionNewTurn();
+        }
+
+        _attackingArmy->NewTurn();
+        _defendingArmy->NewTurn();
+
+        orderHistory.clear();
+
+        if ( _orderOfUnits ) {
+            UpdateOrderOfUnits( *_attackingArmy, *_defendingArmy, nullptr, GetOppositeColor( _lastActiveUnitArmyColor ), orderHistory, *_orderOfUnits );
+        }
+    }
+
+    if ( _turnNumber != turnNumber ) {
+        return false;
+    }
+
+    _lastActiveUnitArmyColor = lastActiveUnitArmyColor;
+    _currentUnit = ( unitUid != 0 ) ? GetTroopUID( unitUid ) : nullptr;
+    if ( _currentUnit == nullptr || !_currentUnit->isValid() ) {
+        return false;
+    }
+
+    if ( _orderOfUnits ) {
+        if ( orderHistory.empty() || orderHistory.back() != _currentUnit ) {
+            orderHistory.push_back( _currentUnit );
+        }
+        UpdateOrderOfUnits( *_attackingArmy, *_defendingArmy, _currentUnit, GetOppositeColor( _currentUnit->GetArmyColor() ), orderHistory, *_orderOfUnits );
+    }
+
+    return true;
+}
+
+void Battle::Arena::planAutomaticTurn( const Unit & unit, Actions & actions ) const
+{
+    AI::BattlePlanner::Get().BattleTurn( const_cast<Arena &>( *this ), unit, actions );
+}
+
 void Battle::Arena::finalizeReplay()
 {
     updateBattleResult();

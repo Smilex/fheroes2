@@ -159,6 +159,37 @@ namespace Battle
         std::unique_ptr<Impl> _impl;
     };
 
+    // Client-side battle session used by network participants. The session
+    // mirrors authoritative battle trace entries and, whenever the host asks
+    // for this client's unit turn, collects commands from the local battle UI
+    // (or the AI when auto combat is active for this player). Commands are sent
+    // back to the host rather than applied locally; the resulting trace entries
+    // return through the normal event stream.
+    class InteractiveSession
+    {
+    public:
+        explicit InteractiveSession( bool showInterface = false );
+        ~InteractiveSession();
+
+        InteractiveSession( const InteractiveSession & ) = delete;
+        InteractiveSession & operator=( const InteractiveSession & ) = delete;
+
+        bool start( const Trace & setupTrace );
+        bool feed( const TraceEntry & entry );
+        bool prepareTurn( uint32_t turnNumber, uint32_t unitUid, PlayerColor lastActiveUnitArmyColor );
+        bool collectTurnActions( Actions & actions );
+
+        bool isStarted() const;
+        bool isFinished() const;
+        bool isQuickCombatResolved() const;
+        const Result & getResult() const;
+        void showResult( const Result & result, bool showSummary ) const;
+
+    private:
+        struct Impl;
+        std::unique_ptr<Impl> _impl;
+    };
+
     struct TargetInfo
     {
         Unit * defender = nullptr;

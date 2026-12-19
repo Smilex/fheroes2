@@ -431,6 +431,90 @@ namespace Network
         batches = std::move( decodedBatches );
         return true;
     }
+    std::vector<uint8_t> serializeBattleTurnRequest( const BattleTurnRequest & request )
+    {
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameInteractiveBattleFormatVersion << request.battleId << request.turnNumber << request.unitUid << request.lastActiveUnitArmyColor;
+        if ( stream.fail() ) {
+            return {};
+        }
+        const std::vector<uint8_t> raw = stream.getRaw( 0 );
+        if ( raw.empty() || raw.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+        return raw;
+    }
+
+    bool deserializeBattleTurnRequest( const std::vector<uint8_t> & payload, BattleTurnRequest & request )
+    {
+        if ( payload.empty() || payload.size() > maxGameMessagePayloadSize ) {
+            return false;
+        }
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+        uint8_t version = 0;
+        BattleTurnRequest decoded;
+        stream >> version;
+        if ( stream.fail() || version != gameInteractiveBattleFormatVersion ) {
+            return false;
+        }
+        stream >> decoded.battleId >> decoded.turnNumber >> decoded.unitUid >> decoded.lastActiveUnitArmyColor;
+        if ( stream.fail() || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+        request = decoded;
+        return true;
+    }
+
+    std::vector<uint8_t> serializeBattleTurnResponse( const BattleTurnResponse & response )
+    {
+        const std::vector<Battle::CommandBatch> batches{ response.batch };
+        const std::vector<uint8_t> batchBytes = Battle::serializeCommandBatches( batches );
+        if ( batchBytes.empty() || batchBytes.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameInteractiveBattleFormatVersion << response.battleId;
+        writeBytes( stream, batchBytes );
+        if ( stream.fail() ) {
+            return {};
+        }
+        const std::vector<uint8_t> raw = stream.getRaw( 0 );
+        if ( raw.empty() || raw.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+        return raw;
+    }
+
+    bool deserializeBattleTurnResponse( const std::vector<uint8_t> & payload, BattleTurnResponse & response )
+    {
+        if ( payload.empty() || payload.size() > maxGameMessagePayloadSize ) {
+            return false;
+        }
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+        uint8_t version = 0;
+        uint32_t battleId = 0;
+        std::vector<uint8_t> batchBytes;
+        stream >> version >> battleId;
+        if ( stream.fail() || version != gameInteractiveBattleFormatVersion || !readBytes( stream, batchBytes ) || stream.fail()
+             || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+        std::vector<Battle::CommandBatch> batches;
+        if ( !Battle::deserializeCommandBatches( batchBytes, batches ) || batches.size() != 1 ) {
+            return false;
+        }
+        BattleTurnResponse decoded;
+        decoded.battleId = battleId;
+        decoded.batch = std::move( batches.front() );
+        response = std::move( decoded );
+        return true;
+    }
+
     std::vector<uint8_t> serializeResolutionDecisionRequest( const ResolutionDecisionRequest & request )
     {
         if ( request.prompt.header.size() > maxGameMessagePayloadSize || request.prompt.body.size() > maxGameMessagePayloadSize

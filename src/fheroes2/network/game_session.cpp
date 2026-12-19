@@ -163,26 +163,26 @@ namespace Network
 
         _battleObserver.onSetup = [this]( const uint64_t seed, const Battle::Setup & setup ) { handleBattleSetup( seed, setup ); };
         _battleObserver.onEntry = [this]( const Battle::TraceEntry & entry ) {
-            if ( _suppressBattleEventBroadcast ) {
-                return;
-            }
             Battle::TraceEvent event;
             event.type = Battle::TraceEventType::Entry;
             event.battleSeed = _battleSeed;
             event.entry = entry;
+            if ( _hostBattleStream ) {
+                _hostBattleStream->feed( event );
+            }
             broadcastBattleEvent( event );
         };
         _battleObserver.onResult = [this]( const Battle::Result & result ) {
             _battleInProgress = false;
-            const bool suppressBroadcast = _suppressBattleEventBroadcast;
-            _suppressBattleEventBroadcast = false;
+            _waitingForBattleTurn = false;
             Battle::TraceEvent event;
             event.type = Battle::TraceEventType::Result;
             event.battleSeed = _battleSeed;
             event.result = result;
-            if ( !suppressBroadcast ) {
-                broadcastBattleEvent( event );
+            if ( _hostBattleStream ) {
+                _hostBattleStream->feed( event );
             }
+            broadcastBattleEvent( event );
             if ( !_orderingPhase && _activeResolutionColor != PlayerColor::NONE ) {
                 broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
             }
@@ -526,6 +526,11 @@ namespace Network
         return _waitingForDecision;
     }
 
+    bool HostGameSession::isHostWaitingForBattleTurn() const
+    {
+        return _waitingForBattleTurn;
+    }
+
     std::optional<std::vector<DecisionOrder>> HostGameSession::requestRemoteResolutionPrompt( const PlayerColor color, const ResolutionPrompt & prompt )
     {
         PeerId ownerPeer = INVALID_PEER_ID;
@@ -654,8 +659,17 @@ namespace Network
             break;
         }
         case SessionEventType::Disconnected: {
-            if ( event.peer == _pendingInteractiveBattlePeer ) {
-                _remoteBattleReady = true;
+            if ( event.peer == _pendingBattleTurnPeer ) {
+                _pendingBattleTurnValid = false;
+                _pendingBattleTurnReady = true;
+            }
+            for ( auto iter = _interactiveBattlePeers.begin(); iter != _interactiveBattlePeers.end(); ) {
+                if ( iter->second == event.peer ) {
+                    iter = _interactiveBattlePeers.erase( iter );
+                }
+                else {
+                    ++iter;
+                }
             }
             if ( event.peer == _pendingDecisionPeer ) {
                 _pendingDecisionResponseValid = false;
@@ -698,28 +712,14 @@ namespace Network
                 }
                 break;
             }
-            if ( event.message.type == MessageType::BattleRelayedEvent ) {
-                if ( event.peer == _pendingInteractiveBattlePeer ) {
-                    uint32_t battleId = 0;
-                    Battle::TraceEvent relayedEvent;
-                    if ( deserializeRelayedBattleEvent( event.message.payload, battleId, relayedEvent )
-                         && battleId == _pendingInteractiveBattleId ) {
-                        _relayedBattleEventReceived = true;
-                        broadcastBattleEvent( relayedEvent, _pendingInteractiveBattlePeer );
-                        if ( _hostBattleStream ) {
-                            _hostBattleStream->feed( relayedEvent );
-                        }
+            if ( event.message.type == MessageType::BattleTurnResponse ) {
+                if ( event.peer == _pendingBattleTurnPeer ) {
+                    BattleTurnResponse response;
+                    if ( deserializeBattleTurnResponse( event.message.payload, response ) && response.battleId == _pendingBattleTurnBattleId ) {
+                        _pendingBattleTurnResponse = std::move( response.batch );
+                        _pendingBattleTurnValid = true;
+                        _pendingBattleTurnReady = true;
                     }
-                }
-                break;
-            }
-            if ( event.message.type == MessageType::BattleInteractiveResult ) {
-                uint32_t battleId = 0;
-                std::vector<Battle::CommandBatch> batches;
-                if ( event.peer == _pendingInteractiveBattlePeer && deserializeInteractiveBattleResult( event.message.payload, battleId, batches )
-                     && battleId == _pendingInteractiveBattleId && _pendingInteractiveBattleColor == _activeResolutionColor ) {
-                    _remoteBattleBatches = std::move( batches );
-                    _remoteBattleReady = true;
                 }
                 break;
             }
@@ -771,7 +771,7 @@ namespace Network
             return false;
         }
         if ( color == _localColor ) {
-            return !Settings::Get().BattleAutoResolve();
+            return _localManualBattle;
         }
         for ( const auto & [peer, info] : _joinedPlayerInfo ) {
             if ( !info.spectator && info.color == color ) {
@@ -785,70 +785,158 @@ namespace Network
     {
         _battleSeed = battleSeed;
         _battleInProgress = true;
+        _waitingForBattleTurn = false;
 
         // A battle opens an overworld movement barrier. Players decide their
         // next moves after the battle instead of having queued live moves
         // executed automatically once the battle ends.
         _pendingLiveMoves.clear();
 
+        _activeInteractiveBattleId = 0;
+        _interactiveBattleHumanColors.clear();
+        _interactiveBattleManualColors.clear();
+        _interactiveBattlePeers.clear();
+        _hostBattleStream.reset();
+
         const bool interactiveBattle = _activeResolutionColor != PlayerColor::NONE && isManualBattleColor( _activeResolutionColor );
+        if ( interactiveBattle ) {
+            for ( const PlayerColor color : { setup.attackerColor, setup.defenderColor } ) {
+                if ( color == PlayerColor::NONE || color == PlayerColor::UNUSED ) {
+                    continue;
+                }
+                const Player * player = Players::Get( color );
+                if ( player == nullptr || !player->isControlHuman() ) {
+                    continue;
+                }
+                _interactiveBattleHumanColors.insert( color );
+                if ( isManualBattleColor( color ) ) {
+                    _interactiveBattleManualColors.insert( color );
+                }
+            }
+        }
+
+        const bool localManualParticipant
+            = interactiveBattle && _localColor != PlayerColor::NONE && _interactiveBattleManualColors.find( _localColor ) != _interactiveBattleManualColors.end();
+        if ( localManualParticipant && _allowHostBattleInterfaceOverride ) {
+            Game::setBattleInterfaceOverride( true );
+        }
+
+        if ( interactiveBattle && _hostUiEnabled && _localColor != PlayerColor::NONE
+             && _interactiveBattleHumanColors.find( _localColor ) == _interactiveBattleHumanColors.end()
+             && ( Players::isFriends( _localColor, static_cast<PlayerColorsSet>( setup.attackerColor ) )
+                  || Players::isFriends( _localColor, static_cast<PlayerColorsSet>( setup.defenderColor ) ) ) ) {
+            _hostBattleStream = std::make_unique<BattleSpectatorStream>( true );
+        }
+
         broadcastBattleView( static_cast<uint8_t>( setup.attackerColor ), static_cast<uint8_t>( setup.defenderColor ), interactiveBattle );
 
         Battle::TraceEvent event;
         event.type = Battle::TraceEventType::Setup;
         event.battleSeed = battleSeed;
         event.setup = setup;
-        broadcastBattleEvent( event );
 
-        if ( _activeResolutionColor == PlayerColor::NONE || !isManualBattleColor( _activeResolutionColor ) ) {
-            return;
-        }
+        if ( interactiveBattle ) {
+            _activeInteractiveBattleId = ++_nextInteractiveBattleId;
 
-        if ( _activeResolutionColor == _localColor ) {
-            broadcastTurnStatus( TurnStatusState::Battle, { _localColor } );
-            return;
-        }
+            for ( const PlayerColor color : _interactiveBattleManualColors ) {
+                if ( color == _localColor ) {
+                    continue;
+                }
 
-        PeerId ownerPeer = INVALID_PEER_ID;
-        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
-            if ( !info.spectator && info.color == _activeResolutionColor ) {
-                ownerPeer = peer;
-                break;
+                PeerId ownerPeer = INVALID_PEER_ID;
+                for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+                    if ( !info.spectator && info.color == color ) {
+                        ownerPeer = peer;
+                        break;
+                    }
+                }
+                if ( ownerPeer == INVALID_PEER_ID ) {
+                    continue;
+                }
+
+                const std::vector<uint8_t> payload = serializeInteractiveBattleStart( _activeInteractiveBattleId, battleSeed, setup );
+                if ( payload.empty() || !_session.send( ownerPeer, MessageType::BattleInteractiveStart, payload, Channel::Spectator, SendMode::ReliableOrdered ) ) {
+                    continue;
+                }
+                _interactiveBattlePeers[color] = ownerPeer;
+            }
+
+            if ( _activeResolutionColor != PlayerColor::NONE ) {
+                broadcastTurnStatus( TurnStatusState::Battle, { _activeResolutionColor } );
             }
         }
-        if ( ownerPeer == INVALID_PEER_ID ) {
-            return;
-        }
 
-        _pendingInteractiveBattleId = ++_nextInteractiveBattleId;
-        _pendingInteractiveBattlePeer = ownerPeer;
-        _pendingInteractiveBattleColor = _activeResolutionColor;
-        _remoteBattleBatches.clear();
-        _remoteBattleBatchIndex = 0;
-        _remoteBattleActive = false;
-        _remoteBattleReady = false;
-        _suppressBattleEventBroadcast = true;
-        _relayedBattleEventReceived = false;
-
-        broadcastTurnStatus( TurnStatusState::Battle, { _activeResolutionColor } );
-
-        const std::string ownerName = playerNameForColor( _activeResolutionColor );
-        const std::vector<uint8_t> payload = serializeInteractiveBattleStart( _pendingInteractiveBattleId, battleSeed, setup );
-        if ( payload.empty() || !_session.send( ownerPeer, MessageType::BattleInteractiveStart, payload, Channel::Battle, SendMode::ReliableOrdered ) ) {
-            _remoteBattleReady = true;
-            _suppressBattleEventBroadcast = false;
-            return;
-        }
-
-        if ( _hostUiEnabled && _localColor != PlayerColor::NONE && _localColor != setup.attackerColor && _localColor != setup.defenderColor
-             && ( Players::isFriends( _localColor, static_cast<PlayerColorsSet>( setup.attackerColor ) )
-                  || Players::isFriends( _localColor, static_cast<PlayerColorsSet>( setup.defenderColor ) ) ) ) {
-            _hostBattleStream = std::make_unique<BattleSpectatorStream>( true );
+        if ( _hostBattleStream ) {
             _hostBattleStream->feed( event );
         }
+        broadcastBattleEvent( event );
+    }
 
+    bool HostGameSession::consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions )
+    {
+        if ( !_battleInProgress || _activeInteractiveBattleId == 0 ) {
+            return false;
+        }
+
+        const PlayerColor color = unit.GetCurrentOrArmyColor();
+        if ( color == PlayerColor::NONE || color == PlayerColor::UNUSED || color == _localColor ) {
+            return false;
+        }
+
+        if ( !( unit.GetCurrentControl() & CONTROL_HUMAN ) ) {
+            return false;
+        }
+
+        if ( _interactiveBattlePeers.find( color ) != _interactiveBattlePeers.end() ) {
+            if ( arena.isQuickCombatResolved() ) {
+                return false;
+            }
+            if ( requestRemoteBattleTurn( color, arena, unit, actions ) ) {
+                return true;
+            }
+        }
+
+        if ( _interactiveBattleHumanColors.find( color ) != _interactiveBattleHumanColors.end() ) {
+            if ( arena.isQuickCombatResolved() ) {
+                return false;
+            }
+            arena.planAutomaticTurn( unit, actions );
+            return true;
+        }
+
+        return false;
+    }
+
+    bool HostGameSession::requestRemoteBattleTurn( const PlayerColor color, const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions )
+    {
+        const auto peerIter = _interactiveBattlePeers.find( color );
+        if ( peerIter == _interactiveBattlePeers.end() ) {
+            return false;
+        }
+        const PeerId ownerPeer = peerIter->second;
+
+        BattleTurnRequest request;
+        request.battleId = _activeInteractiveBattleId;
+        request.turnNumber = arena.GetTurnNumber();
+        request.unitUid = unit.GetUID();
+        request.lastActiveUnitArmyColor = arena.getLastActiveUnitArmyColor();
+        const std::vector<uint8_t> payload = serializeBattleTurnRequest( request );
+        if ( payload.empty() || !_session.send( ownerPeer, MessageType::BattleTurnRequest, payload, Channel::Spectator, SendMode::ReliableOrdered ) ) {
+            return false;
+        }
+
+        _pendingBattleTurnPeer = ownerPeer;
+        _pendingBattleTurnBattleId = request.battleId;
+        _pendingBattleTurnNumber = request.turnNumber;
+        _pendingBattleTurnUnitUid = request.unitUid;
+        _pendingBattleTurnResponse = Battle::CommandBatch{};
+        _pendingBattleTurnReady = false;
+        _pendingBattleTurnValid = false;
+        _waitingForBattleTurn = true;
+
+        const std::string ownerName = playerNameForColor( color );
         const auto startTime = std::chrono::steady_clock::now();
-        while ( !_remoteBattleReady ) {
+        while ( !_pendingBattleTurnReady ) {
             _session.process();
             const std::vector<SessionEvent> events = _session.takeEvents();
             for ( const SessionEvent & sessionEvent : events ) {
@@ -871,42 +959,16 @@ namespace Network
             std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
         }
 
-        _remoteBattleActive = _remoteBattleReady;
-        _remoteBattleBatchIndex = 0;
-        _hostBattleStream.reset();
-        if ( !_relayedBattleEventReceived ) {
-            _suppressBattleEventBroadcast = false;
-        }
-        if ( !_orderingPhase ) {
-            broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
-        }
-    }
+        _waitingForBattleTurn = false;
+        _pendingBattleTurnPeer = INVALID_PEER_ID;
 
-    bool HostGameSession::consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions )
-    {
-        if ( !_remoteBattleActive ) {
+        if ( !_pendingBattleTurnValid || _pendingBattleTurnResponse.turnNumber != request.turnNumber || _pendingBattleTurnResponse.unitUid != request.unitUid ) {
             return false;
         }
 
-        if ( _remoteBattleBatchIndex >= _remoteBattleBatches.size() ) {
-            _remoteBattleActive = false;
-            return false;
-        }
-
-        const Battle::CommandBatch & batch = _remoteBattleBatches[_remoteBattleBatchIndex];
-        if ( batch.turnNumber != arena.GetTurnNumber() || batch.unitUid != unit.GetUID() ) {
-            // The remote battle diverged from the authoritative state. Fall
-            // back to authoritative AI resolution for the remainder.
-            _remoteBattleBatches.clear();
-            _remoteBattleBatchIndex = 0;
-            _remoteBattleActive = false;
-            return false;
-        }
-
-        for ( const Battle::Command & command : batch.commands ) {
+        for ( const Battle::Command & command : _pendingBattleTurnResponse.commands ) {
             actions.push_back( command );
         }
-        ++_remoteBattleBatchIndex;
         return true;
     }
 
@@ -1005,21 +1067,34 @@ namespace Network
         const bool previousHeadless = Game::isHeadlessMode();
         const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
         const PlayerColor previousColor = Settings::Get().CurrentColor();
+        const bool previousBattleInterfaceOverride = Game::isBattleInterfaceOverride();
+        const bool previousLocalManualBattle = _localManualBattle;
+        const bool previousAllowHostBattleInterfaceOverride = _allowHostBattleInterfaceOverride;
         struct LiveResolutionModeGuard
         {
+            HostGameSession & session;
             bool headless;
             bool autoResolve;
             PlayerColor color;
+            bool battleInterfaceOverride;
+            bool localManualBattle;
+            bool allowHostBattleInterfaceOverride;
 
             ~LiveResolutionModeGuard()
             {
                 Game::setHeadlessMode( headless );
                 Settings::Get().setBattleAutoResolve( autoResolve );
                 Settings::Get().SetCurrentColor( color );
+                Game::setBattleInterfaceOverride( battleInterfaceOverride );
+                session._localManualBattle = localManualBattle;
+                session._allowHostBattleInterfaceOverride = allowHostBattleInterfaceOverride;
             }
         };
 
-        const LiveResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve, previousColor };
+        const LiveResolutionModeGuard resolutionModeGuard{ *this, previousHeadless, previousAutoResolve, previousColor, previousBattleInterfaceOverride,
+                                                           previousLocalManualBattle, previousAllowHostBattleInterfaceOverride };
+        _localManualBattle = !previousAutoResolve;
+        _allowHostBattleInterfaceOverride = !previousHeadless;
         Settings::Get().SetCurrentColor( action.color );
 
         const bool manualBattle = isManualBattleColor( action.color );
@@ -1035,19 +1110,14 @@ namespace Network
             ~ActiveResolutionColorGuard()
             {
                 session._activeResolutionColor = PlayerColor::NONE;
-                session._remoteBattleActive = false;
             }
         };
         const ActiveResolutionColorGuard activeResolutionGuard{ *this };
 
-        Battle::CommandProvider remoteBattleProvider;
-        std::unique_ptr<BattleCommandProviderScope> remoteBattleProviderScope;
-        if ( action.color != _localColor && manualBattle ) {
-            remoteBattleProvider = [this]( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions ) {
-                return consumeRemoteBattleActions( arena, unit, actions );
-            };
-            remoteBattleProviderScope = std::make_unique<BattleCommandProviderScope>( &remoteBattleProvider );
-        }
+        Battle::CommandProvider remoteBattleProvider = [this]( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions ) {
+            return consumeRemoteBattleActions( arena, unit, actions );
+        };
+        const BattleCommandProviderScope remoteBattleProviderScope( &remoteBattleProvider );
 
         ResolutionPromptRequester remotePromptRequester;
         std::unique_ptr<ResolutionPromptRequesterScope> remotePromptScope;
@@ -1161,25 +1231,35 @@ namespace Network
         // Capture the local manual-battle setting once: the loop below updates
         // Settings::BattleAutoResolve per player for Battle::Loader.
         const bool localManualBattle = !previousAutoResolve;
-        const auto isManualColor = [this, localManualBattle]( const PlayerColor color ) {
-            return color == _localColor ? localManualBattle : isManualBattleColor( color );
-        };
         const PlayerColor previousColor = Settings::Get().CurrentColor();
+        const bool previousBattleInterfaceOverride = Game::isBattleInterfaceOverride();
+        const bool previousLocalManualBattle = _localManualBattle;
+        const bool previousAllowHostBattleInterfaceOverride = _allowHostBattleInterfaceOverride;
+        _localManualBattle = localManualBattle;
+        _allowHostBattleInterfaceOverride = !previousHeadless;
         struct ResolutionModeGuard
         {
+            HostGameSession & session;
             bool headless;
             bool autoResolve;
             PlayerColor color;
+            bool battleInterfaceOverride;
+            bool localManualBattle;
+            bool allowHostBattleInterfaceOverride;
 
             ~ResolutionModeGuard()
             {
                 Game::setHeadlessMode( headless );
                 Settings::Get().setBattleAutoResolve( autoResolve );
                 Settings::Get().SetCurrentColor( color );
+                Game::setBattleInterfaceOverride( battleInterfaceOverride );
+                session._localManualBattle = localManualBattle;
+                session._allowHostBattleInterfaceOverride = allowHostBattleInterfaceOverride;
             }
         };
 
-        const ResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve, previousColor };
+        const ResolutionModeGuard resolutionModeGuard{ *this, previousHeadless, previousAutoResolve, previousColor, previousBattleInterfaceOverride,
+                                                       previousLocalManualBattle, previousAllowHostBattleInterfaceOverride };
 
         for ( const PlayerColor color : _humanColors ) {
             const TurnOrders * orders = nullptr;
@@ -1200,7 +1280,7 @@ namespace Network
 
             broadcastTurnStatus( TurnStatusState::Resolving, { color } );
 
-            const bool manualBattle = isManualColor( color );
+            const bool manualBattle = isManualBattleColor( color );
             const bool localPlayer = ( color == _localColor );
             Settings::Get().SetCurrentColor( color );
             Game::setHeadlessMode( localPlayer ? previousHeadless : true );
@@ -1214,19 +1294,14 @@ namespace Network
                 ~ActiveResolutionColorGuard()
                 {
                     session._activeResolutionColor = PlayerColor::NONE;
-                    session._remoteBattleActive = false;
                 }
             };
             const ActiveResolutionColorGuard activeResolutionGuard{ *this };
 
-            Battle::CommandProvider remoteBattleProvider;
-            std::unique_ptr<BattleCommandProviderScope> remoteBattleProviderScope;
-            if ( color != _localColor && manualBattle ) {
-                remoteBattleProvider = [this]( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions ) {
-                    return consumeRemoteBattleActions( arena, unit, actions );
-                };
-                remoteBattleProviderScope = std::make_unique<BattleCommandProviderScope>( &remoteBattleProvider );
-            }
+            Battle::CommandProvider remoteBattleProvider = [this]( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions ) {
+                return consumeRemoteBattleActions( arena, unit, actions );
+            };
+            const BattleCommandProviderScope remoteBattleProviderScope( &remoteBattleProvider );
 
             ResolutionPromptRequester remotePromptRequester;
             std::unique_ptr<ResolutionPromptRequesterScope> remotePromptScope;
@@ -1292,6 +1367,12 @@ namespace Network
         _lastChangedAIHeroId = -1;
         _lastAppliedWorldState.clear();
         _allyBattleStream.reset();
+        _interactiveBattleSession.reset();
+        _pendingInteractiveBattles.clear();
+        _pendingInteractiveBattleTurns.clear();
+        _interactiveBattleEvents.clear();
+        _interactiveBattleIncoming = false;
+        _interactiveBattleId = 0;
     }
 
     bool ClientGameSession::isJoined() const
@@ -1509,6 +1590,107 @@ namespace Network
         request = std::move( _pendingInteractiveBattles.front() );
         _pendingInteractiveBattles.pop_front();
         return true;
+    }
+
+    bool ClientGameSession::takePendingInteractiveBattleTurn( PendingInteractiveBattleTurn & request )
+    {
+        if ( _pendingInteractiveBattleTurns.empty() ) {
+            return false;
+        }
+        request = std::move( _pendingInteractiveBattleTurns.front() );
+        _pendingInteractiveBattleTurns.pop_front();
+        return true;
+    }
+
+    bool ClientGameSession::isInteractiveBattleActive() const
+    {
+        return _interactiveBattleSession != nullptr || !_pendingInteractiveBattles.empty() || _interactiveBattleIncoming;
+    }
+
+    ClientInteractiveBattleStatus ClientGameSession::processLocalInteractiveBattle()
+    {
+        if ( _interactiveBattleSession == nullptr ) {
+            if ( _pendingInteractiveBattles.empty() ) {
+                return _interactiveBattleIncoming ? ClientInteractiveBattleStatus::Active : ClientInteractiveBattleStatus::Inactive;
+            }
+
+            PendingInteractiveBattle request = std::move( _pendingInteractiveBattles.front() );
+            _pendingInteractiveBattles.pop_front();
+
+            Battle::Trace setupTrace;
+            setupTrace.battleSeed = request.battleSeed;
+            setupTrace.setup = request.setup;
+
+            _interactiveBattleSession = std::make_unique<Battle::InteractiveSession>( !Game::isHeadlessMode() );
+            _interactiveBattleId = request.battleId;
+            if ( !_interactiveBattleSession->start( setupTrace ) ) {
+                _interactiveBattleSession.reset();
+                _interactiveBattleIncoming = false;
+                _interactiveBattleId = 0;
+                _interactiveBattleEvents.clear();
+                _pendingInteractiveBattleTurns.clear();
+                return ClientInteractiveBattleStatus::Inactive;
+            }
+        }
+
+        while ( !_interactiveBattleEvents.empty() ) {
+            Battle::TraceEvent event = std::move( _interactiveBattleEvents.front() );
+            _interactiveBattleEvents.pop_front();
+
+            if ( event.type == Battle::TraceEventType::Setup ) {
+                continue;
+            }
+            if ( event.type == Battle::TraceEventType::Entry ) {
+                if ( _interactiveBattleSession ) {
+                    _interactiveBattleSession->feed( event.entry );
+                }
+                continue;
+            }
+            if ( event.type == Battle::TraceEventType::Result ) {
+                if ( _interactiveBattleSession ) {
+                    _interactiveBattleSession->showResult( event.result, true );
+                    _interactiveBattleSession.reset();
+                }
+                _interactiveBattleId = 0;
+                _interactiveBattleIncoming = false;
+                _interactiveBattleEvents.clear();
+                _pendingInteractiveBattleTurns.clear();
+                return ClientInteractiveBattleStatus::Finished;
+            }
+        }
+
+        if ( _interactiveBattleSession && !_pendingInteractiveBattleTurns.empty() ) {
+            PendingInteractiveBattleTurn turn = std::move( _pendingInteractiveBattleTurns.front() );
+            _pendingInteractiveBattleTurns.pop_front();
+            if ( turn.battleId == _interactiveBattleId
+                 && _interactiveBattleSession->prepareTurn( turn.turnNumber, turn.unitUid, turn.lastActiveUnitArmyColor ) ) {
+                Battle::Actions actions;
+                if ( _interactiveBattleSession->collectTurnActions( actions ) ) {
+                    Battle::CommandBatch batch;
+                    batch.turnNumber = turn.turnNumber;
+                    batch.unitUid = turn.unitUid;
+                    batch.commands.assign( actions.begin(), actions.end() );
+                    submitBattleTurnResponse( turn.battleId, batch );
+                }
+            }
+        }
+
+        return _interactiveBattleSession ? ClientInteractiveBattleStatus::Active : ClientInteractiveBattleStatus::Inactive;
+    }
+
+    bool ClientGameSession::submitBattleTurnResponse( const uint32_t battleId, const Battle::CommandBatch & batch )
+    {
+        if ( !_joined || _spectator ) {
+            return false;
+        }
+        BattleTurnResponse response;
+        response.battleId = battleId;
+        response.batch = batch;
+        const std::vector<uint8_t> payload = serializeBattleTurnResponse( response );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.send( MessageType::BattleTurnResponse, payload, Channel::Battle, SendMode::ReliableOrdered );
     }
 
     bool ClientGameSession::takePendingResolutionDecision( PendingResolutionDecision & request )
@@ -1749,6 +1931,12 @@ namespace Network
             _gameStarted = false;
             _localReady = false;
             _allyBattleStream.reset();
+            _interactiveBattleSession.reset();
+            _pendingInteractiveBattles.clear();
+            _pendingInteractiveBattleTurns.clear();
+            _interactiveBattleEvents.clear();
+            _interactiveBattleIncoming = false;
+            _interactiveBattleId = 0;
             break;
         case SessionEventType::HostShutdown:
             _joined = false;
@@ -1762,6 +1950,12 @@ namespace Network
             _turnStatus = TurnStatusMessage{};
             _lastChangedAIHeroId = -1;
             _allyBattleStream.reset();
+            _interactiveBattleSession.reset();
+            _pendingInteractiveBattles.clear();
+            _pendingInteractiveBattleTurns.clear();
+            _interactiveBattleEvents.clear();
+            _interactiveBattleIncoming = false;
+            _interactiveBattleId = 0;
             break;
         case SessionEventType::MessageReceived: {
             if ( event.message.type == MessageType::WorldState ) {
@@ -1818,7 +2012,24 @@ namespace Network
                 PendingInteractiveBattle request;
                 if ( deserializeInteractiveBattleStart( event.message.payload, request.battleId, request.battleSeed, request.setup ) ) {
                     request.ownerColor = _localColor;
+                    _interactiveBattleSession.reset();
+                    _pendingInteractiveBattles.clear();
+                    _pendingInteractiveBattleTurns.clear();
+                    _interactiveBattleEvents.clear();
+                    _interactiveBattleIncoming = true;
+                    _interactiveBattleId = request.battleId;
                     _pendingInteractiveBattles.push_back( std::move( request ) );
+                }
+            }
+            else if ( event.message.type == MessageType::BattleTurnRequest ) {
+                BattleTurnRequest decoded;
+                if ( deserializeBattleTurnRequest( event.message.payload, decoded ) ) {
+                    PendingInteractiveBattleTurn turn;
+                    turn.battleId = decoded.battleId;
+                    turn.turnNumber = decoded.turnNumber;
+                    turn.unitUid = decoded.unitUid;
+                    turn.lastActiveUnitArmyColor = decoded.lastActiveUnitArmyColor;
+                    _pendingInteractiveBattleTurns.push_back( std::move( turn ) );
                 }
             }
             else if ( event.message.type == MessageType::TurnStatus ) {
@@ -1884,6 +2095,9 @@ namespace Network
                     }
                     if ( _allyBattleStream ) {
                         _allyBattleStream->feed( battleEvent );
+                    }
+                    if ( _interactiveBattleIncoming ) {
+                        _interactiveBattleEvents.push_back( battleEvent );
                     }
                     _battleEvents.push_back( std::move( battleEvent ) );
                 }

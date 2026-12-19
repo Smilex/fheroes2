@@ -25,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <vector>
@@ -56,6 +57,21 @@ namespace Network
         uint64_t battleSeed{ 0 };
         Battle::Setup setup;
         PlayerColor ownerColor{ PlayerColor::NONE };
+    };
+
+    struct PendingInteractiveBattleTurn
+    {
+        uint32_t battleId{ 0 };
+        uint32_t turnNumber{ 0 };
+        uint32_t unitUid{ 0 };
+        PlayerColor lastActiveUnitArmyColor{ PlayerColor::NONE };
+    };
+
+    enum class ClientInteractiveBattleStatus : uint8_t
+    {
+        Inactive,
+        Active,
+        Finished
     };
 
     struct PendingResolutionDecision
@@ -115,6 +131,7 @@ namespace Network
         void setHostUiEnabled( bool enabled );
         bool isHostWatchingBattle() const;
         bool isHostWaitingForDecision() const;
+        bool isHostWaitingForBattleTurn() const;
         void beginTurn();
         bool submitLocalOrders( const TurnOrders & orders );
         bool allOrdersReady() const;
@@ -148,6 +165,7 @@ namespace Network
         bool isManualBattleColor( PlayerColor color ) const;
         void handleBattleSetup( uint64_t battleSeed, const Battle::Setup & setup );
         bool consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions );
+        bool requestRemoteBattleTurn( PlayerColor color, const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions );
         std::optional<std::vector<DecisionOrder>> requestRemoteResolutionPrompt( PlayerColor color, const ResolutionPrompt & prompt );
 
         std::vector<PlayerColor> _humanColors;
@@ -173,26 +191,31 @@ namespace Network
         std::deque<PendingLiveMove> _pendingLiveMoves;
         Battle::TraceObserver _battleObserver;
         PlayerColor _activeResolutionColor{ PlayerColor::NONE };
+        bool _localManualBattle{ false };
+        bool _allowHostBattleInterfaceOverride{ false };
         uint32_t _nextInteractiveBattleId{ 0 };
-        uint32_t _pendingInteractiveBattleId{ 0 };
-        PeerId _pendingInteractiveBattlePeer{ INVALID_PEER_ID };
-        PlayerColor _pendingInteractiveBattleColor{ PlayerColor::NONE };
-        std::vector<Battle::CommandBatch> _remoteBattleBatches;
-        size_t _remoteBattleBatchIndex{ 0 };
-        bool _remoteBattleActive{ false };
-        bool _remoteBattleReady{ false };
+        uint32_t _activeInteractiveBattleId{ 0 };
+        std::set<PlayerColor> _interactiveBattleHumanColors;
+        std::set<PlayerColor> _interactiveBattleManualColors;
+        std::map<PlayerColor, PeerId> _interactiveBattlePeers;
+        PeerId _pendingBattleTurnPeer{ INVALID_PEER_ID };
+        uint32_t _pendingBattleTurnBattleId{ 0 };
+        uint32_t _pendingBattleTurnNumber{ 0 };
+        uint32_t _pendingBattleTurnUnitUid{ 0 };
+        Battle::CommandBatch _pendingBattleTurnResponse;
+        bool _pendingBattleTurnReady{ false };
+        bool _pendingBattleTurnValid{ false };
         bool _battleInProgress{ false };
         bool _orderingPhase{ false };
         bool _hostUiEnabled{ false };
         bool _waitingForDecision{ false };
+        bool _waitingForBattleTurn{ false };
         uint32_t _nextDecisionRequestId{ 0 };
         uint32_t _pendingDecisionRequestId{ 0 };
         PeerId _pendingDecisionPeer{ INVALID_PEER_ID };
         std::vector<DecisionOrder> _pendingDecisionDecisions;
         bool _pendingDecisionReady{ false };
         bool _pendingDecisionResponseValid{ false };
-        bool _suppressBattleEventBroadcast{ false };
-        bool _relayedBattleEventReceived{ false };
         std::unique_ptr<BattleSpectatorStream> _hostBattleStream;
         std::string _lastWaitingStatus;
         WaitUiCallback _waitUiCallback;
@@ -246,6 +269,10 @@ namespace Network
         bool submitLiveMove( const PlayerOrder & order );
         bool takePendingLiveMove( TurnOrders & orders );
         bool takePendingInteractiveBattle( PendingInteractiveBattle & request );
+        bool takePendingInteractiveBattleTurn( PendingInteractiveBattleTurn & request );
+        bool isInteractiveBattleActive() const;
+        ClientInteractiveBattleStatus processLocalInteractiveBattle();
+        bool submitBattleTurnResponse( uint32_t battleId, const Battle::CommandBatch & batch );
         bool takePendingResolutionDecision( PendingResolutionDecision & request );
         bool applyResolutionPromptWorldState( const std::vector<uint8_t> & payload );
         bool submitResolutionDecision( uint32_t requestId, const std::vector<DecisionOrder> & decisions );
@@ -291,6 +318,11 @@ namespace Network
         std::vector<Battle::TraceEvent> _battleEvents;
         std::deque<TurnOrders> _pendingLiveMoves;
         std::deque<PendingInteractiveBattle> _pendingInteractiveBattles;
+        std::deque<PendingInteractiveBattleTurn> _pendingInteractiveBattleTurns;
+        std::deque<Battle::TraceEvent> _interactiveBattleEvents;
+        std::unique_ptr<Battle::InteractiveSession> _interactiveBattleSession;
+        bool _interactiveBattleIncoming{ false };
+        uint32_t _interactiveBattleId{ 0 };
         std::deque<PendingResolutionDecision> _pendingDecisionRequests;
         std::deque<std::vector<uint8_t>> _deferredWorldStates;
         std::vector<uint8_t> _latestWorldStatePayload;

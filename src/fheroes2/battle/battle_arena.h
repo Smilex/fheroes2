@@ -109,6 +109,12 @@ namespace Battle
         void applyTraceEntry( const TraceEntry & entry );
         void finalizeReplay();
         void replayTrace( const Trace & trace );
+        // Advances a replayed battle to the start of the requested unit turn so
+        // a remote client can collect interactive commands for that unit.
+        bool prepareInteractiveTurn( uint32_t turnNumber, uint32_t unitUid, PlayerColor lastActiveUnitArmyColor );
+        // Generates AI commands for the given unit. Used by network clients
+        // when auto combat is enabled for their color.
+        void planAutomaticTurn( const Unit & unit, Actions & actions ) const;
         void setTrace( Trace * trace )
         {
             _trace = trace;
@@ -148,6 +154,11 @@ namespace Battle
         uint32_t GetTurnNumber() const
         {
             return _turnNumber;
+        }
+
+        PlayerColor getLastActiveUnitArmyColor() const
+        {
+            return _lastActiveUnitArmyColor;
         }
 
         Result & GetResult()

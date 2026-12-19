@@ -5676,6 +5676,292 @@ return false;
         return caughtProbe && receivedInteractiveRequest && requestedOwnerColor == remoteColor && requestedOwnerName == "RemoteManual";
     }
 
+    bool testBattleInteractiveSessionTurns( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            return false;
+        }
+
+        const PlayerColor attackerColor = humanColors[0];
+        const PlayerColor defenderColor = humanColors[1];
+
+        Army attacker;
+        attacker.SetColor( attackerColor );
+        attacker.JoinTroop( Monster( Monster::PEASANT ), 25, false );
+        attacker.JoinTroop( Monster( Monster::ARCHER ), 10, false );
+
+        Army defender;
+        defender.SetColor( defenderColor );
+        defender.JoinTroop( Monster( Monster::PEASANT ), 20, false );
+        defender.JoinTroop( Monster( Monster::ARCHER ), 8, false );
+
+        const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
+        Settings::Get().setBattleAutoResolve( true );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        Battle::Trace trace;
+        const Battle::Result referenceResult = Battle::Loader( attacker, defender, battleTile, &trace );
+        if ( trace.entries.empty() || ( referenceResult.attacker == 0 && referenceResult.defender == 0 ) ) {
+            return false;
+        }
+
+        size_t firstUnitEntryIndex = trace.entries.size();
+        for ( size_t i = 0; i < trace.entries.size(); ++i ) {
+            if ( trace.entries[i].currentUnitUid != 0 ) {
+                firstUnitEntryIndex = i;
+                break;
+            }
+        }
+        if ( firstUnitEntryIndex == trace.entries.size() ) {
+            return false;
+        }
+
+        Battle::Trace setupTrace;
+        setupTrace.battleSeed = trace.battleSeed;
+        setupTrace.setup = trace.setup;
+
+        Battle::InteractiveSession session( false );
+        if ( !session.start( setupTrace ) || session.isFinished() ) {
+            return false;
+        }
+        for ( size_t i = 0; i < firstUnitEntryIndex; ++i ) {
+            if ( !session.feed( trace.entries[i] ) ) {
+                return false;
+            }
+        }
+
+        const Battle::TraceEntry & firstEntry = trace.entries[firstUnitEntryIndex];
+        if ( !session.prepareTurn( firstEntry.turnNumber, firstEntry.currentUnitUid, firstEntry.lastActiveUnitArmyColor ) ) {
+            return false;
+        }
+
+        Battle::Actions actions;
+        if ( !session.collectTurnActions( actions ) || actions.empty() ) {
+            return false;
+        }
+
+        Battle::CommandBatch batch;
+        batch.turnNumber = firstEntry.turnNumber;
+        batch.unitUid = firstEntry.currentUnitUid;
+        batch.commands.assign( actions.begin(), actions.end() );
+        const std::vector<uint8_t> batchBytes = Battle::serializeCommandBatches( std::vector<Battle::CommandBatch>{ batch } );
+        return !batchBytes.empty();
+    }
+
+    bool testNetworkRemotePvpBattleTurnExchange( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        // Battle turn request/response codec round-trip and malformed guards.
+        Network::BattleTurnRequest turnRequest;
+        turnRequest.battleId = 7;
+        turnRequest.turnNumber = 3;
+        turnRequest.unitUid = 42;
+        turnRequest.lastActiveUnitArmyColor = PlayerColor::GREEN;
+        const std::vector<uint8_t> requestBytes = Network::serializeBattleTurnRequest( turnRequest );
+        Network::BattleTurnRequest decodedRequest;
+        if ( requestBytes.empty() || !Network::deserializeBattleTurnRequest( requestBytes, decodedRequest ) || decodedRequest.battleId != 7
+             || decodedRequest.turnNumber != 3 || decodedRequest.unitUid != 42 || decodedRequest.lastActiveUnitArmyColor != PlayerColor::GREEN ) {
+            return false;
+        }
+        std::vector<uint8_t> malformed = requestBytes;
+        malformed.pop_back();
+        if ( Network::deserializeBattleTurnRequest( malformed, decodedRequest ) ) {
+            return false;
+        }
+        malformed = requestBytes;
+        malformed.push_back( 0 );
+        if ( Network::deserializeBattleTurnRequest( malformed, decodedRequest ) ) {
+            return false;
+        }
+
+        Network::BattleTurnResponse turnResponse;
+        turnResponse.battleId = 7;
+        turnResponse.batch.turnNumber = 3;
+        turnResponse.batch.unitUid = 42;
+        turnResponse.batch.commands.emplace_back( Battle::Command::RETREAT );
+        const std::vector<uint8_t> responseBytes = Network::serializeBattleTurnResponse( turnResponse );
+        Network::BattleTurnResponse decodedResponse;
+        if ( responseBytes.empty() || !Network::deserializeBattleTurnResponse( responseBytes, decodedResponse ) || decodedResponse.battleId != 7
+             || decodedResponse.batch.turnNumber != 3 || decodedResponse.batch.unitUid != 42 || decodedResponse.batch.commands.size() != 1
+             || decodedResponse.batch.commands.front().GetType() != Battle::CommandType::RETREAT ) {
+            return false;
+        }
+        malformed = responseBytes;
+        malformed.pop_back();
+        if ( Network::deserializeBattleTurnResponse( malformed, decodedResponse ) ) {
+            return false;
+        }
+
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( false );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+
+        hostHero->GetPath().Reset();
+        hostHero->SetMove( false );
+        remoteHero->GetPath().Reset();
+        remoteHero->SetMove( false );
+        hostHero->Move2Dest( runStart + 1 );
+        remoteHero->Move2Dest( runStart );
+        hostHero->GetArmy().Clean();
+        hostHero->GetArmy().JoinTroop( Monster( Monster::PEASANT ), 5, false );
+        remoteHero->GetArmy().Clean();
+        remoteHero->GetArmy().JoinTroop( Monster( Monster::ARCHER ), 5, false );
+        currentWorld.ClearFog( hostColor );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        if ( !collectHeroActionOrder( remoteOrders, *remoteHero, OrderType::DefaultHeroAction, hostHero->GetIndex() ) ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "pvp-turn-map", humanColors, "HostPvP" );
+        Network::ClientGameSession client( *clientTransport, "pvp-turn-map", "RemotePvP", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24704 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor ) {
+            return false;
+        }
+        if ( !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        bool receivedStart = false;
+        bool sentResponse = false;
+        uint32_t interactiveBattleId = 0;
+        PlayerColor startOwnerColor = PlayerColor::NONE;
+        uint32_t requestedTurnNumber = 0;
+        uint32_t requestedUnitUid = 0;
+        std::string waitingName;
+
+        host.setWaitUiCallback( [&]( const std::string & playerName ) -> bool {
+            waitingName = playerName;
+            for ( int i = 0; i < 16 && !sentResponse; ++i ) {
+                client.process();
+                Network::PendingInteractiveBattle start;
+                if ( !receivedStart && client.takePendingInteractiveBattle( start ) ) {
+                    receivedStart = true;
+                    interactiveBattleId = start.battleId;
+                    startOwnerColor = start.ownerColor;
+                }
+                Network::PendingInteractiveBattleTurn turn;
+                if ( client.takePendingInteractiveBattleTurn( turn ) ) {
+                    requestedTurnNumber = turn.turnNumber;
+                    requestedUnitUid = turn.unitUid;
+                    Battle::CommandBatch batch;
+                    batch.turnNumber = turn.turnNumber;
+                    batch.unitUid = turn.unitUid;
+                    batch.commands.emplace_back( Battle::Command::RETREAT );
+                    sentResponse = client.submitBattleTurnResponse( turn.battleId, batch ) && turn.battleId == interactiveBattleId;
+                }
+            }
+            return true;
+        } );
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+
+        bool sawResultEvent = false;
+        for ( int i = 0; i < 16 && !sawResultEvent; ++i ) {
+            client.process();
+            const std::vector<Battle::TraceEvent> events = client.takeBattleEvents();
+            for ( const Battle::TraceEvent & event : events ) {
+                if ( event.type == Battle::TraceEventType::Result ) {
+                    sawResultEvent = true;
+                }
+            }
+        }
+
+        bool retreatRecorded = false;
+        for ( const TurnResolutionResult & result : results ) {
+            for ( const ResolvedBattle & battle : result.battles ) {
+                if ( ( battle.result.attacker & Battle::RESULT_RETREAT ) != 0 ) {
+                    retreatRecorded = true;
+                }
+            }
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return receivedStart && sentResponse && interactiveBattleId != 0 && startOwnerColor == remoteColor && requestedTurnNumber >= 1 && requestedUnitUid != 0
+               && waitingName == "RemotePvP" && sawResultEvent && retreatRecorded;
+    }
+
     bool testNetworkRemoteResolutionDialog( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -8147,6 +8433,8 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.camera_sleep_state", [&mapPath]() { return testNetworkCameraSleepState( mapPath ); } },
         { "state.network.client_focus_and_battle_settings", [&mapPath]() { return testNetworkClientFocusAndBattleSettings( mapPath ); } },
         { "state.network.remote_manual_battle_request", [&mapPath]() { return testNetworkRemoteManualBattleRequest( mapPath ); } },
+        { "state.battle.interactive_session_turns", [&mapPath]() { return testBattleInteractiveSessionTurns( mapPath ); } },
+        { "state.network.pvp_battle_turn_exchange", [&mapPath]() { return testNetworkRemotePvpBattleTurnExchange( mapPath ); } },
         { "state.network.remote_resolution_dialog", [&mapPath]() { return testNetworkRemoteResolutionDialog( mapPath ); } },
         { "state.network.resolution_decision_codec", []() { return testNetworkResolutionDecisionCodec(); } },
         { "state.network.remote_custom_resolution_dialog", [&mapPath]() { return testNetworkRemoteCustomResolutionDialog( mapPath ); } },

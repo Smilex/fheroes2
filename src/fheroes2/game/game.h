@@ -76,6 +76,12 @@ namespace Game
     bool isHeadlessMode();
     void setHeadlessMode( const bool enable );
 
+    // During authoritative network resolution the host is normally headless,
+    // but a local human battle participant still needs the battle UI and
+    // summary dialogs. This narrow override is active only for that battle.
+    bool isBattleInterfaceOverride();
+    void setBattleInterfaceOverride( const bool enable );
+
     // When enabled, local live-move preview animation must not resolve
     // battles or mutate the world. Used by network clients before the host
     // sends the authoritative post-battle state.

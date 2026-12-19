@@ -836,7 +836,7 @@ namespace AudioManager
 
     void playLoopSoundsAsync( std::map<M82::SoundType, std::vector<AudioLoopEffectInfo>> soundEffects )
     {
-        if ( !Audio::isValid() || Game::isHeadlessMode() ) {
+        if ( !Audio::isValid() || ( Game::isHeadlessMode() && !Game::isBattleInterfaceOverride() ) ) {
             return;
         }
 
@@ -845,7 +845,7 @@ namespace AudioManager
 
     int PlaySound( const int m82 )
     {
-        if ( m82 == M82::UNKNOWN || Game::isHeadlessMode() ) {
+        if ( m82 == M82::UNKNOWN || ( Game::isHeadlessMode() && !Game::isBattleInterfaceOverride() ) ) {
             return -1;
         }
 
@@ -860,7 +860,7 @@ namespace AudioManager
 
     void PlaySoundAsync( const int m82 )
     {
-        if ( m82 == M82::UNKNOWN || Game::isHeadlessMode() ) {
+        if ( m82 == M82::UNKNOWN || ( Game::isHeadlessMode() && !Game::isBattleInterfaceOverride() ) ) {
             return;
         }
 
@@ -878,7 +878,7 @@ namespace AudioManager
 
     void PlayMusic( const int trackId, const Music::PlaybackMode playbackMode )
     {
-        if ( !Audio::isValid() || Game::isHeadlessMode() ) {
+        if ( !Audio::isValid() || ( Game::isHeadlessMode() && !Game::isBattleInterfaceOverride() ) ) {
             return;
         }
 
@@ -895,7 +895,7 @@ namespace AudioManager
 
     void PlayMusicAsync( const int trackId, const Music::PlaybackMode playbackMode )
     {
-        if ( !Audio::isValid() || Game::isHeadlessMode() ) {
+        if ( !Audio::isValid() || ( Game::isHeadlessMode() && !Game::isBattleInterfaceOverride() ) ) {
             return;
         }
 

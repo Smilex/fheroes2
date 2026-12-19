@@ -39,6 +39,7 @@
 #include "audio.h"
 #include "audio_manager.h"
 #include "battle.h"
+#include "battle_arena.h"
 #include "battle_only.h"
 #include "castle.h"
 #include "color.h"
@@ -98,57 +99,26 @@
 
 namespace
 {
-    bool processClientInteractiveBattle( Network::ClientGameSession & session )
+    void redrawAdventureMapAfterBattle()
     {
-        Network::PendingInteractiveBattle request;
-        if ( !session.takePendingInteractiveBattle( request ) ) {
+        Interface::AdventureMap & interface = Interface::AdventureMap::Get();
+        interface.redraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR | Interface::REDRAW_ICONS | Interface::REDRAW_BUTTONS
+                          | Interface::REDRAW_STATUS | Interface::REDRAW_BORDER );
+        fheroes2::Display::instance().render();
+    }
+
+    bool processClientInteractiveBattle( Network::ClientGameSession & session, bool & battleFinished )
+    {
+        battleFinished = false;
+
+        const Network::ClientInteractiveBattleStatus status = session.processLocalInteractiveBattle();
+        if ( status == Network::ClientInteractiveBattleStatus::Finished ) {
+            battleFinished = true;
+            redrawAdventureMapAfterBattle();
             return false;
         }
 
-        std::vector<Battle::CommandBatch> batches;
-        const bool previousHeadless = Game::isHeadlessMode();
-
-        if ( !previousHeadless ) {
-            Settings & conf = Settings::Get();
-            const PlayerColor previousColor = conf.CurrentColor();
-            const bool previousAutoResolve = conf.BattleAutoResolve();
-
-            conf.SetCurrentColor( request.ownerColor );
-            conf.setBattleAutoResolve( false );
-            Game::setHeadlessMode( false );
-
-            Battle::Trace setupTrace;
-            setupTrace.battleSeed = request.battleSeed;
-            setupTrace.setup = request.setup;
-
-            Battle::TraceObserver relayObserver;
-            relayObserver.onEntry = [&session, &request]( const Battle::TraceEntry & entry ) {
-                Battle::TraceEvent event;
-                event.type = Battle::TraceEventType::Entry;
-                event.battleSeed = request.battleSeed;
-                event.entry = entry;
-                session.submitInteractiveBattleEvent( request.battleId, event );
-            };
-            relayObserver.onResult = [&session, &request]( const Battle::Result & result ) {
-                Battle::TraceEvent event;
-                event.type = Battle::TraceEventType::Result;
-                event.battleSeed = request.battleSeed;
-                event.result = result;
-                session.submitInteractiveBattleEvent( request.battleId, event );
-            };
-            Battle::RunInteractiveSnapshot( setupTrace, batches, request.ownerColor, &relayObserver );
-
-            Game::setHeadlessMode( previousHeadless );
-            conf.setBattleAutoResolve( previousAutoResolve );
-            conf.SetCurrentColor( previousColor );
-
-            Interface::AdventureMap & interface = Interface::AdventureMap::Get();
-            interface.redraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR | Interface::REDRAW_ICONS | Interface::REDRAW_BUTTONS
-                              | Interface::REDRAW_STATUS | Interface::REDRAW_BORDER );
-            fheroes2::Display::instance().render();
-        }
-
-        return session.submitInteractiveBattleResult( request.battleId, batches );
+        return status == Network::ClientInteractiveBattleStatus::Active || session.isInteractiveBattleActive();
     }
 
     void captureClientDialogDecisions( std::vector<DecisionOrder> & decisions, const std::function<void()> & showDialog )
@@ -1240,10 +1210,13 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
     if ( isNetworkHost ) {
         networkHostSession->setHostUiEnabled( !Game::isHeadlessMode() );
         networkHostSession->setWaitUiCallback( [this, &lastHostWaitText, networkHostSession]( const std::string & playerName ) -> bool {
+            if ( Battle::GetArena() != nullptr && Battle::GetArena()->GetInterface() != nullptr ) {
+                return LocalEvent::Get().HandleEvents( false, false );
+            }
             if ( networkHostSession->isHostWatchingBattle() ) {
                 return LocalEvent::Get().HandleEvents( false, false );
             }
-            const std::string message = networkHostSession->isHostWaitingForDecision()
+            const std::string message = ( networkHostSession->isHostWaitingForDecision() || networkHostSession->isHostWaitingForBattleTurn() )
                                             ? std::string( _( "Waiting for " ) ) + playerName + "..."
                                             : std::string( _( "Waiting for " ) ) + playerName + _( " to finish battle..." );
             return processNetworkWaitTick( *this, message, lastHostWaitText );
@@ -1949,7 +1922,20 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                 session->applyNextDeferredWorldState();
             }
             session->applyDeferredWorldStates();
-            processClientInteractiveBattle( *session );
+            bool clientBattleFinished = false;
+            const bool clientBattleActive = processClientInteractiveBattle( *session, clientBattleFinished );
+            if ( clientBattleActive ) {
+                LocalEvent & le = LocalEvent::Get();
+                if ( !le.HandleEvents() ) {
+                    if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
+                        return fheroes2::GameMode::QUIT_GAME;
+                    }
+                }
+                continue;
+            }
+            if ( clientBattleFinished ) {
+                lastClientWaitText.clear();
+            }
             processClientInteractiveDecision( *session );
             if ( allyBattleClosed || animatedUpdate || session->worldStateUpdates() != updatesBefore || session->activeAITurnColor() != aiTurnBefore ) {
                 Settings::Get().SetCurrentColor( isSpectator ? PlayerColor::NONE : session->localColor() );
@@ -2226,7 +2212,17 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     networkSession->applyNextDeferredWorldState();
                 }
                 networkSession->applyDeferredWorldStates();
-                processClientInteractiveBattle( *networkSession );
+                bool clientBattleFinished = false;
+                const bool clientBattleActive = processClientInteractiveBattle( *networkSession, clientBattleFinished );
+                if ( clientBattleActive ) {
+                    LocalEvent & le = LocalEvent::Get();
+                    if ( !le.HandleEvents() ) {
+                        if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
+                            return fheroes2::GameMode::QUIT_GAME;
+                        }
+                    }
+                    continue;
+                }
                 processClientInteractiveDecision( *networkSession );
                 const bool allyBattleClosed = networkSession->closeFinishedAllyBattle();
                 if ( networkSession->isWatchingAllyBattle() ) {

@@ -39,6 +39,7 @@
 #include "battle.h" // IWYU pragma: associated
 #include "battle_arena.h"
 #include "battle_army.h"
+#include "battle_interface.h"
 #include "campaign_savedata.h"
 #include "captain.h"
 #include "castle.h"
@@ -503,26 +504,47 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
     const bool isHumanBattle = attackingArmy.isControlHuman() || defendingArmy.isControlHuman();
 
     const Settings & conf = Settings::Get();
-    bool showBattle = !Game::isHeadlessMode() && !conf.BattleAutoResolve() && isHumanBattle;
+
+    const bool previousBattleInterfaceOverride = Game::isBattleInterfaceOverride();
+    struct BattleInterfaceOverrideRestorer
+    {
+        bool previous;
+
+        ~BattleInterfaceOverrideRestorer()
+        {
+            Game::setBattleInterfaceOverride( previous );
+        }
+    };
+    const BattleInterfaceOverrideRestorer battleInterfaceOverrideRestorer{ previousBattleInterfaceOverride };
+
+    const auto evaluateShowBattle = [&attackingArmy, &defendingArmy, &conf, isHumanBattle]() {
+        bool show = ( !Game::isHeadlessMode() || Game::isBattleInterfaceOverride() ) && !conf.BattleAutoResolve() && isHumanBattle;
 
 #ifdef WITH_DEBUG
-    if ( !showBattle && !Game::isHeadlessMode() ) {
-        // The battle is always shown either in battle debugging mode ...
-        if ( IS_DEBUG( DBG_BATTLE, DBG_TRACE ) ) {
-            showBattle = true;
-        }
-        // ... or when any of the participating human players are controlled by AI.
-        // Never show battle during auto playtest mode.
-        else if ( !conf.IsGameType( Game::TYPE_AUTO_PLAYTEST ) ) {
-            const Player * attackingPlayer = Players::Get( attackingArmy.GetColor() );
-            const Player * defendingPlayer = Players::Get( defendingArmy.GetColor() );
+        if ( !show && ( !Game::isHeadlessMode() || Game::isBattleInterfaceOverride() ) ) {
+            // The battle is always shown either in battle debugging mode ...
+            if ( IS_DEBUG( DBG_BATTLE, DBG_TRACE ) ) {
+                show = true;
+            }
+            // ... or when any of the participating human players are controlled by AI.
+            // Never show battle during auto playtest mode.
+            else if ( !conf.IsGameType( Game::TYPE_AUTO_PLAYTEST ) ) {
+                const Player * attackingPlayer = Players::Get( attackingArmy.GetColor() );
+                const Player * defendingPlayer = Players::Get( defendingArmy.GetColor() );
 
-            if ( ( attackingPlayer != nullptr && attackingPlayer->isAIAutoControlMode() ) || ( defendingPlayer != nullptr && defendingPlayer->isAIAutoControlMode() ) ) {
-                showBattle = true;
+                if ( ( attackingPlayer != nullptr && attackingPlayer->isAIAutoControlMode() )
+                     || ( defendingPlayer != nullptr && defendingPlayer->isAIAutoControlMode() ) ) {
+                    show = true;
+                }
             }
         }
-    }
 #endif
+
+        return show;
+    };
+
+    bool showBattle = false;
+    bool forceShowBattleOnRestart = false;
 
     const uint32_t battleSeed = computeBattleSeed( tileIndex, world.GetMapSeed(), attackingArmy, defendingArmy );
 
@@ -544,6 +566,8 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
                 observer->onSetup( battleSeed, setup );
             }
         }
+
+        showBattle = forceShowBattleOnRestart || evaluateShowBattle();
 
         Rand::PCG32 randomGenerator( battleSeed );
         Arena arena( attackingArmy, defendingArmy, tileIndex, showBattle, randomGenerator );
@@ -587,6 +611,7 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
                                            !showBattle ) ) {
             // If dialog returns true we will restart battle in manual mode
             showBattle = true;
+            forceShowBattleOnRestart = true;
 
             // Reset the state of army commanders and the state of their kingdoms' finances (one of them could spend gold to surrender, and the other could accept this
             // gold). Please note that heroes can also surrender to castle captains.
@@ -745,6 +770,151 @@ Battle::Result Battle::RunInteractiveSnapshot( const Trace & setupTrace, std::ve
     }
 
     return result;
+}
+
+struct Battle::InteractiveSession::Impl
+{
+    explicit Impl( const bool showInterface_ )
+        : showInterface( showInterface_ )
+    {}
+
+    bool showInterface{ false };
+    bool started{ false };
+    bool finished{ false };
+    uint32_t currentUnitUid{ 0 };
+    LoadedBattleSetup loaded;
+    std::unique_ptr<Rand::PCG32> randomGenerator;
+    std::unique_ptr<Arena> arena;
+};
+
+Battle::InteractiveSession::InteractiveSession( const bool showInterface )
+    : _impl( std::make_unique<Impl>( showInterface ) )
+{}
+
+Battle::InteractiveSession::~InteractiveSession() = default;
+
+bool Battle::InteractiveSession::start( const Trace & setupTrace )
+{
+    if ( _impl->started || !_impl->loaded.load( setupTrace.setup ) ) {
+        return false;
+    }
+
+    _impl->randomGenerator = std::make_unique<Rand::PCG32>( setupTrace.battleSeed );
+    _impl->arena = std::make_unique<Arena>( *_impl->loaded.attackingArmy, *_impl->loaded.defendingArmy, setupTrace.setup.tileIndex, _impl->showInterface,
+                                            *_impl->randomGenerator, _impl->loaded.castle.get() );
+    _impl->arena->prepareReplay();
+    _impl->started = true;
+    _impl->finished = false;
+    _impl->currentUnitUid = 0;
+
+    for ( const TraceEntry & entry : setupTrace.entries ) {
+        if ( !feed( entry ) ) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool Battle::InteractiveSession::feed( const TraceEntry & entry )
+{
+    if ( !_impl->started || _impl->finished || !_impl->arena ) {
+        return false;
+    }
+
+    _impl->arena->applyTraceEntry( entry );
+    _impl->arena->finalizeReplay();
+
+    if ( !_impl->arena->BattleValid() ) {
+        _impl->finished = true;
+    }
+
+    return true;
+}
+
+bool Battle::InteractiveSession::prepareTurn( const uint32_t turnNumber, const uint32_t unitUid, const PlayerColor lastActiveUnitArmyColor )
+{
+    if ( !_impl->started || !_impl->arena || !_impl->arena->prepareInteractiveTurn( turnNumber, unitUid, lastActiveUnitArmyColor ) ) {
+        return false;
+    }
+
+    _impl->currentUnitUid = unitUid;
+    return true;
+}
+
+bool Battle::InteractiveSession::collectTurnActions( Actions & actions )
+{
+    if ( !_impl->started || !_impl->arena ) {
+        return false;
+    }
+
+    Battle::Unit * unit = _impl->arena->GetTroopUID( _impl->currentUnitUid );
+    if ( unit == nullptr || !unit->isValid() ) {
+        return false;
+    }
+
+    actions.clear();
+
+    if ( Battle::Interface * interface = _impl->arena->GetInterface(); interface != nullptr ) {
+        Actions pendingActions;
+        interface->getPendingActions( pendingActions );
+        if ( !pendingActions.empty() ) {
+            actions = std::move( pendingActions );
+            return true;
+        }
+    }
+
+    if ( ( unit->GetCurrentControl() & CONTROL_AI ) || _impl->arena->isQuickCombatResolved() || _impl->arena->AutoCombatInProgress() ) {
+        _impl->arena->planAutomaticTurn( *unit, actions );
+    }
+    else if ( Battle::Interface * interface = _impl->arena->GetInterface(); interface != nullptr ) {
+        interface->HumanTurn( *unit, actions );
+    }
+    else {
+        _impl->arena->planAutomaticTurn( *unit, actions );
+    }
+
+    if ( actions.empty() ) {
+        actions.emplace_back( Command::SKIP, unit->GetUID() );
+    }
+
+    return true;
+}
+
+bool Battle::InteractiveSession::isStarted() const
+{
+    return _impl->started;
+}
+
+bool Battle::InteractiveSession::isFinished() const
+{
+    return _impl->finished;
+}
+
+bool Battle::InteractiveSession::isQuickCombatResolved() const
+{
+    return _impl->arena != nullptr && _impl->arena->isQuickCombatResolved();
+}
+
+const Battle::Result & Battle::InteractiveSession::getResult() const
+{
+    static const Result emptyResult;
+    if ( _impl->arena == nullptr ) {
+        return emptyResult;
+    }
+    return _impl->arena->GetResult();
+}
+
+void Battle::InteractiveSession::showResult( const Result & result, const bool showSummary ) const
+{
+    if ( !_impl->arena || !_impl->showInterface ) {
+        return;
+    }
+
+    _impl->arena->FadeArena( false );
+    if ( showSummary ) {
+        _impl->arena->DialogBattleSummary( result, {}, false );
+    }
 }
 
 struct Battle::SpectatorSession::Impl

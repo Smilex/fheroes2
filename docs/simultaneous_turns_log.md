@@ -1889,3 +1889,31 @@ no source edits before Step 0 map; no commits on master.
     headless without touching UI.
 - Verification: default Make build 86 passed, 0 failed; GNS-enabled CMake build
   88 passed, 0 failed.
+
+## Two-player manual network battles
+
+- Replaced the single-client precomputed battle batch flow with host-driven
+  turn-by-turn battle command exchange:
+  - protocol version 16 adds `BattleTurnRequest` and `BattleTurnResponse`;
+  - every manual remote battle participant receives `BattleInteractiveStart`
+    and is asked for commands whenever one of their units is to act;
+  - the host validates and applies each returned command batch and broadcasts
+    the resulting trace entries to all clients;
+  - remote clients mirror the authoritative battle trace through a new
+    `Battle::InteractiveSession` and show their own battle UI when requested.
+- Both human sides of a manual battle can now control their own units,
+  including retreat, surrender, auto combat, auto-combat interruption and quick
+  combat. AI fallback is used for auto-resolved or disconnected participants.
+- Local host battle participants now see the battle UI and summary even when
+  the active resolution color belongs to a remote player, via a narrowly scoped
+  battle interface override that also allows battle audio.
+- `Battle::Arena` now supports preparing a mirrored interactive turn and
+  generating automatic turns for the client-side session.
+- Added headless tests:
+  - `state.battle.interactive_session_turns`: mirrors a recorded battle trace
+    into a client session and collects actions for the requested unit turn.
+  - `state.network.pvp_battle_turn_exchange`: verifies turn request/response
+    codecs plus a host-authoritative PvP battle where the remote participant
+    receives a turn request and retreats through a command batch.
+- Verification: default Make build 88 passed, 0 failed; GNS-enabled CMake build
+  90 passed, 0 failed.

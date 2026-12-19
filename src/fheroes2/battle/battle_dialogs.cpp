@@ -473,7 +473,7 @@ void Battle::GetSummaryParams( const uint32_t res1, const uint32_t res2, const H
 // Returns true if player wants to restart the battle
 bool Battle::Arena::DialogBattleSummary( const Result & res, const std::vector<Artifact> & artifacts, const bool allowToRestart ) const
 {
-    if ( Game::isHeadlessMode() ) {
+    if ( Game::isHeadlessMode() && !Game::isBattleInterfaceOverride() ) {
         return false;
     }
 
