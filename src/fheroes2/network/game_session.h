@@ -217,6 +217,7 @@ namespace Network
         void setPlayerSleeping( bool sleeping );
         void markCameraMovedAfterSleep();
         bool setLocalReady( bool ready );
+        bool submitBattleSettings();
         uint32_t worldStateUpdates() const;
         uint32_t turnStarts() const;
         PlayerColor localColor() const;
@@ -233,6 +234,8 @@ namespace Network
         bool closeFinishedAllyBattle();
         bool applyNextDeferredWorldState();
         void applyDeferredWorldStates();
+        const std::vector<uint8_t> & lastAppliedWorldState() const;
+        bool restoreLastAuthoritativeWorldState();
 
         std::vector<TurnResolutionResult> takeResolutionResults();
         std::vector<Battle::TraceEvent> takeBattleEvents();
@@ -268,6 +271,7 @@ namespace Network
         std::deque<PendingInteractiveBattle> _pendingInteractiveBattles;
         std::deque<std::vector<uint8_t>> _deferredWorldStates;
         std::vector<uint8_t> _latestWorldStatePayload;
+        std::vector<uint8_t> _lastAppliedWorldState;
         bool _hasLatestWorldState{ false };
         std::unique_ptr<BattleSpectatorStream> _spectatorStream;
         std::unique_ptr<BattleSpectatorStream> _allyBattleStream;

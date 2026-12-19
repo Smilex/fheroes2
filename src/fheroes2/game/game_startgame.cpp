@@ -1755,6 +1755,15 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
 
     reset();
 
+    if ( isSpectator ) {
+        conf.SetCurrentColor( PlayerColor::NONE );
+    }
+    else if ( session->localColor() != PlayerColor::NONE ) {
+        conf.SetCurrentColor( session->localColor() );
+        Interface::GameArea::updateMapFogDirections();
+        ResetFocus( GameFocus::FIRSTHERO, false );
+    }
+
     _radar.Build();
     _radar.SetHide( true );
     _iconsPanel.hideIcons( ICON_ANY );
@@ -1886,7 +1895,9 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
         }
         session->setPlayerSleeping( true );
 
-        if ( !Game::DeserializeWorldState( snapshot ) ) {
+        // Restore the latest authority-backed state (including any host updates
+        // received while collecting orders) instead of the turn-start snapshot.
+        if ( !session->restoreLastAuthoritativeWorldState() && !Game::DeserializeWorldState( snapshot ) ) {
             return fheroes2::GameMode::MAIN_MENU;
         }
 

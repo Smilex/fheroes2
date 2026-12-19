@@ -32,6 +32,7 @@
 
 #include "battle_arena.h"
 #include "battle_troop.h"
+#include "castle.h"
 #include "color.h"
 #include "game.h"
 #include "game_io.h"
@@ -95,6 +96,61 @@ namespace Network
             prefix.assign( orders.orders.begin(), orders.orders.end() - 1 );
             moveOrder = last;
             return true;
+        }
+
+        struct LocalFocusState
+        {
+            int32_t type{ FOCUS_UNSEL };
+            int32_t heroId{ -1 };
+            int32_t castleIndex{ -1 };
+        };
+
+        LocalFocusState captureLocalFocus( const PlayerColor color )
+        {
+            LocalFocusState state;
+            if ( color == PlayerColor::NONE ) {
+                return state;
+            }
+            Player * player = Players::Get( color );
+            if ( player == nullptr ) {
+                return state;
+            }
+
+            const Focus & focus = player->GetFocus();
+            state.type = focus.first;
+            if ( state.type == FOCUS_HEROES && focus.second != nullptr ) {
+                state.heroId = static_cast<const Heroes *>( focus.second )->GetID();
+            }
+            else if ( state.type == FOCUS_CASTLE && focus.second != nullptr ) {
+                state.castleIndex = static_cast<const Castle *>( focus.second )->GetIndex();
+            }
+            return state;
+        }
+
+        void restoreLocalFocus( const PlayerColor color, const LocalFocusState & state )
+        {
+            if ( color == PlayerColor::NONE ) {
+                return;
+            }
+            Player * player = Players::Get( color );
+            if ( player == nullptr ) {
+                return;
+            }
+
+            Focus & focus = player->GetFocus();
+            focus.Reset();
+            if ( state.type == FOCUS_HEROES && state.heroId >= 0 ) {
+                Heroes * hero = world.GetHeroes( state.heroId );
+                if ( hero != nullptr && hero->GetColor() == color ) {
+                    focus.Set( hero );
+                }
+            }
+            else if ( state.type == FOCUS_CASTLE && state.castleIndex >= 0 ) {
+                Castle * castle = world.getCastle( Maps::GetPoint( state.castleIndex ) );
+                if ( castle != nullptr && castle->GetColor() == color ) {
+                    focus.Set( castle );
+                }
+            }
         }
     }
 
@@ -999,6 +1055,13 @@ namespace Network
         // owning client, and auto-resolve/headless flows stay deterministic.
         const bool previousHeadless = Game::isHeadlessMode();
         const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
+
+        // Capture the local manual-battle setting once: the loop below updates
+        // Settings::BattleAutoResolve per player for Battle::Loader.
+        const bool localManualBattle = !previousAutoResolve;
+        const auto isManualColor = [this, localManualBattle]( const PlayerColor color ) {
+            return color == _localColor ? localManualBattle : isManualBattleColor( color );
+        };
         struct ResolutionModeGuard
         {
             bool headless;
@@ -1032,7 +1095,7 @@ namespace Network
 
             broadcastTurnStatus( TurnStatusState::Resolving, { color } );
 
-            const bool manualBattle = isManualBattleColor( color );
+            const bool manualBattle = isManualColor( color );
             const bool localInteractiveBattle = ( color == _localColor && !previousHeadless && manualBattle );
             Game::setHeadlessMode( localInteractiveBattle ? previousHeadless : true );
             Settings::Get().setBattleAutoResolve( manualBattle ? false : true );
@@ -1112,6 +1175,7 @@ namespace Network
         _localReady = false;
         _turnStatus = TurnStatusMessage{};
         _lastChangedAIHeroId = -1;
+        _lastAppliedWorldState.clear();
         _allyBattleStream.reset();
     }
 
@@ -1245,6 +1309,16 @@ namespace Network
         return _playerSlot;
     }
 
+    bool ClientGameSession::submitBattleSettings()
+    {
+        if ( !_joined || _spectator || _localColor == PlayerColor::NONE ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> settingsPayload{ static_cast<uint8_t>( Settings::Get().BattleAutoResolve() ? 1 : 0 ) };
+        return _session.send( MessageType::BattleSettings, settingsPayload, Channel::Orders, SendMode::ReliableOrdered );
+    }
+
     bool ClientGameSession::submitOrders( const TurnOrders & orders )
     {
         if ( !_joined || _spectator || _localColor == PlayerColor::NONE || orders.color != _localColor ) {
@@ -1256,8 +1330,7 @@ namespace Network
             return false;
         }
 
-        const std::vector<uint8_t> settingsPayload{ static_cast<uint8_t>( Settings::Get().BattleAutoResolve() ? 1 : 0 ) };
-        if ( !_session.send( MessageType::BattleSettings, settingsPayload, Channel::Orders, SendMode::ReliableOrdered ) ) {
+        if ( !submitBattleSettings() ) {
             return false;
         }
         return _session.send( MessageType::TurnOrders, payload, Channel::Orders, SendMode::ReliableOrdered );
@@ -1277,8 +1350,7 @@ namespace Network
             return false;
         }
 
-        const std::vector<uint8_t> settingsPayload{ static_cast<uint8_t>( Settings::Get().BattleAutoResolve() ? 1 : 0 ) };
-        if ( !_session.send( MessageType::BattleSettings, settingsPayload, Channel::Orders, SendMode::ReliableOrdered ) ) {
+        if ( !submitBattleSettings() ) {
             return false;
         }
         return _session.send( MessageType::LiveMove, payload, Channel::Orders, SendMode::ReliableOrdered );
@@ -1358,6 +1430,8 @@ namespace Network
     {
         _lastChangedAIHeroId = -1;
 
+        const LocalFocusState localFocus = _spectator ? LocalFocusState{} : captureLocalFocus( _localColor );
+
         std::map<int32_t, int32_t> aiHeroPositions;
         if ( _activeAITurnColor != PlayerColor::NONE ) {
             for ( const Heroes * hero : world.GetKingdom( _activeAITurnColor ).GetHeroes() ) {
@@ -1383,8 +1457,38 @@ namespace Network
             const std::vector<PlayerColor> hostHumanColors = PlayerColorsVector( Settings::Get().GetPlayers().GetColors( CONTROL_HUMAN ) );
             _localColor = colorForSlot( hostHumanColors, _playerSlot );
         }
+
+        if ( !_spectator && _localColor != PlayerColor::NONE ) {
+            Settings::Get().SetCurrentColor( _localColor );
+            restoreLocalFocus( _localColor, localFocus );
+        }
+
+        _lastAppliedWorldState = payload;
         _worldSynced = true;
         ++_worldStateUpdates;
+        return true;
+    }
+
+    const std::vector<uint8_t> & ClientGameSession::lastAppliedWorldState() const
+    {
+        return _lastAppliedWorldState;
+    }
+
+    bool ClientGameSession::restoreLastAuthoritativeWorldState()
+    {
+        if ( _lastAppliedWorldState.empty() ) {
+            return false;
+        }
+
+        const LocalFocusState localFocus = _spectator ? LocalFocusState{} : captureLocalFocus( _localColor );
+        if ( !Game::DeserializeWorldState( _lastAppliedWorldState ) ) {
+            return false;
+        }
+
+        if ( !_spectator && _localColor != PlayerColor::NONE ) {
+            Settings::Get().SetCurrentColor( _localColor );
+            restoreLocalFocus( _localColor, localFocus );
+        }
         return true;
     }
 
@@ -1458,6 +1562,7 @@ namespace Network
             _hostShutdown = false;
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
+            _lastAppliedWorldState.clear();
             if ( _spectator ) {
                 _localColor = PlayerColor::NONE;
                 _joined = true;
@@ -1478,6 +1583,7 @@ namespace Network
             _joined = false;
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
+            _lastAppliedWorldState.clear();
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
@@ -1488,6 +1594,7 @@ namespace Network
             _hostShutdown = true;
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
+            _lastAppliedWorldState.clear();
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
@@ -1534,6 +1641,7 @@ namespace Network
             }
             else if ( event.message.type == MessageType::LobbyStart ) {
                 _gameStarted = true;
+                submitBattleSettings();
             }
             else if ( event.message.type == MessageType::BattleInteractiveStart ) {
                 PendingInteractiveBattle request;
@@ -1565,6 +1673,7 @@ namespace Network
                 _playerSleeping = false;
                 _cameraMovedAfterSleep = false;
                 ++_turnStarts;
+                submitBattleSettings();
             }
             else if ( event.message.type == MessageType::ResolutionResult ) {
                 TurnResolutionResult result;

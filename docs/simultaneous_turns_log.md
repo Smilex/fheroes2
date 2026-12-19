@@ -1730,3 +1730,34 @@ no source edits before Step 0 map; no commits on master.
     recorded while sleeping and that the boolean resets on the next turn start.
 - Verification: default Make build 77 passed, 0 failed; GNS-enabled CMake build
   79 passed, 0 failed.
+
+## Client focus retention, latest-state restore and manual battle settings
+
+- Remote clients now start focused on the local player's first available hero or
+  castle instead of inheriting a host/default view. The initial current color,
+  fog directions and focus are initialized before the first game screen render.
+- `ClientGameSession::applyWorldStatePayload()` preserves the local player's
+  selected hero/castle focus and current color across authoritative world
+  snapshots, so host snapshots no longer reset the remote player's selection or
+  make the host's focus bleed into the client view.
+- Client order collection now restores the latest applied authoritative world
+  snapshot when ending the turn instead of the stale turn-start snapshot. This
+  keeps authoritative live-move updates received during the turn and only
+  discards local preview mutations.
+- Manual battle handling fixes:
+  - The host captures the local player's manual/auto battle setting before the
+    per-player resolution loop mutates `Settings::BattleAutoResolve`, avoiding
+    mixed-setting color-order bugs.
+  - Clients publish `BattleSettings` on lobby start and every turn start as
+    well as before orders/live moves, keeping the host's per-player manual
+    battle state synchronized.
+  - Added a test confirming a remote manual battle emits an interactive battle
+    request for the correct player.
+- Added/extended headless tests:
+  - `state.network.client_focus_and_battle_settings`: verifies local focus and
+    current color survive host snapshots, latest authoritative state is restored
+    on sleep without losing host updates, and battle settings reach the host.
+  - `state.network.remote_manual_battle_request`: verifies a remote manual
+    battle requests interactive play from the owning client.
+- Verification: default Make build 79 passed, 0 failed; GNS-enabled CMake build
+  81 passed, 0 failed.
