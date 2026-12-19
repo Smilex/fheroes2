@@ -737,14 +737,6 @@ int Dialog::ArmyJoinWithCost( const Troop & troop, const uint32_t join, const ui
     assert( join > 0 );
 
     const int decideButtons = Dialog::YES | Dialog::NO;
-    if ( const std::optional<int> automatedResult = tryResolveDialogButtons( decideButtons ) ) {
-        return *automatedResult;
-    }
-
-    fheroes2::Display & display = fheroes2::Display::instance();
-
-    // setup cursor
-    const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 
     std::string message;
 
@@ -764,6 +756,15 @@ int Dialog::ArmyJoinWithCost( const Troop & troop, const uint32_t join, const ui
     StringReplace( message, "%{total}", troop.GetCount() );
     StringReplaceWithLowercase( message, "%{monster}", troop.GetPluralName( join ) );
     StringReplace( message, "%{gold}", gold );
+
+    if ( const std::optional<int> automatedResult = tryResolveDialogButtons( decideButtons, _( "Followers" ), message ) ) {
+        return *automatedResult;
+    }
+
+    fheroes2::Display & display = fheroes2::Display::instance();
+
+    // setup cursor
+    const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 
     fheroes2::Text textbox( message, fheroes2::FontType::normalWhite() );
     const int buttons = Dialog::YES | Dialog::NO;

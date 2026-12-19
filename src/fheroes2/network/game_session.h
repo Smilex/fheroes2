@@ -25,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,9 +61,8 @@ namespace Network
     struct PendingResolutionDecision
     {
         uint32_t requestId{ 0 };
-        int32_t buttons{ 0 };
-        std::string header;
-        std::string body;
+        ResolutionPrompt prompt;
+        std::vector<uint8_t> worldState;
     };
 
     // Host-authoritative gameplay coordinator built on HostSession and the
@@ -148,7 +148,7 @@ namespace Network
         bool isManualBattleColor( PlayerColor color ) const;
         void handleBattleSetup( uint64_t battleSeed, const Battle::Setup & setup );
         bool consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions );
-        int32_t requestRemoteDialogDecision( PlayerColor color, const std::string & header, const std::string & body, int32_t buttons );
+        std::optional<std::vector<DecisionOrder>> requestRemoteResolutionPrompt( PlayerColor color, const ResolutionPrompt & prompt );
 
         std::vector<PlayerColor> _humanColors;
         std::string _playerName;
@@ -188,8 +188,9 @@ namespace Network
         uint32_t _nextDecisionRequestId{ 0 };
         uint32_t _pendingDecisionRequestId{ 0 };
         PeerId _pendingDecisionPeer{ INVALID_PEER_ID };
-        int32_t _pendingDecisionResponse{ 0 };
+        std::vector<DecisionOrder> _pendingDecisionDecisions;
         bool _pendingDecisionReady{ false };
+        bool _pendingDecisionResponseValid{ false };
         bool _suppressBattleEventBroadcast{ false };
         bool _relayedBattleEventReceived{ false };
         std::unique_ptr<BattleSpectatorStream> _hostBattleStream;
@@ -246,6 +247,8 @@ namespace Network
         bool takePendingLiveMove( TurnOrders & orders );
         bool takePendingInteractiveBattle( PendingInteractiveBattle & request );
         bool takePendingResolutionDecision( PendingResolutionDecision & request );
+        bool applyResolutionPromptWorldState( const std::vector<uint8_t> & payload );
+        bool submitResolutionDecision( uint32_t requestId, const std::vector<DecisionOrder> & decisions );
         bool submitResolutionDecision( uint32_t requestId, int32_t result );
         bool submitInteractiveBattleResult( uint32_t battleId, const std::vector<Battle::CommandBatch> & batches );
         bool submitInteractiveBattleEvent( uint32_t battleId, const Battle::TraceEvent & event );

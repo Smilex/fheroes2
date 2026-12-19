@@ -1843,3 +1843,26 @@ no source edits before Step 0 map; no commits on master.
     serialize into the configuration string and retain their values.
 - Verification: default Make build 82 passed, 0 failed; GNS-enabled CMake build
   84 passed, 0 failed.
+
+## Forward custom resolution dialogs to remote players
+
+- Protocol version 14 extends `DecisionRequest` / `DecisionResponse` to carry
+  `ResolutionPrompt` descriptors and a list of `DecisionOrder` results.
+- Standard text dialogs and custom dialogs now share the same forwarding path:
+  count selection, treasure chest gold/experience choice, arena skill choice,
+  level-up skill choice, monster recruitment, marketplace trading and hero
+  meeting interactions are shown on the owning client and their recorded
+  decisions are applied authoritatively on the host.
+- Intermediate host world snapshots are included with remote dialog requests so
+  the owning client sees the same funds, heroes and object state while making
+  choices.
+- Informational and custom dialogs are no longer suppressed during interactive
+  local resolution; only headless resolution auto-answers them.
+- `ArmyJoinWithCost` now forwards its header and body text to remote players.
+- Added headless tests:
+  - `state.network.resolution_decision_codec`: request/response payload
+    round-trip and malformed/truncated/trailing-byte rejection.
+  - `state.network.remote_custom_resolution_dialog`: remote Arena skill choice
+    is forwarded to the client and applied to the authoritative hero.
+- Verification: default Make build 84 passed, 0 failed; GNS-enabled CMake build
+  86 passed, 0 failed.

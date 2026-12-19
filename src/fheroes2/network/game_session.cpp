@@ -526,7 +526,7 @@ namespace Network
         return _waitingForDecision;
     }
 
-    int32_t HostGameSession::requestRemoteDialogDecision( const PlayerColor color, const std::string & header, const std::string & body, const int32_t buttons )
+    std::optional<std::vector<DecisionOrder>> HostGameSession::requestRemoteResolutionPrompt( const PlayerColor color, const ResolutionPrompt & prompt )
     {
         PeerId ownerPeer = INVALID_PEER_ID;
         for ( const auto & [peer, info] : _joinedPlayerInfo ) {
@@ -536,22 +536,28 @@ namespace Network
             }
         }
         if ( ownerPeer == INVALID_PEER_ID ) {
-            return 0;
+            return std::nullopt;
         }
 
         ResolutionDecisionRequest request;
         request.requestId = ++_nextDecisionRequestId;
-        request.buttons = buttons;
-        request.header = header;
-        request.body = body;
+        request.prompt = prompt;
+        // Send the intermediate host state with the request so the owning
+        // client's custom dialog sees the same funds, heroes and choices
+        // without applying a full snapshot before the dialog opens.
+        request.worldState = Game::SerializeWorldState();
+        if ( request.worldState.empty() ) {
+            return std::nullopt;
+        }
         const std::vector<uint8_t> payload = serializeResolutionDecisionRequest( request );
         if ( payload.empty() || !_session.send( ownerPeer, MessageType::DecisionRequest, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
-            return 0;
+            return std::nullopt;
         }
 
         _pendingDecisionRequestId = request.requestId;
         _pendingDecisionPeer = ownerPeer;
-        _pendingDecisionResponse = 0;
+        _pendingDecisionDecisions.clear();
+        _pendingDecisionResponseValid = false;
         _pendingDecisionReady = false;
         _waitingForDecision = true;
 
@@ -582,7 +588,10 @@ namespace Network
 
         _waitingForDecision = false;
         _pendingDecisionPeer = INVALID_PEER_ID;
-        return _pendingDecisionResponse;
+        if ( !_pendingDecisionResponseValid ) {
+            return std::nullopt;
+        }
+        return std::move( _pendingDecisionDecisions );
     }
 
     bool HostGameSession::broadcastBattleEvent( const Battle::TraceEvent & event, const PeerId exceptPeer )
@@ -649,6 +658,7 @@ namespace Network
                 _remoteBattleReady = true;
             }
             if ( event.peer == _pendingDecisionPeer ) {
+                _pendingDecisionResponseValid = false;
                 _pendingDecisionReady = true;
             }
             _spectatorPeers.erase( std::remove( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ), _spectatorPeers.end() );
@@ -671,10 +681,11 @@ namespace Network
             }
             if ( event.message.type == MessageType::DecisionResponse ) {
                 uint32_t requestId = 0;
-                int32_t result = 0;
-                if ( event.peer == _pendingDecisionPeer && deserializeResolutionDecisionResponse( event.message.payload, requestId, result )
+                std::vector<DecisionOrder> decisions;
+                if ( event.peer == _pendingDecisionPeer && deserializeResolutionDecisionResponse( event.message.payload, requestId, decisions )
                      && requestId == _pendingDecisionRequestId ) {
-                    _pendingDecisionResponse = result;
+                    _pendingDecisionDecisions = std::move( decisions );
+                    _pendingDecisionResponseValid = true;
                     _pendingDecisionReady = true;
                 }
                 break;
@@ -1038,13 +1049,14 @@ namespace Network
             remoteBattleProviderScope = std::make_unique<BattleCommandProviderScope>( &remoteBattleProvider );
         }
 
-        ResolutionDialogRequester remoteDialogRequester;
-        std::unique_ptr<ResolutionDialogRequesterScope> remoteDialogScope;
+        ResolutionPromptRequester remotePromptRequester;
+        std::unique_ptr<ResolutionPromptRequesterScope> remotePromptScope;
         if ( action.color != _localColor ) {
-            remoteDialogRequester = [this, color = action.color]( const std::string & header, const std::string & body, const int buttons ) -> std::optional<int> {
-                return requestRemoteDialogDecision( color, header, body, buttons );
+            remotePromptRequester
+                = [this, color = action.color]( const ResolutionPrompt & prompt ) -> std::optional<std::vector<DecisionOrder>> {
+                return requestRemoteResolutionPrompt( color, prompt );
             };
-            remoteDialogScope = std::make_unique<ResolutionDialogRequesterScope>( &remoteDialogRequester );
+            remotePromptScope = std::make_unique<ResolutionPromptRequesterScope>( &remotePromptRequester );
         }
         const BattleTraceObserverScope liveBattleObserverScope( &_battleObserver );
 
@@ -1216,13 +1228,13 @@ namespace Network
                 remoteBattleProviderScope = std::make_unique<BattleCommandProviderScope>( &remoteBattleProvider );
             }
 
-            ResolutionDialogRequester remoteDialogRequester;
-            std::unique_ptr<ResolutionDialogRequesterScope> remoteDialogScope;
+            ResolutionPromptRequester remotePromptRequester;
+            std::unique_ptr<ResolutionPromptRequesterScope> remotePromptScope;
             if ( color != _localColor ) {
-                remoteDialogRequester = [this, color]( const std::string & header, const std::string & body, const int buttons ) -> std::optional<int> {
-                    return requestRemoteDialogDecision( color, header, body, buttons );
+                remotePromptRequester = [this, color]( const ResolutionPrompt & prompt ) -> std::optional<std::vector<DecisionOrder>> {
+                    return requestRemoteResolutionPrompt( color, prompt );
                 };
-                remoteDialogScope = std::make_unique<ResolutionDialogRequesterScope>( &remoteDialogRequester );
+                remotePromptScope = std::make_unique<ResolutionPromptRequesterScope>( &remotePromptRequester );
             }
 
             TurnResolutionResult result;
@@ -1509,16 +1521,32 @@ namespace Network
         return true;
     }
 
-    bool ClientGameSession::submitResolutionDecision( const uint32_t requestId, const int32_t result )
+    bool ClientGameSession::applyResolutionPromptWorldState( const std::vector<uint8_t> & payload )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+        return applyWorldStatePayload( payload );
+    }
+
+    bool ClientGameSession::submitResolutionDecision( const uint32_t requestId, const std::vector<DecisionOrder> & decisions )
     {
         if ( !_joined || _spectator ) {
             return false;
         }
-        const std::vector<uint8_t> payload = serializeResolutionDecisionResponse( requestId, result );
+        const std::vector<uint8_t> payload = serializeResolutionDecisionResponse( requestId, decisions );
         if ( payload.empty() ) {
             return false;
         }
         return _session.send( MessageType::DecisionResponse, payload, Channel::Control, SendMode::ReliableOrdered );
+    }
+
+    bool ClientGameSession::submitResolutionDecision( const uint32_t requestId, const int32_t result )
+    {
+        DecisionOrder decision;
+        decision.type = DecisionType::ButtonChoice;
+        decision.value = result;
+        return submitResolutionDecision( requestId, std::vector<DecisionOrder>{ decision } );
     }
 
     bool ClientGameSession::submitInteractiveBattleResult( const uint32_t battleId, const std::vector<Battle::CommandBatch> & batches )
@@ -1781,9 +1809,8 @@ namespace Network
                 if ( deserializeResolutionDecisionRequest( event.message.payload, decoded ) ) {
                     PendingResolutionDecision request;
                     request.requestId = decoded.requestId;
-                    request.buttons = decoded.buttons;
-                    request.header = std::move( decoded.header );
-                    request.body = std::move( decoded.body );
+                    request.prompt = std::move( decoded.prompt );
+                    request.worldState = std::move( decoded.worldState );
                     _pendingDecisionRequests.push_back( std::move( request ) );
                 }
             }

@@ -5720,9 +5720,9 @@ return false;
                 Network::PendingResolutionDecision request;
                 if ( client.takePendingResolutionDecision( request ) ) {
                     receivedRequest = true;
-                    requestHeader = request.header;
-                    requestBody = request.body;
-                    requestButtons = request.buttons;
+                    requestHeader = request.prompt.header;
+                    requestBody = request.prompt.body;
+                    requestButtons = request.prompt.buttons;
                     sentResponse = client.submitResolutionDecision( request.requestId, Dialog::OK );
                 }
             }
@@ -5738,6 +5738,235 @@ return false;
         host.shutdown();
         return receivedRequest && sentResponse && requestHeader == "Hut of the Magi" && requestButtons == Dialog::OK
                && requestBody.find( "rickety hut" ) != std::string::npos;
+    }
+
+    bool testNetworkResolutionDecisionCodec()
+    {
+        Network::ResolutionDecisionRequest request;
+        request.requestId = 42;
+        request.prompt.type = ResolutionPromptType::LevelUpSkill;
+        request.prompt.buttons = Dialog::YES | Dialog::NO;
+        request.prompt.header = "header";
+        request.prompt.body = "body";
+        request.prompt.minValue = 1;
+        request.prompt.maxValue = 9;
+        request.prompt.step = 2;
+        request.prompt.selectedValue = 3;
+        request.prompt.gold = 100;
+        request.prompt.experience = 200;
+        request.prompt.totalGold = 300;
+        request.prompt.neededExperience = 400;
+        request.prompt.heroId = 5;
+        request.prompt.secondHeroId = 6;
+        request.prompt.primarySkill = Skill::Primary::DEFENSE;
+        request.prompt.secondarySkill1 = Skill::Secondary::WISDOM;
+        request.prompt.secondaryLevel1 = 2;
+        request.prompt.secondarySkill2 = Skill::Secondary::LOGISTICS;
+        request.prompt.secondaryLevel2 = 3;
+        request.prompt.monsterId = Monster::PEASANT;
+        request.prompt.available = 11;
+        request.prompt.allowDowngradedMonster = true;
+        request.prompt.fromTradingPost = true;
+        request.worldState = { 4, 5, 6 };
+
+        const std::vector<uint8_t> requestBytes = Network::serializeResolutionDecisionRequest( request );
+        Network::ResolutionDecisionRequest decodedRequest;
+        if ( requestBytes.empty() || !Network::deserializeResolutionDecisionRequest( requestBytes, decodedRequest ) || decodedRequest.requestId != 42
+             || decodedRequest.prompt.type != request.prompt.type || decodedRequest.prompt.buttons != request.prompt.buttons
+             || decodedRequest.prompt.header != "header" || decodedRequest.prompt.body != "body" || decodedRequest.prompt.minValue != 1
+             || decodedRequest.prompt.maxValue != 9 || decodedRequest.prompt.step != 2 || decodedRequest.prompt.selectedValue != 3
+             || decodedRequest.prompt.gold != 100 || decodedRequest.prompt.experience != 200 || decodedRequest.prompt.totalGold != 300
+             || decodedRequest.prompt.neededExperience != 400 || decodedRequest.prompt.heroId != 5 || decodedRequest.prompt.secondHeroId != 6
+             || decodedRequest.prompt.primarySkill != Skill::Primary::DEFENSE || decodedRequest.prompt.secondarySkill1 != Skill::Secondary::WISDOM
+             || decodedRequest.prompt.secondaryLevel1 != 2 || decodedRequest.prompt.secondarySkill2 != Skill::Secondary::LOGISTICS
+             || decodedRequest.prompt.secondaryLevel2 != 3 || decodedRequest.prompt.monsterId != Monster::PEASANT || decodedRequest.prompt.available != 11
+             || !decodedRequest.prompt.allowDowngradedMonster || !decodedRequest.prompt.fromTradingPost
+             || decodedRequest.worldState != std::vector<uint8_t>{ 4, 5, 6 } ) {
+            return false;
+        }
+
+        std::vector<DecisionOrder> decisions( 2 );
+        decisions[0].type = DecisionType::IntegerChoice;
+        decisions[0].value = 7;
+        decisions[0].accepted = true;
+        decisions[0].payload = { 1, 2 };
+        decisions[1].type = DecisionType::MarketplaceTrade;
+        decisions[1].objectIndex = Resource::WOOD;
+        decisions[1].secondaryIndex = Resource::GOLD;
+        decisions[1].count = 3;
+
+        const std::vector<uint8_t> responseBytes = Network::serializeResolutionDecisionResponse( 9, decisions );
+        uint32_t responseRequestId = 0;
+        std::vector<DecisionOrder> decodedDecisions;
+        if ( responseBytes.empty() || !Network::deserializeResolutionDecisionResponse( responseBytes, responseRequestId, decodedDecisions )
+             || responseRequestId != 9 || decodedDecisions.size() != 2 || decodedDecisions[0].type != DecisionType::IntegerChoice
+             || decodedDecisions[0].value != 7 || !decodedDecisions[0].accepted || decodedDecisions[0].payload != std::vector<uint8_t>{ 1, 2 }
+             || decodedDecisions[1].type != DecisionType::MarketplaceTrade || decodedDecisions[1].objectIndex != Resource::WOOD
+             || decodedDecisions[1].secondaryIndex != Resource::GOLD || decodedDecisions[1].count != 3 ) {
+            return false;
+        }
+
+        std::vector<uint8_t> malformed = requestBytes;
+        malformed[0] = static_cast<uint8_t>( malformed[0] + 1 );
+        if ( Network::deserializeResolutionDecisionRequest( malformed, decodedRequest ) ) {
+            return false;
+        }
+        malformed = requestBytes;
+        malformed.pop_back();
+        if ( Network::deserializeResolutionDecisionRequest( malformed, decodedRequest ) ) {
+            return false;
+        }
+        malformed = requestBytes;
+        malformed.push_back( 0 );
+        if ( Network::deserializeResolutionDecisionRequest( malformed, decodedRequest ) ) {
+            return false;
+        }
+
+        malformed = responseBytes;
+        malformed[0] = static_cast<uint8_t>( malformed[0] + 1 );
+        if ( Network::deserializeResolutionDecisionResponse( malformed, responseRequestId, decodedDecisions ) ) {
+            return false;
+        }
+        malformed = responseBytes;
+        malformed.pop_back();
+        if ( Network::deserializeResolutionDecisionResponse( malformed, responseRequestId, decodedDecisions ) ) {
+            return false;
+        }
+        malformed = responseBytes;
+        malformed.push_back( 0 );
+        if ( Network::deserializeResolutionDecisionResponse( malformed, responseRequestId, decodedDecisions ) ) {
+            return false;
+        }
+
+        return true;
+    }
+
+    bool testNetworkRemoteCustomResolutionDialog( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( true );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+        const int32_t remoteHeroId = remoteHero->GetID();
+        hostHero->GetPath().Reset();
+        hostHero->SetMove( false );
+        remoteHero->GetPath().Reset();
+        remoteHero->SetMove( false );
+        remoteHero->Move2Dest( runStart );
+        const int32_t targetTile = runStart + 1;
+        currentWorld.getTile( targetTile ).setMainObjectType( MP2::OBJ_ARENA );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+        const int remoteDefenseBefore = remoteHero->GetDefense();
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "remote-custom-dialog-map", humanColors, "HostCustomDialog" );
+        Network::ClientGameSession client( *clientTransport, "remote-custom-dialog-map", "RemoteCustomDialog", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24703 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor ) {
+            return false;
+        }
+
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        PlayerOrder actionOrder;
+        actionOrder.type = OrderType::DefaultHeroAction;
+        actionOrder.heroId = remoteHeroId;
+        actionOrder.tileIndex = targetTile;
+        remoteOrders.orders.push_back( actionOrder );
+        if ( !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        bool receivedRequest = false;
+        bool sentResponse = false;
+        ResolutionPromptType requestType = ResolutionPromptType::TextButtons;
+
+        host.setWaitUiCallback( [&]( const std::string & ) -> bool {
+            for ( int i = 0; i < 8 && !sentResponse; ++i ) {
+                client.process();
+                Network::PendingResolutionDecision request;
+                if ( client.takePendingResolutionDecision( request ) ) {
+                    receivedRequest = true;
+                    requestType = request.prompt.type;
+
+                    DecisionOrder decision;
+                    decision.type = DecisionType::IntegerChoice;
+                    decision.value = Skill::Primary::DEFENSE;
+                    decision.accepted = true;
+                    sentResponse = client.submitResolutionDecision( request.requestId, std::vector<DecisionOrder>{ decision } );
+                }
+            }
+            return true;
+        } );
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+
+        Heroes * resolvedHero = currentWorld.GetHeroes( remoteHeroId );
+        const bool applied = resolvedHero != nullptr && resolvedHero->GetDefense() == remoteDefenseBefore + 1;
+
+        client.shutdown();
+        host.shutdown();
+        return receivedRequest && sentResponse && requestType == ResolutionPromptType::ArenaSkill && applied;
     }
 
     bool testNetworkClientFocusAndBattleSettings( const std::string & mapPath )
@@ -7856,6 +8085,8 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.client_focus_and_battle_settings", [&mapPath]() { return testNetworkClientFocusAndBattleSettings( mapPath ); } },
         { "state.network.remote_manual_battle_request", [&mapPath]() { return testNetworkRemoteManualBattleRequest( mapPath ); } },
         { "state.network.remote_resolution_dialog", [&mapPath]() { return testNetworkRemoteResolutionDialog( mapPath ); } },
+        { "state.network.resolution_decision_codec", []() { return testNetworkResolutionDecisionCodec(); } },
+        { "state.network.remote_custom_resolution_dialog", [&mapPath]() { return testNetworkRemoteCustomResolutionDialog( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },

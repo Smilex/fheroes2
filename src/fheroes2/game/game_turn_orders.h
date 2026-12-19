@@ -151,6 +151,53 @@ struct DecisionOrder
     std::vector<uint8_t> payload;
 };
 
+enum class ResolutionPromptType : uint8_t
+{
+    TextButtons = 0,
+    SelectCount,
+    SelectGoldOrExp,
+    ArenaSkill,
+    LevelUpSkill,
+    RecruitMonster,
+    Marketplace,
+    Meeting
+};
+
+// A high-level interactive resolution prompt forwarded to the owning network
+// client. Standard button dialogs and custom selection dialogs share the same
+// transport so both are executed by the remote player rather than answered by
+// a headless default on the host.
+struct ResolutionPrompt
+{
+    ResolutionPromptType type{ ResolutionPromptType::TextButtons };
+    int32_t buttons{ 0 };
+    std::string header;
+    std::string body;
+
+    int32_t minValue{ 0 };
+    int32_t maxValue{ 0 };
+    int32_t step{ 1 };
+    int32_t selectedValue{ 0 };
+
+    int32_t gold{ 0 };
+    int32_t experience{ 0 };
+    int32_t totalGold{ 0 };
+    int32_t neededExperience{ 0 };
+
+    int32_t heroId{ -1 };
+    int32_t secondHeroId{ -1 };
+    int32_t primarySkill{ 0 };
+    int32_t secondarySkill1{ 0 };
+    int32_t secondarySkill2{ 0 };
+    int32_t secondaryLevel1{ 0 };
+    int32_t secondaryLevel2{ 0 };
+
+    int32_t monsterId{ 0 };
+    uint32_t available{ 0 };
+    bool allowDowngradedMonster{ false };
+    bool fromTradingPost{ false };
+};
+
 struct ResolvedBattle
 {
     PlayerColor playerColor{ PlayerColor::NONE };
@@ -239,20 +286,24 @@ public:
 std::optional<int> tryResolveDialogButtons( const int buttons, const std::string & header = {}, const std::string & body = {} );
 
 // Allows a network host to forward resolution dialogs to the owning client.
-using ResolutionDialogRequester = std::function<std::optional<int>( const std::string & header, const std::string & body, int buttons )>;
+// The returned decision list contains the choices recorded by the remote
+// client, or nullopt if forwarding failed.
+using ResolutionPromptRequester = std::function<std::optional<std::vector<DecisionOrder>>( const ResolutionPrompt & prompt )>;
 
-class ResolutionDialogRequesterScope final
+class ResolutionPromptRequesterScope final
 {
 public:
-    explicit ResolutionDialogRequesterScope( const ResolutionDialogRequester * requester );
-    ~ResolutionDialogRequesterScope();
+    explicit ResolutionPromptRequesterScope( const ResolutionPromptRequester * requester );
+    ~ResolutionPromptRequesterScope();
 
-    ResolutionDialogRequesterScope( const ResolutionDialogRequesterScope & ) = delete;
-    ResolutionDialogRequesterScope & operator=( const ResolutionDialogRequesterScope & ) = delete;
+    ResolutionPromptRequesterScope( const ResolutionPromptRequesterScope & ) = delete;
+    ResolutionPromptRequesterScope & operator=( const ResolutionPromptRequesterScope & ) = delete;
 
 private:
-    const ResolutionDialogRequester * _previousRequester{ nullptr };
+    const ResolutionPromptRequester * _previousRequester{ nullptr };
 };
+
+std::optional<std::vector<DecisionOrder>> tryRequestResolutionPrompt( const ResolutionPrompt & prompt );
 
 // Records an interactive dialog choice into the active resolution result.
 void recordDialogButtonDecision( const int buttons, const int result );

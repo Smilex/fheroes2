@@ -21,6 +21,7 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -216,6 +217,26 @@ int Dialog::LevelUpSelectSkill( const std::string & name, const int primarySkill
     DecisionOrder decision;
     if ( consumeResolutionDecision( DecisionType::IntegerChoice, decision ) ) {
         return decision.value;
+    }
+
+    {
+        ResolutionPrompt prompt;
+        prompt.type = ResolutionPromptType::LevelUpSkill;
+        prompt.header = name;
+        prompt.heroId = hero.GetID();
+        prompt.primarySkill = primarySkillType;
+        prompt.secondarySkill1 = sec1.Skill();
+        prompt.secondaryLevel1 = sec1.Level();
+        prompt.secondarySkill2 = sec2.Skill();
+        prompt.secondaryLevel2 = sec2.Level();
+
+        if ( const std::optional<std::vector<DecisionOrder>> forwarded = tryRequestResolutionPrompt( prompt ); forwarded.has_value() ) {
+            if ( forwarded->size() == 1 && forwarded->front().type == DecisionType::IntegerChoice ) {
+                const DecisionOrder & remoteDecision = forwarded->front();
+                recordResolutionDecision( remoteDecision );
+                return remoteDecision.value;
+            }
+        }
     }
 
     if ( isResolutionDecisionAutomationActive() ) {

@@ -85,6 +85,7 @@
 #include "save_format_version.h"
 #include "serialize.h"
 #include "settings.h"
+#include "skill.h"
 #include "spell.h"
 #include "tools.h"
 #include "translations.h"
@@ -150,6 +151,16 @@ namespace
         return session.submitInteractiveBattleResult( request.battleId, batches );
     }
 
+    void captureClientDialogDecisions( std::vector<DecisionOrder> & decisions, const std::function<void()> & showDialog )
+    {
+        TurnResolutionResult result;
+        {
+            const ResolutionDecisionScope scope( result );
+            showDialog();
+        }
+        decisions = std::move( result.decisions );
+    }
+
     bool processClientInteractiveDecision( Network::ClientGameSession & session )
     {
         Network::PendingResolutionDecision request;
@@ -157,8 +168,91 @@ namespace
             return false;
         }
 
-        const int result = fheroes2::showStandardTextMessage( request.header, request.body, request.buttons );
-        return session.submitResolutionDecision( request.requestId, result );
+        const ResolutionPrompt & prompt = request.prompt;
+        std::vector<DecisionOrder> decisions;
+
+        const PlayerColor previousColor = Settings::Get().CurrentColor();
+        if ( !request.worldState.empty() && !session.applyResolutionPromptWorldState( request.worldState ) ) {
+            return session.submitResolutionDecision( request.requestId, decisions );
+        }
+        if ( session.localColor() != PlayerColor::NONE ) {
+            Settings::Get().SetCurrentColor( session.localColor() );
+        }
+
+        switch ( prompt.type ) {
+        case ResolutionPromptType::TextButtons: {
+            const int result = fheroes2::showStandardTextMessage( prompt.header, prompt.body, prompt.buttons );
+            DecisionOrder decision;
+            decision.type = DecisionType::ButtonChoice;
+            decision.value = result;
+            decisions.push_back( decision );
+            break;
+        }
+        case ResolutionPromptType::SelectCount:
+            captureClientDialogDecisions( decisions, [&prompt]() {
+                int32_t selectedValue = prompt.selectedValue;
+                Dialog::SelectCount( prompt.header, prompt.minValue, prompt.maxValue, selectedValue, prompt.step );
+            } );
+            break;
+        case ResolutionPromptType::SelectGoldOrExp:
+            captureClientDialogDecisions( decisions, [&prompt]() {
+                Dialog::SelectGoldOrExp( prompt.header, prompt.body, static_cast<uint32_t>( std::max<int32_t>( prompt.gold, 0 ) ),
+                                         static_cast<uint32_t>( std::max<int32_t>( prompt.experience, 0 ) ),
+                                         static_cast<uint32_t>( std::max<int32_t>( prompt.totalGold, 0 ) ), prompt.neededExperience );
+            } );
+            break;
+        case ResolutionPromptType::ArenaSkill:
+            captureClientDialogDecisions( decisions, []() {
+                Dialog::SelectSkillFromArena();
+            } );
+            break;
+        case ResolutionPromptType::LevelUpSkill: {
+            Heroes * hero = world.GetHeroes( prompt.heroId );
+            if ( hero != nullptr ) {
+                captureClientDialogDecisions( decisions, [&prompt, hero]() {
+                    Dialog::LevelUpSelectSkill( prompt.header, prompt.primarySkill, Skill::Secondary( prompt.secondarySkill1, prompt.secondaryLevel1 ),
+                                                Skill::Secondary( prompt.secondarySkill2, prompt.secondaryLevel2 ), *hero );
+                } );
+            }
+            else {
+                DecisionOrder decision;
+                decision.type = DecisionType::IntegerChoice;
+                decision.value = ( prompt.secondarySkill1 != Skill::Secondary::UNKNOWN ) ? prompt.secondarySkill1 : prompt.secondarySkill2;
+                decision.accepted = true;
+                decisions.push_back( decision );
+            }
+            break;
+        }
+        case ResolutionPromptType::RecruitMonster:
+            captureClientDialogDecisions( decisions, [&prompt]() {
+                Dialog::RecruitMonster( Monster( prompt.monsterId ), prompt.available, prompt.allowDowngradedMonster, 0 );
+            } );
+            break;
+        case ResolutionPromptType::Marketplace:
+            captureClientDialogDecisions( decisions, [&prompt, &session]() {
+                Kingdom & kingdom = world.GetKingdom( session.localColor() );
+                Dialog::Marketplace( kingdom, prompt.fromTradingPost );
+            } );
+            break;
+        case ResolutionPromptType::Meeting: {
+            Heroes * first = world.GetHeroes( prompt.heroId );
+            Heroes * second = world.GetHeroes( prompt.secondHeroId );
+            if ( first != nullptr && second != nullptr && first != second ) {
+                captureClientDialogDecisions( decisions, [first, second]() {
+                    first->MeetingDialog( *second );
+                } );
+            }
+            break;
+        }
+        default:
+            break;
+        }
+
+        if ( session.localColor() != PlayerColor::NONE ) {
+            Settings::Get().SetCurrentColor( previousColor );
+        }
+
+        return session.submitResolutionDecision( request.requestId, decisions );
     }
 
     void drawNetworkWaitingOverlay( const std::string & message )

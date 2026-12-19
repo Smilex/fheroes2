@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -260,6 +261,28 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
         }
         return Troop( Monster( decision.objectIndex ), decision.count );
     }
+
+    {
+        ResolutionPrompt prompt;
+        prompt.type = ResolutionPromptType::RecruitMonster;
+        prompt.header = monster0.GetName();
+        prompt.monsterId = monster0.GetID();
+        prompt.available = available;
+        prompt.allowDowngradedMonster = allowDowngradedMonster;
+
+        if ( const std::optional<std::vector<DecisionOrder>> forwarded = tryRequestResolutionPrompt( prompt ); forwarded.has_value() ) {
+            if ( forwarded->size() == 1 && forwarded->front().type == DecisionType::RecruitMonster ) {
+                const DecisionOrder & remoteDecision = forwarded->front();
+                if ( remoteDecision.count == 0 || remoteDecision.objectIndex < 0 || remoteDecision.count > available ) {
+                    return Troop( monster0, 0 );
+                }
+
+                recordResolutionDecision( remoteDecision );
+                return Troop( Monster( remoteDecision.objectIndex ), remoteDecision.count );
+            }
+        }
+    }
+
     if ( isResolutionDecisionAutomationActive() ) {
         return Troop( monster0, 0 );
     }

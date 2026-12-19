@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -229,6 +230,22 @@ private:
 
 void Heroes::MeetingDialog( Heroes & otherHero )
 {
+    {
+        ResolutionPrompt prompt;
+        prompt.type = ResolutionPromptType::Meeting;
+        prompt.heroId = GetID();
+        prompt.secondHeroId = otherHero.GetID();
+
+        if ( const std::optional<std::vector<DecisionOrder>> forwarded = tryRequestResolutionPrompt( prompt ); forwarded.has_value() ) {
+            for ( const DecisionOrder & action : *forwarded ) {
+                if ( action.type == DecisionType::MeetingAction ) {
+                    executeMeetingAction( *this, otherHero, action );
+                }
+            }
+            return;
+        }
+    }
+
     if ( isResolutionDecisionAutomationActive() ) {
         std::vector<DecisionOrder> actions;
         if ( consumeResolutionDecisionSequence( DecisionType::MeetingAction, actions ) ) {

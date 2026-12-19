@@ -25,6 +25,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -85,6 +86,26 @@ bool Dialog::SelectCount( std::string header, const int32_t min, const int32_t m
         selectedValue = std::clamp( decision.value, min, max );
         return decision.accepted;
     }
+
+    {
+        ResolutionPrompt prompt;
+        prompt.type = ResolutionPromptType::SelectCount;
+        prompt.header = header;
+        prompt.minValue = min;
+        prompt.maxValue = max;
+        prompt.step = step;
+        prompt.selectedValue = selectedValue;
+
+        if ( const std::optional<std::vector<DecisionOrder>> forwarded = tryRequestResolutionPrompt( prompt ); forwarded.has_value() ) {
+            if ( forwarded->size() == 1 && forwarded->front().type == DecisionType::IntegerChoice ) {
+                const DecisionOrder & remoteDecision = forwarded->front();
+                selectedValue = std::clamp( remoteDecision.value, min, max );
+                recordResolutionDecision( remoteDecision );
+                return remoteDecision.accepted;
+            }
+        }
+    }
+
     if ( isResolutionDecisionAutomationActive() ) {
         return false;
     }

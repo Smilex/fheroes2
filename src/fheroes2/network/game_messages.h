@@ -50,19 +50,20 @@ namespace Network
     struct ResolutionDecisionRequest
     {
         uint32_t requestId{ 0 };
-        int32_t buttons{ 0 };
-        std::string header;
-        std::string body;
+        ResolutionPrompt prompt;
+        // Intermediate host world snapshot used by the remote client to show
+        // custom dialogs with the same state as the authoritative resolution.
+        std::vector<uint8_t> worldState;
     };
 
     std::vector<uint8_t> serializeResolutionDecisionRequest( const ResolutionDecisionRequest & request );
     bool deserializeResolutionDecisionRequest( const std::vector<uint8_t> & payload, ResolutionDecisionRequest & request );
-    std::vector<uint8_t> serializeResolutionDecisionResponse( uint32_t requestId, int32_t result );
-    bool deserializeResolutionDecisionResponse( const std::vector<uint8_t> & payload, uint32_t & requestId, int32_t & result );
+    std::vector<uint8_t> serializeResolutionDecisionResponse( uint32_t requestId, const std::vector<DecisionOrder> & decisions );
+    bool deserializeResolutionDecisionResponse( const std::vector<uint8_t> & payload, uint32_t & requestId, std::vector<DecisionOrder> & decisions );
 
     constexpr uint8_t gameResolutionResultFormatVersion = 1;
     constexpr uint8_t gameInteractiveBattleFormatVersion = 1;
-    constexpr uint8_t gameResolutionDecisionFormatVersion = 1;
+    constexpr uint8_t gameResolutionDecisionFormatVersion = 2;
     constexpr uint32_t maxGameMessageCollectionSize = 100000U;
     constexpr uint32_t maxGameMessagePayloadSize = 16U * 1024U * 1024U;
 }

@@ -22,7 +22,9 @@
  ***************************************************************************/
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
@@ -106,6 +108,20 @@ int Dialog::SelectSkillFromArena()
     if ( consumeResolutionDecision( DecisionType::IntegerChoice, decision ) ) {
         return decision.value;
     }
+
+    {
+        ResolutionPrompt prompt;
+        prompt.type = ResolutionPromptType::ArenaSkill;
+
+        if ( const std::optional<std::vector<DecisionOrder>> forwarded = tryRequestResolutionPrompt( prompt ); forwarded.has_value() ) {
+            if ( forwarded->size() == 1 && forwarded->front().type == DecisionType::IntegerChoice ) {
+                const DecisionOrder & remoteDecision = forwarded->front();
+                recordResolutionDecision( remoteDecision );
+                return remoteDecision.value;
+            }
+        }
+    }
+
     if ( isResolutionDecisionAutomationActive() ) {
         return Skill::Primary::ATTACK;
     }

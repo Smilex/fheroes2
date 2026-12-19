@@ -21,11 +21,15 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
+#include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
+#include "game.h"
 #include "game_assets.h"
 #include "game_turn_orders.h"
 #include "game_hotkeys.h"
@@ -45,9 +49,43 @@
 
 bool Dialog::SelectGoldOrExp( const std::string & header, const std::string & message, uint32_t gold, uint32_t expr, const Heroes & hero )
 {
+    const int32_t totalGold = static_cast<int32_t>( world.GetKingdom( hero.GetColor() ).GetFunds().Get( Resource::GOLD ) );
+    const int32_t neededExperience = static_cast<int32_t>( Heroes::GetExperienceFromLevel( hero.GetLevel() ) ) - static_cast<int32_t>( hero.GetExperience() );
+    return SelectGoldOrExp( header, message, gold, expr, static_cast<uint32_t>( std::max<int32_t>( totalGold, 0 ) ), neededExperience );
+}
+
+bool Dialog::SelectGoldOrExp( const std::string & header, const std::string & message, uint32_t gold, uint32_t expr, uint32_t totalGold, int32_t neededExperience )
+{
     const int decideButtons = Dialog::YES | Dialog::NO;
-    if ( const std::optional<int> automatedResult = tryResolveDialogButtons( decideButtons ) ) {
-        return *automatedResult == Dialog::YES;
+    {
+        DecisionOrder decision;
+        if ( consumeResolutionDecision( DecisionType::ButtonChoice, decision ) ) {
+            return decision.value == Dialog::YES;
+        }
+    }
+
+    {
+        ResolutionPrompt prompt;
+        prompt.type = ResolutionPromptType::SelectGoldOrExp;
+        prompt.header = header;
+        prompt.body = message;
+        prompt.buttons = decideButtons;
+        prompt.gold = static_cast<int32_t>( gold );
+        prompt.experience = static_cast<int32_t>( expr );
+        prompt.totalGold = static_cast<int32_t>( totalGold );
+        prompt.neededExperience = neededExperience;
+
+        if ( const std::optional<std::vector<DecisionOrder>> forwarded = tryRequestResolutionPrompt( prompt ); forwarded.has_value() ) {
+            if ( forwarded->size() == 1 && forwarded->front().type == DecisionType::ButtonChoice ) {
+                const DecisionOrder & remoteDecision = forwarded->front();
+                recordResolutionDecision( remoteDecision );
+                return remoteDecision.value == Dialog::YES;
+            }
+        }
+    }
+
+    if ( Game::isHeadlessMode() ) {
+        return false;
     }
 
     fheroes2::Display & display = fheroes2::Display::instance();
@@ -61,8 +99,7 @@ bool Dialog::SelectGoldOrExp( const std::string & header, const std::string & me
     fheroes2::Text headerText( header, fheroes2::FontType::normalYellow() );
     fheroes2::Text messageText( message, fheroes2::FontType::normalWhite() );
 
-    fheroes2::Text text{ std::to_string( gold ) + " (" + _( "Total: " ) + std::to_string( world.GetKingdom( hero.GetColor() ).GetFunds().Get( Resource::GOLD ) ) + ")",
-                         fheroes2::FontType::smallWhite() };
+    fheroes2::Text text{ std::to_string( gold ) + " (" + _( "Total: " ) + std::to_string( totalGold ) + ")", fheroes2::FontType::smallWhite() };
 
     const int spacer = 10;
     const FrameBox box( headerText.height( fheroes2::boxAreaWidthPx ) + spacer + messageText.height( fheroes2::boxAreaWidthPx ) + spacer + sprite_expr.height() + 2
@@ -109,8 +146,7 @@ bool Dialog::SelectGoldOrExp( const std::string & header, const std::string & me
     pos.x = buttonNoXPosition + ( ( Assets::getImage( buttonNoIcnID, 0 ).width() - sprite_expr.width() ) / 2 );
     fheroes2::Blit( sprite_expr, display, pos.x, pos.y - sprite_expr.height() );
     // text
-    text.set( std::to_string( expr ) + " (" + _( "Need: " ) + std::to_string( Heroes::GetExperienceFromLevel( hero.GetLevel() ) - hero.GetExperience() ) + ")",
-              fheroes2::FontType::smallWhite() );
+    text.set( std::to_string( expr ) + " (" + _( "Need: " ) + std::to_string( neededExperience ) + ")", fheroes2::FontType::smallWhite() );
     text.draw( pos.x + sprite_expr.width() / 2 - text.width() / 2, pos.y + 4, display );
 
     buttonYes.draw();

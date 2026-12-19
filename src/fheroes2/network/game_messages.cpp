@@ -21,6 +21,8 @@
 #include "game_messages.h"
 
 #include <cstdint>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "serialize.h"
@@ -77,6 +79,71 @@ namespace Network
                 stream << character;
             }
         }
+
+        void writeDecisionOrder( OStreamBase & stream, const DecisionOrder & decision )
+        {
+            stream << static_cast<uint8_t>( decision.type ) << decision.value << decision.objectIndex << decision.secondaryIndex << decision.count
+                   << decision.count2 << static_cast<uint8_t>( decision.accepted ? 1U : 0U );
+            writeBytes( stream, decision.payload );
+        }
+
+        bool readDecisionOrder( IStreamBase & stream, DecisionOrder & decision )
+        {
+            uint8_t decisionType = 0;
+            uint8_t accepted = 0;
+            DecisionOrder decoded;
+            stream >> decisionType >> decoded.value >> decoded.objectIndex >> decoded.secondaryIndex >> decoded.count >> decoded.count2 >> accepted;
+            if ( stream.fail() || decisionType > static_cast<uint8_t>( DecisionType::MeetingAction ) || accepted > 1 ) {
+                return false;
+            }
+            decoded.type = static_cast<DecisionType>( decisionType );
+            decoded.accepted = ( accepted != 0 );
+            if ( !readBytes( stream, decoded.payload ) ) {
+                return false;
+            }
+            decision = std::move( decoded );
+            return true;
+        }
+
+        void writeResolutionPrompt( OStreamBase & stream, const ResolutionPrompt & prompt )
+        {
+            stream << static_cast<uint8_t>( prompt.type ) << prompt.buttons;
+            writeString( stream, prompt.header );
+            writeString( stream, prompt.body );
+            stream << prompt.minValue << prompt.maxValue << prompt.step << prompt.selectedValue << prompt.gold << prompt.experience << prompt.totalGold
+                   << prompt.neededExperience << prompt.heroId << prompt.secondHeroId << prompt.primarySkill << prompt.secondarySkill1 << prompt.secondarySkill2
+                   << prompt.secondaryLevel1 << prompt.secondaryLevel2 << prompt.monsterId << prompt.available
+                   << static_cast<uint8_t>( prompt.allowDowngradedMonster ? 1U : 0U )
+                   << static_cast<uint8_t>( prompt.fromTradingPost ? 1U : 0U );
+        }
+
+        bool readResolutionPrompt( IStreamBase & stream, ResolutionPrompt & prompt )
+        {
+            uint8_t promptType = 0;
+            uint8_t allowDowngraded = 0;
+            uint8_t fromTradingPost = 0;
+            ResolutionPrompt decoded;
+            stream >> promptType;
+            if ( stream.fail() || promptType > static_cast<uint8_t>( ResolutionPromptType::Meeting ) ) {
+                return false;
+            }
+            decoded.type = static_cast<ResolutionPromptType>( promptType );
+            stream >> decoded.buttons;
+            if ( stream.fail() || !readString( stream, decoded.header ) || !readString( stream, decoded.body ) || stream.fail() ) {
+                return false;
+            }
+            stream >> decoded.minValue >> decoded.maxValue >> decoded.step >> decoded.selectedValue >> decoded.gold >> decoded.experience
+                >> decoded.totalGold >> decoded.neededExperience >> decoded.heroId >> decoded.secondHeroId >> decoded.primarySkill >> decoded.secondarySkill1
+                >> decoded.secondarySkill2 >> decoded.secondaryLevel1 >> decoded.secondaryLevel2 >> decoded.monsterId >> decoded.available >> allowDowngraded
+                >> fromTradingPost;
+            if ( stream.fail() || allowDowngraded > 1 || fromTradingPost > 1 ) {
+                return false;
+            }
+            decoded.allowDowngradedMonster = ( allowDowngraded != 0 );
+            decoded.fromTradingPost = ( fromTradingPost != 0 );
+            prompt = std::move( decoded );
+            return true;
+        }
     }
 
     std::vector<uint8_t> serializeTurnOrdersPayload( const TurnOrders & orders )
@@ -107,9 +174,7 @@ namespace Network
 
         stream.put32( static_cast<uint32_t>( result.decisions.size() ) );
         for ( const DecisionOrder & decision : result.decisions ) {
-            stream << static_cast<uint8_t>( decision.type ) << decision.value << decision.objectIndex << decision.secondaryIndex << decision.count
-                   << decision.count2 << static_cast<uint8_t>( decision.accepted ? 1U : 0U );
-            writeBytes( stream, decision.payload );
+            writeDecisionOrder( stream, decision );
         }
 
         stream.put32( static_cast<uint32_t>( result.battles.size() ) );
@@ -167,16 +232,8 @@ namespace Network
         }
         decoded.decisions.reserve( count );
         for ( uint32_t i = 0; i < count; ++i ) {
-            uint8_t decisionType = 0;
-            uint8_t accepted = 0;
             DecisionOrder decision;
-            stream >> decisionType >> decision.value >> decision.objectIndex >> decision.secondaryIndex >> decision.count >> decision.count2 >> accepted;
-            if ( stream.fail() || decisionType > static_cast<uint8_t>( DecisionType::MeetingAction ) || accepted > 1 ) {
-                return false;
-            }
-            decision.type = static_cast<DecisionType>( decisionType );
-            decision.accepted = ( accepted != 0 );
-            if ( !readBytes( stream, decision.payload ) ) {
+            if ( !readDecisionOrder( stream, decision ) ) {
                 return false;
             }
             decoded.decisions.push_back( std::move( decision ) );
@@ -373,14 +430,16 @@ namespace Network
     }
     std::vector<uint8_t> serializeResolutionDecisionRequest( const ResolutionDecisionRequest & request )
     {
-        if ( request.header.size() + request.body.size() > maxGameMessagePayloadSize ) {
+        if ( request.prompt.header.size() > maxGameMessagePayloadSize || request.prompt.body.size() > maxGameMessagePayloadSize
+             || request.prompt.header.size() + request.prompt.body.size() > maxGameMessagePayloadSize
+             || request.worldState.size() > maxGameMessagePayloadSize ) {
             return {};
         }
         RWStreamBuf stream;
         stream.setBigendian( true );
-        stream << gameResolutionDecisionFormatVersion << request.requestId << request.buttons;
-        writeString( stream, request.header );
-        writeString( stream, request.body );
+        stream << gameResolutionDecisionFormatVersion << request.requestId;
+        writeResolutionPrompt( stream, request.prompt );
+        writeBytes( stream, request.worldState );
         if ( stream.fail() ) {
             return {};
         }
@@ -404,26 +463,37 @@ namespace Network
         if ( stream.fail() || version != gameResolutionDecisionFormatVersion ) {
             return false;
         }
-        stream >> decoded.requestId >> decoded.buttons;
-        if ( stream.fail() || !readString( stream, decoded.header ) || !readString( stream, decoded.body ) || stream.fail() ) {
+        stream >> decoded.requestId;
+        if ( stream.fail() || !readResolutionPrompt( stream, decoded.prompt ) || stream.fail() || !readBytes( stream, decoded.worldState )
+             || stream.fail() || !stream.getRaw( 0 ).empty() ) {
             return false;
         }
         request = std::move( decoded );
         return true;
     }
 
-    std::vector<uint8_t> serializeResolutionDecisionResponse( const uint32_t requestId, const int32_t result )
+    std::vector<uint8_t> serializeResolutionDecisionResponse( const uint32_t requestId, const std::vector<DecisionOrder> & decisions )
     {
+        if ( decisions.size() > maxGameMessageCollectionSize ) {
+            return {};
+        }
         RWStreamBuf stream;
         stream.setBigendian( true );
-        stream << gameResolutionDecisionFormatVersion << requestId << result;
+        stream << gameResolutionDecisionFormatVersion << requestId << static_cast<uint32_t>( decisions.size() );
+        for ( const DecisionOrder & decision : decisions ) {
+            writeDecisionOrder( stream, decision );
+        }
         if ( stream.fail() ) {
             return {};
         }
-        return stream.getRaw( 0 );
+        const std::vector<uint8_t> raw = stream.getRaw( 0 );
+        if ( raw.empty() || raw.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+        return raw;
     }
 
-    bool deserializeResolutionDecisionResponse( const std::vector<uint8_t> & payload, uint32_t & requestId, int32_t & result )
+    bool deserializeResolutionDecisionResponse( const std::vector<uint8_t> & payload, uint32_t & requestId, std::vector<DecisionOrder> & decisions )
     {
         if ( payload.empty() || payload.size() > maxGameMessagePayloadSize ) {
             return false;
@@ -431,14 +501,29 @@ namespace Network
         ROStreamBuf stream( payload );
         stream.setBigendian( true );
         uint8_t version = 0;
-        stream >> version;
+        uint32_t decodedRequestId = 0;
+        stream >> version >> decodedRequestId;
         if ( stream.fail() || version != gameResolutionDecisionFormatVersion ) {
             return false;
         }
-        stream >> requestId >> result;
-        if ( stream.fail() ) {
+        uint32_t count = 0;
+        if ( !readCollectionSize( stream, count ) ) {
             return false;
         }
+        std::vector<DecisionOrder> decoded;
+        decoded.reserve( count );
+        for ( uint32_t i = 0; i < count; ++i ) {
+            DecisionOrder decision;
+            if ( !readDecisionOrder( stream, decision ) ) {
+                return false;
+            }
+            decoded.push_back( std::move( decision ) );
+        }
+        if ( stream.fail() || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+        requestId = decodedRequestId;
+        decisions = std::move( decoded );
         return true;
     }
 

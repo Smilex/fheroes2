@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -385,6 +386,24 @@ namespace
 
 void Dialog::Marketplace( Kingdom & kingdom, bool fromTradingPost )
 {
+    {
+        ResolutionPrompt prompt;
+        prompt.type = ResolutionPromptType::Marketplace;
+        prompt.fromTradingPost = fromTradingPost;
+
+        if ( const std::optional<std::vector<DecisionOrder>> forwarded = tryRequestResolutionPrompt( prompt ); forwarded.has_value() ) {
+            for ( const DecisionOrder & trade : *forwarded ) {
+                if ( trade.type != DecisionType::MarketplaceTrade ) {
+                    continue;
+                }
+                if ( applyMarketplaceTrade( kingdom, trade.objectIndex, trade.secondaryIndex, trade.count, trade.count2 ) ) {
+                    recordResolutionDecision( trade );
+                }
+            }
+            return;
+        }
+    }
+
     if ( isResolutionDecisionAutomationActive() ) {
         std::vector<DecisionOrder> trades;
         if ( consumeResolutionDecisionSequence( DecisionType::MarketplaceTrade, trades ) ) {
