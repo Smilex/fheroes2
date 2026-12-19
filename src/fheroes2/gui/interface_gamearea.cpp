@@ -1089,6 +1089,50 @@ bool Interface::GameArea::mouseIndicatesFastScroll( const fheroes2::Point & mous
     return false;
 }
 
+bool Interface::GameArea::processCameraMovementEvents()
+{
+    LocalEvent & le = LocalEvent::Get();
+    const fheroes2::Point & mousePosition = le.getMouseCursorPos();
+    const Settings & conf = Settings::Get();
+    const fheroes2::Point before = getCurrentCenterInPixels();
+
+    if ( !le.isMouseLeftButtonPressed() ) {
+        if ( _mouseDraggingMovement && conf.isMapSmoothScrollingEnabled() ) {
+            _inertiaHandler.commitRelease();
+        }
+        _mouseDraggingInitiated = false;
+        _mouseDraggingMovement = false;
+        _needRedrawByMouseDragging = false;
+    }
+    else if ( _interface.useMouseDragMovement() ) {
+        if ( !_mouseDraggingInitiated ) {
+            _mouseDraggingInitiated = true;
+            _lastMouseDragPosition = mousePosition;
+            _inertiaHandler.reset();
+        }
+        else if ( std::abs( _lastMouseDragPosition.x - mousePosition.x ) > minimalRequiredDraggingMovement
+                  || std::abs( _lastMouseDragPosition.y - mousePosition.y ) > minimalRequiredDraggingMovement ) {
+            _mouseDraggingMovement = true;
+        }
+    }
+
+    if ( _mouseDraggingMovement && le.isMouseLeftButtonPressedInArea( GetROI() ) ) {
+        if ( _lastMouseDragPosition != mousePosition ) {
+            const fheroes2::Point delta = _lastMouseDragPosition - mousePosition;
+            if ( conf.isMapSmoothScrollingEnabled() ) {
+                _inertiaHandler.addMovementStep( delta );
+            }
+            _needRedrawByMouseDragging = true;
+            SetCenterInPixels( getCurrentCenterInPixels() + delta );
+            _lastMouseDragPosition = mousePosition;
+        }
+        return getCurrentCenterInPixels() != before;
+    }
+
+    updateInertia();
+    return getCurrentCenterInPixels() != before;
+}
+
 void Interface::GameArea::QueueEventProcessing()
 {
     LocalEvent & le = LocalEvent::Get();

@@ -720,8 +720,9 @@ void Battle::Arena::applyTraceEntry( const TraceEntry & entry )
 
     Command command = entry.command;
 
-    // UI-only commands must not tear down the spectator interface or alter local playback state.
-    if ( _isSpectatorMode && ( command.GetType() == CommandType::TOGGLE_AUTO_COMBAT || command.GetType() == CommandType::QUICK_COMBAT ) ) {
+    // Toggling auto combat is a UI-only command for spectators. Quick combat
+    // must still be applied so viewers also fast-forward the rest of the match.
+    if ( _isSpectatorMode && command.GetType() == CommandType::TOGGLE_AUTO_COMBAT ) {
         return;
     }
 

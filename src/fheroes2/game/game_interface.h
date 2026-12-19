@@ -153,6 +153,8 @@ namespace Interface
         // as the single external entry point.
         fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const std::vector<DecisionOrder> * providedDecisions = nullptr,
                                               const bool allowCameraMovement = true );
+        // Marks that the local camera moved manually while waiting/sleeping.
+        void markNetworkSleepCameraMoved();
 
         // Returns the planned move for a hero in the currently active order collection, if any.
         const PlayerOrder * findActivePlayerOrder( const Heroes & hero ) const;

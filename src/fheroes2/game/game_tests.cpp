@@ -2058,6 +2058,67 @@ namespace
         return !invalidSession.start( Battle::Trace() );
     }
 
+    bool testBattleSpectatorQuickCombat( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        const int32_t battleTile = findOpenHorizontalRun();
+        if ( battleTile < 0 ) {
+            return false;
+        }
+
+        const PlayerColor attackerColor = humanColors[0];
+        const PlayerColor defenderColor = humanColors[1];
+        Players::SetPlayerControl( attackerColor, CONTROL_AI );
+        Players::SetPlayerControl( defenderColor, CONTROL_AI );
+
+        Army attacker;
+        attacker.SetColor( attackerColor );
+        attacker.JoinTroop( Monster( Monster::PEASANT ), 30, false );
+        attacker.JoinTroop( Monster( Monster::ARCHER ), 10, false );
+        Army defender;
+        defender.SetColor( defenderColor );
+        defender.JoinTroop( Monster( Monster::PEASANT ), 20, false );
+        defender.JoinTroop( Monster( Monster::ARCHER ), 6, false );
+
+        Battle::Trace trace;
+        const Battle::Result referenceResult = Battle::Loader( attacker, defender, battleTile, &trace );
+        if ( trace.entries.empty() || ( referenceResult.attacker == 0 && referenceResult.defender == 0 ) ) {
+            return false;
+        }
+
+        Battle::Trace setupOnly;
+        setupOnly.battleSeed = trace.battleSeed;
+        setupOnly.setup = trace.setup;
+
+        Battle::SpectatorSession session( false );
+        if ( !session.start( setupOnly ) || session.isFinished() ) {
+            return false;
+        }
+
+        // Simulate the original player choosing Quick Combat in the UI.
+        Players::SetPlayerControl( attackerColor, CONTROL_HUMAN );
+        Players::SetPlayerControl( defenderColor, CONTROL_HUMAN );
+        Battle::TraceEntry quickEntry = trace.entries.front();
+        quickEntry.command = Battle::Command( Battle::Command::QUICK_COMBAT );
+        if ( !session.feed( quickEntry ) || !session.isQuickCombatResolved() ) {
+            return false;
+        }
+
+        for ( const Battle::TraceEntry & entry : trace.entries ) {
+            if ( !session.feed( entry ) ) {
+                return false;
+            }
+        }
+        const Battle::Result replayResult = session.getResult();
+        return session.isFinished() && replayResult.attacker == referenceResult.attacker && replayResult.defender == referenceResult.defender
+               && replayResult.attackerExperience == referenceResult.attackerExperience
+               && replayResult.defenderExperience == referenceResult.defenderExperience;
+    }
+
     bool testBattleEventFraming( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -5676,17 +5737,25 @@ return false;
             return false;
         }
 
+        const PlayerColor localColor = client.localColor();
+        const PlayerColor otherColor = humanColors[0];
+        if ( localColor == PlayerColor::NONE || localColor == otherColor ) {
+            return false;
+        }
+
         // Camera movement tracking is only active while the player is sleeping.
         client.markCameraMovedAfterSleep();
-        if ( client.hasCameraMovedAfterSleep() ) {
+        if ( client.hasCameraMovedAfterSleep() || client.shouldFollowCamera( localColor, otherColor )
+             || !client.shouldFollowCamera( localColor, localColor ) ) {
             return false;
         }
         client.setPlayerSleeping( true );
-        if ( !client.isPlayerSleeping() || client.hasCameraMovedAfterSleep() ) {
+        if ( !client.isPlayerSleeping() || client.hasCameraMovedAfterSleep() || !client.shouldFollowCamera( localColor, otherColor ) ) {
             return false;
         }
         client.markCameraMovedAfterSleep();
-        if ( !client.hasCameraMovedAfterSleep() ) {
+        if ( !client.hasCameraMovedAfterSleep() || client.shouldFollowCamera( localColor, otherColor )
+             || !client.shouldFollowCamera( localColor, localColor ) ) {
             return false;
         }
 
@@ -5697,11 +5766,15 @@ return false;
         for ( int i = 0; i < 8 && client.turnStarts() == 0; ++i ) {
             client.process();
         }
-        if ( client.turnStarts() != 1 || client.isPlayerSleeping() || client.hasCameraMovedAfterSleep() ) {
+        if ( client.turnStarts() != 1 || client.isPlayerSleeping() || client.hasCameraMovedAfterSleep()
+             || client.shouldFollowCamera( localColor, otherColor ) ) {
             return false;
         }
 
         client.setPlayerSleeping( true );
+        if ( !client.shouldFollowCamera( localColor, otherColor ) ) {
+            return false;
+        }
         client.markCameraMovedAfterSleep();
         if ( !client.hasCameraMovedAfterSleep() || !host.requestOrders() ) {
             return false;
@@ -7603,6 +7676,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.hero_trace_replay", [&mapPath]() { return testBattleHeroTraceReplay( mapPath ); } },
         { "state.battle.resolution_order", [&mapPath]() { return testBattleResolutionOrder( mapPath ); } },
         { "state.battle.spectator_stream", [&mapPath]() { return testBattleSpectatorStream( mapPath ); } },
+        { "state.battle.spectator_quick_combat", [&mapPath]() { return testBattleSpectatorQuickCombat( mapPath ); } },
         { "state.battle.event_framing", [&mapPath]() { return testBattleEventFraming( mapPath ); } },
         { "state.battle.command_orders", [&mapPath]() { return testBattleCommandOrders( mapPath ); } },
         { "state.battle.interactive_batches", [&mapPath]() { return testBattleInteractiveBatches( mapPath ); } },

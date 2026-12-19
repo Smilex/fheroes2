@@ -220,6 +220,9 @@ namespace Interface
         static void updateMapFogDirections();
 
         void QueueEventProcessing();
+        // Processes only camera panning controls (mouse drag and inertia)
+        // without triggering map clicks. Returns true if the camera moved.
+        bool processCameraMovementEvents();
 
         static fheroes2::Image GenerateUltimateArtifactAreaSurface( const int32_t index, const fheroes2::Point & offset );
 

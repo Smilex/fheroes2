@@ -214,6 +214,7 @@ namespace Network
         int32_t lastChangedAIHeroId() const;
         bool isPlayerSleeping() const;
         bool hasCameraMovedAfterSleep() const;
+        bool shouldFollowCamera( PlayerColor viewerColor, PlayerColor moveColor ) const;
         void setPlayerSleeping( bool sleeping );
         void markCameraMovedAfterSleep();
         bool setLocalReady( bool ready );

@@ -1761,3 +1761,32 @@ no source edits before Step 0 map; no commits on master.
     battle requests interactive play from the owning client.
 - Verification: default Make build 79 passed, 0 failed; GNS-enabled CMake build
   81 passed, 0 failed.
+
+## Sleep camera panning and spectator quick combat
+
+- Waiting-state camera movement:
+  - Added `GameArea::processCameraMovementEvents()` to process map drag
+    panning and inertia during network waiting screens without triggering map
+    clicks or hero/castle interactions.
+  - Manual camera movement while waiting/sleeping now marks the local player's
+    camera-moved-after-sleep boolean (and the host equivalent), so automatic
+    movement-follow stops instead of fighting the player's view.
+  - `ClientGameSession::shouldFollowCamera()` centralizes the rule: own hero
+    moves may always move the camera, while remote/AI movement follows only
+    when sleeping and the sleep camera-moved boolean is still false.
+- Spectator quick combat:
+  - Quick combat commands are now applied by spectator replay sessions instead
+    of being ignored. Applying quick combat closes the spectator battle
+    interface and fast-forwards remaining recorded entries headlessly, matching
+    the original player's quick resolution.
+  - Added `Battle::SpectatorSession::isQuickCombatResolved()` (backed by
+    `Battle::Arena`) for verification.
+  - Spectator sessions always enable spectator mode so headless verification
+    follows the same UI-command handling as interactive playback.
+- Added/extended headless tests:
+  - `state.battle.spectator_quick_combat`: verifies a spectator fast-forwards
+    after a recorded quick-combat command and finishes with the same result.
+  - `state.network.camera_sleep_state`: verifies camera-follow is allowed only
+    while sleeping, is disabled after camera movement, and resets next turn.
+- Verification: default Make build 80 passed, 0 failed; GNS-enabled CMake build
+  82 passed, 0 failed.

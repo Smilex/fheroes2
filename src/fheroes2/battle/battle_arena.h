@@ -140,6 +140,10 @@ namespace Battle
         bool AutoCombatInProgress() const;
         bool EnemyOfAIHasAutoCombatInProgress() const;
         bool CanToggleAutoCombat() const;
+        bool isQuickCombatResolved() const
+        {
+            return _quickCombatResolved;
+        }
 
         uint32_t GetTurnNumber() const
         {
@@ -401,6 +405,7 @@ namespace Battle
         uint32_t _turnNumber{ 0 };
         // A set of colors of players for whom the auto combat mode is enabled
         PlayerColorsSet _autoCombatColors{ 0 };
+        bool _quickCombatResolved{ false };
 
         // This random number generator should only be used in code that is equally used by both AI and the human
         // player - that is, in code related to the processing of battle commands. It cannot be safely used in other

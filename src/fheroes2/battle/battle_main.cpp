@@ -776,7 +776,7 @@ bool Battle::SpectatorSession::start( const Trace & trace )
     _impl->randomGenerator = std::make_unique<Rand::PCG32>( trace.battleSeed );
     _impl->arena = std::make_unique<Arena>( *_impl->loaded.attackingArmy, *_impl->loaded.defendingArmy, trace.setup.tileIndex, _impl->showInterface,
                                             *_impl->randomGenerator, _impl->loaded.castle.get() );
-    _impl->arena->setSpectatorMode( _impl->showInterface );
+    _impl->arena->setSpectatorMode( true );
     _impl->arena->prepareReplay();
     _impl->started = true;
     _impl->finished = false;
@@ -829,6 +829,14 @@ bool Battle::SpectatorSession::isStarted() const
 bool Battle::SpectatorSession::isFinished() const
 {
     return _impl->finished;
+}
+
+bool Battle::SpectatorSession::isQuickCombatResolved() const
+{
+    if ( !_impl->arena ) {
+        return false;
+    }
+    return _impl->arena->isQuickCombatResolved();
 }
 
 const Battle::Result & Battle::SpectatorSession::getResult() const

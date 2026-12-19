@@ -184,6 +184,10 @@ namespace
         }
 
         bool shouldRender = ( message != lastRenderedMessage );
+        if ( interface.getGameArea().processCameraMovementEvents() ) {
+            interface.markNetworkSleepCameraMoved();
+            shouldRender = true;
+        }
         if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
             Game::updateAdventureMapAnimationIndex();
             shouldRender = true;
@@ -1676,7 +1680,7 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     bool followCamera = ownMove;
     if ( !ownMove ) {
         if ( clientSession != nullptr ) {
-            followCamera = clientSession->isPlayerSleeping() && !clientSession->hasCameraMovedAfterSleep();
+            followCamera = clientSession->shouldFollowCamera( viewerColor, color );
         }
         else if ( Game::isNetworkHost() ) {
             followCamera = _networkHostSleeping && !_networkHostCameraMovedAfterSleep;
@@ -1740,6 +1744,16 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     conf.SetCurrentColor( previousColor );
 
     return mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( order.heroId );
+}
+
+void Interface::AdventureMap::markNetworkSleepCameraMoved()
+{
+    if ( Network::ClientGameSession * session = Game::activeNetworkClientSession() ) {
+        session->markCameraMovedAfterSleep();
+    }
+    if ( Game::isNetworkHost() && _networkHostSleeping ) {
+        _networkHostCameraMovedAfterSleep = true;
+    }
 }
 
 fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()

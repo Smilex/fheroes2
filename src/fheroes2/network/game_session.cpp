@@ -1262,6 +1262,14 @@ namespace Network
         return _cameraMovedAfterSleep;
     }
 
+    bool ClientGameSession::shouldFollowCamera( const PlayerColor viewerColor, const PlayerColor moveColor ) const
+    {
+        if ( viewerColor != PlayerColor::NONE && moveColor == viewerColor ) {
+            return true;
+        }
+        return _playerSleeping && !_cameraMovedAfterSleep;
+    }
+
     void ClientGameSession::setPlayerSleeping( const bool sleeping )
     {
         _playerSleeping = sleeping;

@@ -1367,6 +1367,8 @@ void Battle::Arena::ApplyActionQuickCombat( const Command & /* cmd */ )
 
     DEBUG_LOG( DBG_BATTLE, DBG_TRACE, "finishing the battle" )
 
+    _quickCombatResolved = true;
+
     const PlayerColor attackingArmyColor = getAttackingArmyColor();
     const PlayerColor defendingArmyColor = getDefendingArmyColor();
 

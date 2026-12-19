@@ -151,6 +151,7 @@ namespace Battle
 
         bool isStarted() const;
         bool isFinished() const;
+        bool isQuickCombatResolved() const;
         const Result & getResult() const;
 
     private:
