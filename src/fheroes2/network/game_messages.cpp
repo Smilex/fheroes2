@@ -56,6 +56,27 @@ namespace Network
                 stream << byte;
             }
         }
+
+        bool readString( IStreamBase & stream, std::string & value )
+        {
+            const uint32_t size = stream.get32();
+            if ( stream.fail() || size > maxGameMessagePayloadSize ) {
+                return false;
+            }
+            value.resize( size );
+            for ( uint32_t i = 0; i < size; ++i ) {
+                stream >> value[i];
+            }
+            return !stream.fail();
+        }
+
+        void writeString( OStreamBase & stream, const std::string & value )
+        {
+            stream.put32( static_cast<uint32_t>( value.size() ) );
+            for ( const char character : value ) {
+                stream << character;
+            }
+        }
     }
 
     std::vector<uint8_t> serializeTurnOrdersPayload( const TurnOrders & orders )
@@ -350,4 +371,75 @@ namespace Network
         batches = std::move( decodedBatches );
         return true;
     }
+    std::vector<uint8_t> serializeResolutionDecisionRequest( const ResolutionDecisionRequest & request )
+    {
+        if ( request.header.size() + request.body.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameResolutionDecisionFormatVersion << request.requestId << request.buttons;
+        writeString( stream, request.header );
+        writeString( stream, request.body );
+        if ( stream.fail() ) {
+            return {};
+        }
+        const std::vector<uint8_t> raw = stream.getRaw( 0 );
+        if ( raw.empty() || raw.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+        return raw;
+    }
+
+    bool deserializeResolutionDecisionRequest( const std::vector<uint8_t> & payload, ResolutionDecisionRequest & request )
+    {
+        if ( payload.empty() || payload.size() > maxGameMessagePayloadSize ) {
+            return false;
+        }
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+        uint8_t version = 0;
+        ResolutionDecisionRequest decoded;
+        stream >> version;
+        if ( stream.fail() || version != gameResolutionDecisionFormatVersion ) {
+            return false;
+        }
+        stream >> decoded.requestId >> decoded.buttons;
+        if ( stream.fail() || !readString( stream, decoded.header ) || !readString( stream, decoded.body ) || stream.fail() ) {
+            return false;
+        }
+        request = std::move( decoded );
+        return true;
+    }
+
+    std::vector<uint8_t> serializeResolutionDecisionResponse( const uint32_t requestId, const int32_t result )
+    {
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameResolutionDecisionFormatVersion << requestId << result;
+        if ( stream.fail() ) {
+            return {};
+        }
+        return stream.getRaw( 0 );
+    }
+
+    bool deserializeResolutionDecisionResponse( const std::vector<uint8_t> & payload, uint32_t & requestId, int32_t & result )
+    {
+        if ( payload.empty() || payload.size() > maxGameMessagePayloadSize ) {
+            return false;
+        }
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+        uint8_t version = 0;
+        stream >> version;
+        if ( stream.fail() || version != gameResolutionDecisionFormatVersion ) {
+            return false;
+        }
+        stream >> requestId >> result;
+        if ( stream.fail() ) {
+            return false;
+        }
+        return true;
+    }
+
 }

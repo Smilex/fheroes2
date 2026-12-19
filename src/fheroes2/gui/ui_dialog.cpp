@@ -94,7 +94,7 @@ namespace fheroes2
 {
     int showMessage( const TextBase & header, const TextBase & body, const int buttons, const std::vector<const DialogElement *> & elements /* = {} */ )
     {
-        if ( const std::optional<int> automatedResult = tryResolveDialogButtons( buttons ) ) {
+        if ( const std::optional<int> automatedResult = tryResolveDialogButtons( buttons, header.text(), body.text() ) ) {
             return *automatedResult;
         }
 

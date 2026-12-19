@@ -74,6 +74,7 @@ namespace
     PlayerColor activeResolutionOrderColor = PlayerColor::NONE;
     const Battle::TraceObserver * activeBattleObserver = nullptr;
     const Battle::CommandProvider * activeBattleCommandProviderPtr = nullptr;
+    const ResolutionDialogRequester * activeDialogRequester = nullptr;
 
     bool isButtonChoice( const int buttons )
     {
@@ -321,6 +322,17 @@ const Battle::CommandProvider * activeBattleCommandProvider()
     return activeBattleCommandProviderPtr;
 }
 
+ResolutionDialogRequesterScope::ResolutionDialogRequesterScope( const ResolutionDialogRequester * requester )
+    : _previousRequester( activeDialogRequester )
+{
+    activeDialogRequester = requester;
+}
+
+ResolutionDialogRequesterScope::~ResolutionDialogRequesterScope()
+{
+    activeDialogRequester = _previousRequester;
+}
+
 ResolutionOrderScope::ResolutionOrderScope( const PlayerOrder & order, const PlayerColor color )
     : _previousOrder( activeResolutionOrder )
     , _previousColor( activeResolutionOrderColor )
@@ -335,13 +347,20 @@ ResolutionOrderScope::~ResolutionOrderScope()
     activeResolutionOrderColor = _previousColor;
 }
 
-std::optional<int> tryResolveDialogButtons( const int buttons )
+std::optional<int> tryResolveDialogButtons( const int buttons, const std::string & header, const std::string & body )
 {
     if ( buttons == 0 ) {
         if ( activeResolutionResult != nullptr || Game::isHeadlessMode() ) {
             return 0;
         }
         return std::nullopt;
+    }
+
+    if ( buttons != 0 && activeDialogRequester != nullptr && *activeDialogRequester ) {
+        if ( const std::optional<int> result = ( *activeDialogRequester )( header, body, buttons ) ) {
+            recordDialogButtonDecision( buttons, *result );
+            return *result;
+        }
     }
 
     if ( !isButtonChoice( buttons ) ) {

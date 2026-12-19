@@ -25,6 +25,7 @@
 #include <functional>
 #include <list>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "battle.h"
@@ -235,7 +236,23 @@ public:
 
 // Returns an answer immediately when resolution is running headless or with
 // provided decisions; returns nullopt when interactive UI should be shown.
-std::optional<int> tryResolveDialogButtons( const int buttons );
+std::optional<int> tryResolveDialogButtons( const int buttons, const std::string & header = {}, const std::string & body = {} );
+
+// Allows a network host to forward resolution dialogs to the owning client.
+using ResolutionDialogRequester = std::function<std::optional<int>( const std::string & header, const std::string & body, int buttons )>;
+
+class ResolutionDialogRequesterScope final
+{
+public:
+    explicit ResolutionDialogRequesterScope( const ResolutionDialogRequester * requester );
+    ~ResolutionDialogRequesterScope();
+
+    ResolutionDialogRequesterScope( const ResolutionDialogRequesterScope & ) = delete;
+    ResolutionDialogRequesterScope & operator=( const ResolutionDialogRequesterScope & ) = delete;
+
+private:
+    const ResolutionDialogRequester * _previousRequester{ nullptr };
+};
 
 // Records an interactive dialog choice into the active resolution result.
 void recordDialogButtonDecision( const int buttons, const int result );

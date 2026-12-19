@@ -5591,6 +5591,130 @@ return false;
         return caughtProbe && receivedInteractiveRequest && requestedOwnerColor == remoteColor && requestedOwnerName == "RemoteManual";
     }
 
+    bool testNetworkRemoteResolutionDialog( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( true );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+        const int32_t remoteHeroId = remoteHero->GetID();
+        hostHero->GetPath().Reset();
+        hostHero->SetMove( false );
+        remoteHero->GetPath().Reset();
+        remoteHero->SetMove( false );
+        remoteHero->Move2Dest( runStart );
+        const int32_t targetTile = runStart + 1;
+        currentWorld.getTile( targetTile ).setMainObjectType( MP2::OBJ_HUT_OF_MAGI );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "remote-dialog-map", humanColors, "HostDialog" );
+        Network::ClientGameSession client( *clientTransport, "remote-dialog-map", "RemoteDialog", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24702 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor ) {
+            return false;
+        }
+
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        PlayerOrder actionOrder;
+        actionOrder.type = OrderType::DefaultHeroAction;
+        actionOrder.heroId = remoteHeroId;
+        actionOrder.tileIndex = targetTile;
+        remoteOrders.orders.push_back( actionOrder );
+        if ( !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        bool receivedRequest = false;
+        bool sentResponse = false;
+        std::string requestHeader;
+        std::string requestBody;
+        int32_t requestButtons = 0;
+
+        host.setWaitUiCallback( [&]( const std::string & ) -> bool {
+            for ( int i = 0; i < 8 && !sentResponse; ++i ) {
+                client.process();
+                Network::PendingResolutionDecision request;
+                if ( client.takePendingResolutionDecision( request ) ) {
+                    receivedRequest = true;
+                    requestHeader = request.header;
+                    requestBody = request.body;
+                    requestButtons = request.buttons;
+                    sentResponse = client.submitResolutionDecision( request.requestId, Dialog::OK );
+                }
+            }
+            return true;
+        } );
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return receivedRequest && sentResponse && requestHeader == "Hut of the Magi" && requestButtons == Dialog::OK
+               && requestBody.find( "rickety hut" ) != std::string::npos;
+    }
+
     bool testNetworkClientFocusAndBattleSettings( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -7705,6 +7829,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.camera_sleep_state", [&mapPath]() { return testNetworkCameraSleepState( mapPath ); } },
         { "state.network.client_focus_and_battle_settings", [&mapPath]() { return testNetworkClientFocusAndBattleSettings( mapPath ); } },
         { "state.network.remote_manual_battle_request", [&mapPath]() { return testNetworkRemoteManualBattleRequest( mapPath ); } },
+        { "state.network.remote_resolution_dialog", [&mapPath]() { return testNetworkRemoteResolutionDialog( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },

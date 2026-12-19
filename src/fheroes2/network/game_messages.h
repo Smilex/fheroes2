@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "battle_command.h"
@@ -46,8 +47,22 @@ namespace Network
     std::vector<uint8_t> serializeRelayedBattleEvent( uint32_t battleId, const Battle::TraceEvent & event );
     bool deserializeRelayedBattleEvent( const std::vector<uint8_t> & payload, uint32_t & battleId, Battle::TraceEvent & event );
 
+    struct ResolutionDecisionRequest
+    {
+        uint32_t requestId{ 0 };
+        int32_t buttons{ 0 };
+        std::string header;
+        std::string body;
+    };
+
+    std::vector<uint8_t> serializeResolutionDecisionRequest( const ResolutionDecisionRequest & request );
+    bool deserializeResolutionDecisionRequest( const std::vector<uint8_t> & payload, ResolutionDecisionRequest & request );
+    std::vector<uint8_t> serializeResolutionDecisionResponse( uint32_t requestId, int32_t result );
+    bool deserializeResolutionDecisionResponse( const std::vector<uint8_t> & payload, uint32_t & requestId, int32_t & result );
+
     constexpr uint8_t gameResolutionResultFormatVersion = 1;
     constexpr uint8_t gameInteractiveBattleFormatVersion = 1;
+    constexpr uint8_t gameResolutionDecisionFormatVersion = 1;
     constexpr uint32_t maxGameMessageCollectionSize = 100000U;
     constexpr uint32_t maxGameMessagePayloadSize = 16U * 1024U * 1024U;
 }

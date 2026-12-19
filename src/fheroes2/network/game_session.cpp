@@ -521,6 +521,70 @@ namespace Network
         return _hostBattleStream != nullptr && _hostBattleStream->isActive() && !_hostBattleStream->hasResult();
     }
 
+    bool HostGameSession::isHostWaitingForDecision() const
+    {
+        return _waitingForDecision;
+    }
+
+    int32_t HostGameSession::requestRemoteDialogDecision( const PlayerColor color, const std::string & header, const std::string & body, const int32_t buttons )
+    {
+        PeerId ownerPeer = INVALID_PEER_ID;
+        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( !info.spectator && info.color == color ) {
+                ownerPeer = peer;
+                break;
+            }
+        }
+        if ( ownerPeer == INVALID_PEER_ID ) {
+            return 0;
+        }
+
+        ResolutionDecisionRequest request;
+        request.requestId = ++_nextDecisionRequestId;
+        request.buttons = buttons;
+        request.header = header;
+        request.body = body;
+        const std::vector<uint8_t> payload = serializeResolutionDecisionRequest( request );
+        if ( payload.empty() || !_session.send( ownerPeer, MessageType::DecisionRequest, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
+            return 0;
+        }
+
+        _pendingDecisionRequestId = request.requestId;
+        _pendingDecisionPeer = ownerPeer;
+        _pendingDecisionResponse = 0;
+        _pendingDecisionReady = false;
+        _waitingForDecision = true;
+
+        const std::string ownerName = playerNameForColor( color );
+        const auto startTime = std::chrono::steady_clock::now();
+        while ( !_pendingDecisionReady ) {
+            _session.process();
+            const std::vector<SessionEvent> events = _session.takeEvents();
+            for ( const SessionEvent & sessionEvent : events ) {
+                handleSessionEvent( sessionEvent );
+            }
+
+            if ( _waitUiCallback ) {
+                if ( !_waitUiCallback( ownerName ) ) {
+                    break;
+                }
+            }
+            else if ( !Game::isHeadlessMode() && !LocalEvent::Get().HandleEvents( false, false ) ) {
+                break;
+            }
+
+            if ( std::chrono::steady_clock::now() - startTime > std::chrono::minutes( 30 ) ) {
+                break;
+            }
+
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+
+        _waitingForDecision = false;
+        _pendingDecisionPeer = INVALID_PEER_ID;
+        return _pendingDecisionResponse;
+    }
+
     bool HostGameSession::broadcastBattleEvent( const Battle::TraceEvent & event, const PeerId exceptPeer )
     {
         const std::vector<uint8_t> payload = serializeBattleEventPayload( event );
@@ -584,6 +648,9 @@ namespace Network
             if ( event.peer == _pendingInteractiveBattlePeer ) {
                 _remoteBattleReady = true;
             }
+            if ( event.peer == _pendingDecisionPeer ) {
+                _pendingDecisionReady = true;
+            }
             _spectatorPeers.erase( std::remove( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ), _spectatorPeers.end() );
             _joinedPlayerInfo.erase( event.peer );
             const auto iter = _peerColors.find( event.peer );
@@ -599,6 +666,16 @@ namespace Network
                 if ( infoIter != _joinedPlayerInfo.end() && !infoIter->second.spectator && event.message.payload.size() == 1
                      && event.message.payload.front() <= 1 ) {
                     infoIter->second.ready = ( event.message.payload.front() != 0 );
+                }
+                break;
+            }
+            if ( event.message.type == MessageType::DecisionResponse ) {
+                uint32_t requestId = 0;
+                int32_t result = 0;
+                if ( event.peer == _pendingDecisionPeer && deserializeResolutionDecisionResponse( event.message.payload, requestId, result )
+                     && requestId == _pendingDecisionRequestId ) {
+                    _pendingDecisionResponse = result;
+                    _pendingDecisionReady = true;
                 }
                 break;
             }
@@ -931,8 +1008,8 @@ namespace Network
         const LiveResolutionModeGuard resolutionModeGuard{ previousHeadless, previousAutoResolve };
 
         const bool manualBattle = isManualBattleColor( action.color );
-        const bool localInteractiveBattle = ( action.color == _localColor && !previousHeadless && manualBattle );
-        Game::setHeadlessMode( localInteractiveBattle ? previousHeadless : true );
+        const bool localPlayer = ( action.color == _localColor );
+        Game::setHeadlessMode( localPlayer ? previousHeadless : true );
         Settings::Get().setBattleAutoResolve( !manualBattle );
 
         _activeResolutionColor = action.color;
@@ -955,6 +1032,15 @@ namespace Network
                 return consumeRemoteBattleActions( arena, unit, actions );
             };
             remoteBattleProviderScope = std::make_unique<BattleCommandProviderScope>( &remoteBattleProvider );
+        }
+
+        ResolutionDialogRequester remoteDialogRequester;
+        std::unique_ptr<ResolutionDialogRequesterScope> remoteDialogScope;
+        if ( action.color != _localColor ) {
+            remoteDialogRequester = [this, color = action.color]( const std::string & header, const std::string & body, const int buttons ) -> std::optional<int> {
+                return requestRemoteDialogDecision( color, header, body, buttons );
+            };
+            remoteDialogScope = std::make_unique<ResolutionDialogRequesterScope>( &remoteDialogRequester );
         }
         const BattleTraceObserverScope liveBattleObserverScope( &_battleObserver );
 
@@ -1096,8 +1182,8 @@ namespace Network
             broadcastTurnStatus( TurnStatusState::Resolving, { color } );
 
             const bool manualBattle = isManualColor( color );
-            const bool localInteractiveBattle = ( color == _localColor && !previousHeadless && manualBattle );
-            Game::setHeadlessMode( localInteractiveBattle ? previousHeadless : true );
+            const bool localPlayer = ( color == _localColor );
+            Game::setHeadlessMode( localPlayer ? previousHeadless : true );
             Settings::Get().setBattleAutoResolve( manualBattle ? false : true );
 
             _activeResolutionColor = color;
@@ -1120,6 +1206,15 @@ namespace Network
                     return consumeRemoteBattleActions( arena, unit, actions );
                 };
                 remoteBattleProviderScope = std::make_unique<BattleCommandProviderScope>( &remoteBattleProvider );
+            }
+
+            ResolutionDialogRequester remoteDialogRequester;
+            std::unique_ptr<ResolutionDialogRequesterScope> remoteDialogScope;
+            if ( color != _localColor ) {
+                remoteDialogRequester = [this, color]( const std::string & header, const std::string & body, const int buttons ) -> std::optional<int> {
+                    return requestRemoteDialogDecision( color, header, body, buttons );
+                };
+                remoteDialogScope = std::make_unique<ResolutionDialogRequesterScope>( &remoteDialogRequester );
             }
 
             TurnResolutionResult result;
@@ -1396,6 +1491,28 @@ namespace Network
         return true;
     }
 
+    bool ClientGameSession::takePendingResolutionDecision( PendingResolutionDecision & request )
+    {
+        if ( _pendingDecisionRequests.empty() ) {
+            return false;
+        }
+        request = std::move( _pendingDecisionRequests.front() );
+        _pendingDecisionRequests.pop_front();
+        return true;
+    }
+
+    bool ClientGameSession::submitResolutionDecision( const uint32_t requestId, const int32_t result )
+    {
+        if ( !_joined || _spectator ) {
+            return false;
+        }
+        const std::vector<uint8_t> payload = serializeResolutionDecisionResponse( requestId, result );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.send( MessageType::DecisionResponse, payload, Channel::Control, SendMode::ReliableOrdered );
+    }
+
     bool ClientGameSession::submitInteractiveBattleResult( const uint32_t battleId, const std::vector<Battle::CommandBatch> & batches )
     {
         if ( !_joined || _spectator ) {
@@ -1650,6 +1767,17 @@ namespace Network
             else if ( event.message.type == MessageType::LobbyStart ) {
                 _gameStarted = true;
                 submitBattleSettings();
+            }
+            else if ( event.message.type == MessageType::DecisionRequest ) {
+                ResolutionDecisionRequest decoded;
+                if ( deserializeResolutionDecisionRequest( event.message.payload, decoded ) ) {
+                    PendingResolutionDecision request;
+                    request.requestId = decoded.requestId;
+                    request.buttons = decoded.buttons;
+                    request.header = std::move( decoded.header );
+                    request.body = std::move( decoded.body );
+                    _pendingDecisionRequests.push_back( std::move( request ) );
+                }
             }
             else if ( event.message.type == MessageType::BattleInteractiveStart ) {
                 PendingInteractiveBattle request;

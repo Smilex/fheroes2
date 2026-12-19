@@ -3500,6 +3500,7 @@ namespace
     {
         DEBUG_LOG( DBG_GAME, DBG_INFO, hero.GetName() )
 
+        const bool isHeadless = Game::isHeadlessMode();
         AudioManager::PlaySound( M82::EXPERNCE );
 
         fheroes2::showStandardTextMessage(
@@ -3507,69 +3508,78 @@ namespace
             _( "You enter a rickety hut and talk to the magician who lives there. He tells you of places near and far which may aid you in your journeys." ),
             Dialog::OK );
 
-        if ( !hero.isObjectTypeVisited( objectType, Visit::GLOBAL ) ) {
-            hero.SetVisited( dst_index, Visit::GLOBAL );
+        if ( hero.isObjectTypeVisited( objectType, Visit::GLOBAL ) ) {
+            return;
+        }
 
-            const auto & eyeMagiIndexes = world.getAllEyeOfMagiPositions();
-            if ( !eyeMagiIndexes.empty() ) {
-                Interface::AdventureMap & I = Interface::AdventureMap::Get();
+        hero.SetVisited( dst_index, Visit::GLOBAL );
 
-                fheroes2::Display & display = fheroes2::Display::instance();
+        const auto & eyeMagiIndexes = world.getAllEyeOfMagiPositions();
+        if ( eyeMagiIndexes.empty() ) {
+            return;
+        }
 
-                const size_t maxDelay = 7;
+        const int32_t scoutRange = GameStatic::getFogDiscoveryDistance( GameStatic::FogDiscoveryType::MAGI_EYES );
+        if ( isHeadless ) {
+            for ( const int32_t eyeIndex : eyeMagiIndexes ) {
+                Maps::ClearFog( eyeIndex, scoutRange, hero.GetColor() );
+            }
+            return;
+        }
 
-                const int32_t scoutRange = GameStatic::getFogDiscoveryDistance( GameStatic::FogDiscoveryType::MAGI_EYES );
-                bool skipAnimation = false;
-                fheroes2::Rect radarRenderArea;
+        Interface::AdventureMap & I = Interface::AdventureMap::Get();
+        fheroes2::Display & display = fheroes2::Display::instance();
 
-                for ( const int32_t eyeIndex : eyeMagiIndexes ) {
-                    Maps::ClearFog( eyeIndex, scoutRange, hero.GetColor() );
+        const size_t maxDelay = 7;
+        bool skipAnimation = false;
+        fheroes2::Rect radarRenderArea;
 
-                    const fheroes2::Point eyePosition = Maps::GetPoint( eyeIndex );
-                    const fheroes2::Rect eyeRoi( eyePosition.x - scoutRange, eyePosition.y - scoutRange, 2 * scoutRange + 1, 2 * scoutRange + 1 );
+        for ( const int32_t eyeIndex : eyeMagiIndexes ) {
+            Maps::ClearFog( eyeIndex, scoutRange, hero.GetColor() );
 
-                    if ( skipAnimation ) {
-                        radarRenderArea = fheroes2::getBoundaryRect( radarRenderArea, eyeRoi );
-                        continue;
-                    }
+            const fheroes2::Point eyePosition = Maps::GetPoint( eyeIndex );
+            const fheroes2::Rect eyeRoi( eyePosition.x - scoutRange, eyePosition.y - scoutRange, 2 * scoutRange + 1, 2 * scoutRange + 1 );
 
-                    I.getGameArea().SetCenter( eyePosition );
+            if ( skipAnimation ) {
+                radarRenderArea = fheroes2::getBoundaryRect( radarRenderArea, eyeRoi );
+                continue;
+            }
 
-                    I.getRadar().SetRenderArea( eyeRoi );
-                    I.redraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+            I.getGameArea().SetCenter( eyePosition );
+
+            I.getRadar().SetRenderArea( eyeRoi );
+            I.redraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+
+            display.render();
+
+            LocalEvent & le = LocalEvent::Get();
+            size_t delay = 0;
+
+            while ( delay < maxDelay && le.HandleEvents( Game::isDelayNeeded( { Game::DelayType::MAPS_DELAY } ) ) ) {
+                if ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.MouseClickMiddle() || le.MouseClickRight() ) {
+                    skipAnimation = true;
+                    break;
+                }
+
+                if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
+                    ++delay;
+                    Game::updateAdventureMapAnimationIndex();
+                    I.redraw( Interface::REDRAW_GAMEAREA );
 
                     display.render();
-
-                    LocalEvent & le = LocalEvent::Get();
-                    size_t delay = 0;
-
-                    while ( delay < maxDelay && le.HandleEvents( Game::isDelayNeeded( { Game::DelayType::MAPS_DELAY } ) ) ) {
-                        if ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.MouseClickMiddle() || le.MouseClickRight() ) {
-                            skipAnimation = true;
-                            break;
-                        }
-
-                        if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
-                            ++delay;
-                            Game::updateAdventureMapAnimationIndex();
-                            I.redraw( Interface::REDRAW_GAMEAREA );
-
-                            display.render();
-                        }
-                    }
                 }
-
-                if ( skipAnimation ) {
-                    I.getRadar().SetRenderArea( radarRenderArea );
-                    I.setRedraw( Interface::REDRAW_RADAR );
-                }
-
-                I.getGameArea().SetCenter( hero.GetCenter() );
-                I.setRedraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR_CURSOR );
-
-                display.render();
             }
         }
+
+        if ( skipAnimation ) {
+            I.getRadar().SetRenderArea( radarRenderArea );
+            I.setRedraw( Interface::REDRAW_RADAR );
+        }
+
+        I.getGameArea().SetCenter( hero.GetCenter() );
+        I.setRedraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR_CURSOR );
+
+        display.render();
     }
 
     void ActionToEyeMagi( const Heroes & hero, const MP2::MapObjectType objectType )

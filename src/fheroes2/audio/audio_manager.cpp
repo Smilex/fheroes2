@@ -37,6 +37,7 @@
 #include "agg_file.h"
 #include "audio.h"
 #include "dir.h"
+#include "game.h"
 #include "logging.h"
 #include "m82.h"
 #include "mus.h"
@@ -835,7 +836,7 @@ namespace AudioManager
 
     void playLoopSoundsAsync( std::map<M82::SoundType, std::vector<AudioLoopEffectInfo>> soundEffects )
     {
-        if ( !Audio::isValid() ) {
+        if ( !Audio::isValid() || Game::isHeadlessMode() ) {
             return;
         }
 
@@ -844,7 +845,7 @@ namespace AudioManager
 
     int PlaySound( const int m82 )
     {
-        if ( m82 == M82::UNKNOWN ) {
+        if ( m82 == M82::UNKNOWN || Game::isHeadlessMode() ) {
             return -1;
         }
 
@@ -859,7 +860,7 @@ namespace AudioManager
 
     void PlaySoundAsync( const int m82 )
     {
-        if ( m82 == M82::UNKNOWN ) {
+        if ( m82 == M82::UNKNOWN || Game::isHeadlessMode() ) {
             return;
         }
 
@@ -877,7 +878,7 @@ namespace AudioManager
 
     void PlayMusic( const int trackId, const Music::PlaybackMode playbackMode )
     {
-        if ( !Audio::isValid() ) {
+        if ( !Audio::isValid() || Game::isHeadlessMode() ) {
             return;
         }
 
@@ -894,7 +895,7 @@ namespace AudioManager
 
     void PlayMusicAsync( const int trackId, const Music::PlaybackMode playbackMode )
     {
-        if ( !Audio::isValid() ) {
+        if ( !Audio::isValid() || Game::isHeadlessMode() ) {
             return;
         }
 

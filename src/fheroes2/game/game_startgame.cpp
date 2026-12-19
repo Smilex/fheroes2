@@ -150,6 +150,17 @@ namespace
         return session.submitInteractiveBattleResult( request.battleId, batches );
     }
 
+    bool processClientInteractiveDecision( Network::ClientGameSession & session )
+    {
+        Network::PendingResolutionDecision request;
+        if ( !session.takePendingResolutionDecision( request ) ) {
+            return false;
+        }
+
+        const int result = fheroes2::showStandardTextMessage( request.header, request.body, request.buttons );
+        return session.submitResolutionDecision( request.requestId, result );
+    }
+
     void drawNetworkWaitingOverlay( const std::string & message )
     {
         if ( message.empty() ) {
@@ -1114,7 +1125,9 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
             if ( networkHostSession->isHostWatchingBattle() ) {
                 return LocalEvent::Get().HandleEvents( false, false );
             }
-            const std::string message = std::string( _( "Waiting for " ) ) + playerName + _( " to finish battle..." );
+            const std::string message = networkHostSession->isHostWaitingForDecision()
+                                            ? std::string( _( "Waiting for " ) ) + playerName + "..."
+                                            : std::string( _( "Waiting for " ) ) + playerName + _( " to finish battle..." );
             return processNetworkWaitTick( *this, message, lastHostWaitText );
         } );
     }
@@ -1819,6 +1832,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             }
             session->applyDeferredWorldStates();
             processClientInteractiveBattle( *session );
+            processClientInteractiveDecision( *session );
             if ( allyBattleClosed || animatedUpdate || session->worldStateUpdates() != updatesBefore || session->activeAITurnColor() != aiTurnBefore ) {
                 Settings::Get().SetCurrentColor( isSpectator ? PlayerColor::NONE : session->localColor() );
                 if ( !isSpectator ) {
@@ -2095,6 +2109,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 }
                 networkSession->applyDeferredWorldStates();
                 processClientInteractiveBattle( *networkSession );
+                processClientInteractiveDecision( *networkSession );
                 const bool allyBattleClosed = networkSession->closeFinishedAllyBattle();
                 if ( networkSession->isWatchingAllyBattle() ) {
                     continue;

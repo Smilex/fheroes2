@@ -1790,3 +1790,29 @@ no source edits before Step 0 map; no commits on master.
     while sleeping, is disabled after camera movement, and resets next turn.
 - Verification: default Make build 80 passed, 0 failed; GNS-enabled CMake build
   82 passed, 0 failed.
+
+## Remote resolution dialogs, headless sounds and Hut actions
+
+- Remote resolution dialogs:
+  - Protocol version 13 adds `DecisionRequest` / `DecisionResponse`.
+  - The host installs a `ResolutionDialogRequesterScope` while resolving remote
+    player orders. Standard message/choice dialogs (including Hut of the Magi,
+    Witch's Hut and joinable monster huts) are forwarded to the owning remote
+    client, shown there, and the selected button result is returned to the
+    host resolution.
+  - The host preserves interactive UI for local player order resolution instead
+    of forcing headless mode when only auto-resolve battle mode is enabled.
+- Host audio:
+  - `AudioManager` sound, asynchronous sound, loop sound and music playback are
+    suppressed while `Game::isHeadlessMode()` is active, preventing remote
+    player's invisible/far-away actions and resolution previews from playing
+    sounds or music on the host.
+- Hut of the Magi:
+  - Added a headless path that clears Eye of Magi fog directly without touching
+    host UI/camera or running the interactive animation loop.
+- Added headless test:
+  - `state.network.remote_resolution_dialog`: verifies a remote Hut of the Magi
+    action sends a decision request to the owning client, receives its response,
+    and completes resolution.
+- Verification: default Make build 81 passed, 0 failed; GNS-enabled CMake build
+  83 passed, 0 failed.
