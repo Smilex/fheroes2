@@ -3851,6 +3851,11 @@ void Heroes::Action( const int tileIndex )
     }
 
     if ( GetKingdom().isControlAI() ) {
+        if ( Game::isNetworkPreviewMode() ) {
+            // Client-side AI animation previews must not execute AI actions.
+            return;
+        }
+
         // Restore the original music after the action is completed.
         const AudioManager::MusicRestorer musicRestorer;
 
