@@ -2462,10 +2462,24 @@ namespace
 
         Battle::Trace replayTrace;
         const Battle::Result replayResult = Battle::Loader( replayAttacker, replayDefender, battleTile, &replayTrace, nullptr, &provider );
-        return !mismatch && batchIndex == batches.size() && interactiveResult.attacker == replayResult.attacker
-               && interactiveResult.defender == replayResult.defender && interactiveResult.attackerExperience == replayResult.attackerExperience
-               && interactiveResult.defenderExperience == replayResult.defenderExperience
-               && interactiveResult.numOfDeadUnitsForNecromancy == replayResult.numOfDeadUnitsForNecromancy;
+        if ( mismatch || batchIndex != batches.size() || interactiveResult.attacker != replayResult.attacker
+             || interactiveResult.defender != replayResult.defender || interactiveResult.attackerExperience != replayResult.attackerExperience
+             || interactiveResult.defenderExperience != replayResult.defenderExperience
+             || interactiveResult.numOfDeadUnitsForNecromancy != replayResult.numOfDeadUnitsForNecromancy ) {
+            return false;
+        }
+
+        Army previewAttacker;
+        Army previewDefender;
+        makeArmies( previewAttacker, previewDefender );
+        const uint32_t previewIndexBefore = previewAttacker.GetTroop( 0 )->GetCount();
+        const bool previousPreviewMode = Game::isNetworkPreviewMode();
+        Game::setNetworkPreviewMode( true );
+        const Battle::Result previewResult = Game::BattleLoader( previewAttacker, previewDefender, battleTile );
+        const bool previewBattle = Game::isNetworkPreviewBattle();
+        Game::setNetworkPreviewMode( previousPreviewMode );
+        return previewBattle && previewResult.attacker == 0 && previewResult.defender == 0
+               && previewAttacker.GetTroop( 0 )->GetCount() == previewIndexBefore;
     }
 
     bool testNetworkLoopbackTransport( const std::string & mapPath )
@@ -2734,6 +2748,28 @@ return false;
         invalidLobbyMessage = lobbyState;
         invalidLobbyMessage.slots[0].team = 0;
         if ( !Network::serializeLobbyState( invalidLobbyMessage ).empty() ) {
+return false;
+        }
+
+        Network::TurnStatusMessage turnStatus;
+        turnStatus.state = Network::TurnStatusState::Battle;
+        turnStatus.colors = { static_cast<uint8_t>( PlayerColor::BLUE ), static_cast<uint8_t>( PlayerColor::GREEN ) };
+        const std::vector<uint8_t> turnStatusEncoded = Network::serializeTurnStatus( turnStatus );
+        Network::TurnStatusMessage turnStatusDecoded;
+        if ( turnStatusEncoded.empty() || !Network::deserializeTurnStatus( turnStatusEncoded, turnStatusDecoded )
+             || turnStatusDecoded.state != turnStatus.state || turnStatusDecoded.colors != turnStatus.colors ) {
+return false;
+        }
+        Network::TurnStatusMessage invalidTurnStatus = turnStatus;
+        invalidTurnStatus.state = static_cast<Network::TurnStatusState>( 100 );
+        if ( !Network::serializeTurnStatus( invalidTurnStatus ).empty() ) {
+return false;
+        }
+        invalidTurnStatus = turnStatus;
+        invalidTurnStatus.colors = { static_cast<uint8_t>( PlayerColor::BLUE ), static_cast<uint8_t>( PlayerColor::BLUE ) };
+        if ( !Network::serializeTurnStatus( invalidTurnStatus ).empty()
+             || Network::deserializeTurnStatus( std::vector<uint8_t>( turnStatusEncoded.begin(), turnStatusEncoded.end() - 1 ), turnStatusDecoded )
+             || Network::deserializeTurnStatus( { 1, 99, 0 }, turnStatusDecoded ) ) {
 return false;
         }
 
@@ -4992,6 +5028,88 @@ return false;
         return true;
     }
 
+    bool testNetworkTurnStatus( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+        Settings::Get().setBattleAutoResolve( true );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "status-map", humanColors, "HostStatus" );
+        Network::ClientGameSession client( *clientTransport, "status-map", "Alice", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24694 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() ) {
+            return false;
+        }
+
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor clientColor = humanColors[1];
+        host.beginTurn();
+        host.process();
+        for ( int i = 0; i < 8 && client.turnStatus().state != Network::TurnStatusState::WaitingOrders; ++i ) {
+            client.process();
+        }
+        if ( client.turnStatus().state != Network::TurnStatusState::WaitingOrders || client.turnStatus().colors.size() != 2 ) {
+            return false;
+        }
+
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        TurnOrders clientOrders;
+        clientOrders.color = clientColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && ( client.turnStatus().colors.size() != 1 || client.turnStatus().colors.front() != static_cast<uint8_t>( clientColor ) ); ++i ) {
+            client.process();
+        }
+        if ( client.turnStatus().state != Network::TurnStatusState::WaitingOrders || client.turnStatus().colors.size() != 1
+             || client.turnStatus().colors.front() != static_cast<uint8_t>( clientColor ) ) {
+            return false;
+        }
+
+        if ( !client.submitOrders( clientOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.turnStatus().state != Network::TurnStatusState::Resolving; ++i ) {
+            client.process();
+        }
+        if ( client.turnStatus().state != Network::TurnStatusState::Resolving || client.turnStatus().colors.size() != 1 ) {
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testNetworkAITurnStream( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -5087,6 +5205,27 @@ return false;
         spectator.process();
         if ( client.worldStateUpdates() != 3 || spectator.worldStateUpdates() != 3
              || World::Get().GetKingdom( humanColors[0] ).GetFunds().gold != goldBeforeBatch + 888 + 999 ) {
+            return false;
+        }
+
+        Heroes * aiHero = findHeroForColor( aiColor );
+        const int32_t openRun = findOpenHorizontalRun();
+        if ( aiHero == nullptr || openRun < 0 ) {
+            return false;
+        }
+        const int32_t aiHeroId = aiHero->GetID();
+        const std::vector<uint8_t> beforeMoveState = Game::SerializeWorldState();
+        aiHero->GetPath().Reset();
+        aiHero->SetMove( false );
+        aiHero->Move2Dest( openRun );
+        if ( !host.syncWorldStateIfChanged() || !Game::DeserializeWorldState( beforeMoveState ) ) {
+            return false;
+        }
+        const uint32_t updatesBeforeAIMove = client.worldStateUpdates();
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == updatesBeforeAIMove; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() <= updatesBeforeAIMove || client.lastChangedAIHeroId() != aiHeroId ) {
             return false;
         }
 
@@ -6533,6 +6672,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.multiplayer_lobby", [&mapPath]() { return testNetworkMultiplayerLobby( mapPath ); } },
         { "state.network.save_load_lobby", [&mapPath]() { return testNetworkSaveLoadLobby( mapPath ); } },
         { "state.network.lobby_map_after_connect", [&mapPath]() { return testNetworkLobbyMapAfterConnect( mapPath ); } },
+        { "state.network.turn_status", [&mapPath]() { return testNetworkTurnStatus( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS

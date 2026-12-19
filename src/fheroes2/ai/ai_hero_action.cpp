@@ -2323,6 +2323,7 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
             hero.resetHeroSprite();
 
             hero.Move( true );
+            Game::notifyNetworkHostAIUpdate();
             recenterNeeded = true;
 
             if ( hero.isAction() ) {
@@ -2374,6 +2375,7 @@ fheroes2::GameMode AI::HeroesMove( Heroes & hero )
                 }
 
                 if ( hero.Move( noMovementAnimation ) ) {
+                    Game::notifyNetworkHostAIUpdate();
                     if ( AIIsShowAnimationForHero( hero, colors ) ) {
                         gameArea.SetCenter( hero.GetCenter() );
                     }

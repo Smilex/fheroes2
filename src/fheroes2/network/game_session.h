@@ -64,7 +64,7 @@ namespace Network
     class HostGameSession final
     {
     public:
-        HostGameSession( Transport & transport, std::string mapId, std::vector<PlayerColor> humanColors );
+        HostGameSession( Transport & transport, std::string mapId, std::vector<PlayerColor> humanColors, std::string hostName = {} );
         ~HostGameSession();
 
         HostGameSession( const HostGameSession & ) = delete;
@@ -97,6 +97,11 @@ namespace Network
         bool broadcastAITurnEnd();
         bool requestOrders();
         bool broadcastLobbyStart();
+        bool broadcastTurnStatus( TurnStatusState state, const std::vector<PlayerColor> & colors = {} );
+        void updateOrderWaitingStatus();
+        std::string playerNameForColor( PlayerColor color ) const;
+        using WaitUiCallback = std::function<bool( const std::string & playerName )>;
+        void setWaitUiCallback( WaitUiCallback callback );
         void beginTurn();
         bool submitLocalOrders( const TurnOrders & orders );
         bool allOrdersReady() const;
@@ -131,6 +136,7 @@ namespace Network
         bool consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions );
 
         std::vector<PlayerColor> _humanColors;
+        std::string _playerName;
         HostSession _session;
         PlayerColor _localColor{ PlayerColor::NONE };
         std::map<PeerId, PlayerColor> _peerColors;
@@ -160,6 +166,9 @@ namespace Network
         size_t _remoteBattleBatchIndex{ 0 };
         bool _remoteBattleActive{ false };
         bool _remoteBattleReady{ false };
+        bool _orderingPhase{ false };
+        std::string _lastWaitingStatus;
+        WaitUiCallback _waitUiCallback;
     };
 
     // Client-side gameplay coordinator: joins a host session, receives world
@@ -190,6 +199,8 @@ namespace Network
         bool isWorldSynced() const;
         bool isGameStarted() const;
         bool isLocalReady() const;
+        const TurnStatusMessage & turnStatus() const;
+        int32_t lastChangedAIHeroId() const;
         bool setLocalReady( bool ready );
         uint32_t worldStateUpdates() const;
         uint32_t turnStarts() const;
@@ -226,6 +237,8 @@ namespace Network
         bool _worldSynced{ false };
         bool _gameStarted{ false };
         bool _localReady{ false };
+        TurnStatusMessage _turnStatus;
+        int32_t _lastChangedAIHeroId{ -1 };
         uint32_t _worldStateUpdates{ 0 };
         uint32_t _turnStarts{ 0 };
         std::vector<TurnResolutionResult> _resolutionResults;

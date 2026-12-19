@@ -37,6 +37,7 @@
 #include "game_io.h"
 #include "game_messages.h"
 #include "heroes.h"
+#include "kingdom.h"
 #include "localevent.h"
 #include "players.h"
 #include "protocol.h"
@@ -96,8 +97,9 @@ namespace Network
         }
     }
 
-    HostGameSession::HostGameSession( Transport & transport, std::string mapId, std::vector<PlayerColor> humanColors )
+    HostGameSession::HostGameSession( Transport & transport, std::string mapId, std::vector<PlayerColor> humanColors, std::string hostName )
         : _humanColors( normalizedHumanColors( std::move( humanColors ) ) )
+        , _playerName( std::move( hostName ) )
         , _session( transport, std::move( mapId ), 1, _humanColors.empty() ? static_cast<uint32_t>( maxNumOfPlayers ) : static_cast<uint32_t>( _humanColors.size() ) )
     {
         _localColor = _humanColors.empty() ? PlayerColor::NONE : _humanColors.front();
@@ -116,6 +118,9 @@ namespace Network
             event.battleSeed = _battleSeed;
             event.result = result;
             broadcastBattleEvent( event );
+            if ( _activeResolutionColor != PlayerColor::NONE ) {
+                broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
+            }
         };
     }
 
@@ -347,6 +352,70 @@ namespace Network
         return _session.broadcast( MessageType::LobbyStart, {}, Channel::Control, SendMode::ReliableOrdered );
     }
 
+    bool HostGameSession::broadcastTurnStatus( const TurnStatusState state, const std::vector<PlayerColor> & colors )
+    {
+        TurnStatusMessage message;
+        message.state = state;
+        message.colors.reserve( colors.size() );
+        for ( const PlayerColor color : colors ) {
+            if ( color != PlayerColor::NONE ) {
+                message.colors.push_back( static_cast<uint8_t>( color ) );
+            }
+        }
+
+        const std::vector<uint8_t> payload = serializeTurnStatus( message );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.broadcast( MessageType::TurnStatus, payload, Channel::Control, SendMode::ReliableOrdered );
+    }
+
+    void HostGameSession::updateOrderWaitingStatus()
+    {
+        if ( !_orderingPhase || _humanColors.empty() ) {
+            return;
+        }
+
+        const std::vector<PlayerColor> missing = missingOrderColors();
+        if ( missing.empty() ) {
+            return;
+        }
+
+        std::string signature;
+        for ( const PlayerColor color : missing ) {
+            signature += std::to_string( static_cast<int>( color ) );
+            signature += ';';
+        }
+        if ( signature == _lastWaitingStatus ) {
+            return;
+        }
+
+        if ( broadcastTurnStatus( TurnStatusState::WaitingOrders, missing ) ) {
+            _lastWaitingStatus = std::move( signature );
+        }
+    }
+
+    std::string HostGameSession::playerNameForColor( const PlayerColor color ) const
+    {
+        if ( color == PlayerColor::NONE ) {
+            return {};
+        }
+        if ( color == _localColor ) {
+            return _playerName.empty() ? std::string( "Host" ) : _playerName;
+        }
+        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( !info.spectator && info.color == color ) {
+                return info.name;
+            }
+        }
+        return {};
+    }
+
+    void HostGameSession::setWaitUiCallback( WaitUiCallback callback )
+    {
+        _waitUiCallback = std::move( callback );
+    }
+
     bool HostGameSession::broadcastBattleEvent( const Battle::TraceEvent & event )
     {
         const std::vector<uint8_t> payload = serializeBattleEventPayload( event );
@@ -363,6 +432,7 @@ namespace Network
         for ( const SessionEvent & event : events ) {
             handleSessionEvent( event );
         }
+        updateOrderWaitingStatus();
     }
 
     void HostGameSession::handleSessionEvent( const SessionEvent & event )
@@ -493,8 +563,12 @@ namespace Network
         event.setup = setup;
         broadcastBattleEvent( event );
 
-        if ( _activeResolutionColor == PlayerColor::NONE || _activeResolutionColor == _localColor
-             || !isManualBattleColor( _activeResolutionColor ) ) {
+        if ( _activeResolutionColor == PlayerColor::NONE || !isManualBattleColor( _activeResolutionColor ) ) {
+            return;
+        }
+
+        if ( _activeResolutionColor == _localColor ) {
+            broadcastTurnStatus( TurnStatusState::Battle, { _localColor } );
             return;
         }
 
@@ -517,6 +591,9 @@ namespace Network
         _remoteBattleActive = false;
         _remoteBattleReady = false;
 
+        broadcastTurnStatus( TurnStatusState::Battle, { _activeResolutionColor } );
+
+        const std::string ownerName = playerNameForColor( _activeResolutionColor );
         const std::vector<uint8_t> payload = serializeInteractiveBattleStart( _pendingInteractiveBattleId, battleSeed, setup );
         if ( payload.empty() || !_session.send( ownerPeer, MessageType::BattleInteractiveStart, payload, Channel::Battle, SendMode::ReliableOrdered ) ) {
             _remoteBattleReady = true;
@@ -531,7 +608,12 @@ namespace Network
                 handleSessionEvent( sessionEvent );
             }
 
-            if ( !Game::isHeadlessMode() && !LocalEvent::Get().HandleEvents( false, false ) ) {
+            if ( _waitUiCallback ) {
+                if ( !_waitUiCallback( ownerName ) ) {
+                    break;
+                }
+            }
+            else if ( !Game::isHeadlessMode() && !LocalEvent::Get().HandleEvents( false, false ) ) {
                 break;
             }
 
@@ -544,6 +626,7 @@ namespace Network
 
         _remoteBattleActive = _remoteBattleReady;
         _remoteBattleBatchIndex = 0;
+        broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
     }
 
     bool HostGameSession::consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions )
@@ -580,6 +663,8 @@ namespace Network
         _localOrders.clear();
         _hasLocalOrders = false;
         _remoteOrders.clear();
+        _orderingPhase = true;
+        _lastWaitingStatus.clear();
     }
 
     bool HostGameSession::submitLocalOrders( const TurnOrders & orders )
@@ -589,6 +674,7 @@ namespace Network
         }
         _localOrders = orders;
         _hasLocalOrders = true;
+        updateOrderWaitingStatus();
         return true;
     }
 
@@ -785,6 +871,7 @@ namespace Network
 
         results.clear();
         results.reserve( _humanColors.size() );
+        _orderingPhase = false;
 
         // Authoritative host resolution must not open local battle or decision
         // interfaces for remote players. Preserve the caller's UI settings and
@@ -823,6 +910,8 @@ namespace Network
             if ( orders->color != color ) {
                 return false;
             }
+
+            broadcastTurnStatus( TurnStatusState::Resolving, { color } );
 
             const bool manualBattle = isManualBattleColor( color );
             const bool localInteractiveBattle = ( color == _localColor && !previousHeadless && manualBattle );
@@ -899,6 +988,8 @@ namespace Network
         _worldSynced = false;
         _gameStarted = false;
         _localReady = false;
+        _turnStatus = TurnStatusMessage{};
+        _lastChangedAIHeroId = -1;
     }
 
     bool ClientGameSession::isJoined() const
@@ -957,6 +1048,16 @@ namespace Network
     bool ClientGameSession::isLocalReady() const
     {
         return _localReady;
+    }
+
+    const TurnStatusMessage & ClientGameSession::turnStatus() const
+    {
+        return _turnStatus;
+    }
+
+    int32_t ClientGameSession::lastChangedAIHeroId() const
+    {
+        return _lastChangedAIHeroId;
     }
 
     bool ClientGameSession::setLocalReady( const bool ready )
@@ -1079,8 +1180,25 @@ namespace Network
 
     bool ClientGameSession::applyWorldStatePayload( const std::vector<uint8_t> & payload )
     {
+        std::map<int32_t, int32_t> aiHeroPositions;
+        if ( _activeAITurnColor != PlayerColor::NONE ) {
+            for ( const Heroes * hero : world.GetKingdom( _activeAITurnColor ).GetHeroes() ) {
+                if ( hero != nullptr && hero->isActive() ) {
+                    aiHeroPositions[hero->GetID()] = hero->GetIndex();
+                }
+            }
+        }
+
         if ( !Game::DeserializeWorldState( payload ) ) {
             return false;
+        }
+
+        for ( const auto & [heroId, previousIndex] : aiHeroPositions ) {
+            const Heroes * hero = world.GetHeroes( heroId );
+            if ( hero != nullptr && hero->isActive() && hero->GetIndex() != previousIndex ) {
+                _lastChangedAIHeroId = heroId;
+                break;
+            }
         }
 
         if ( !_spectator && _joined && _localColor == PlayerColor::NONE ) {
@@ -1228,16 +1346,26 @@ namespace Network
                     _pendingInteractiveBattles.push_back( std::move( request ) );
                 }
             }
+            else if ( event.message.type == MessageType::TurnStatus ) {
+                TurnStatusMessage status;
+                if ( deserializeTurnStatus( event.message.payload, status ) ) {
+                    _turnStatus = std::move( status );
+                }
+            }
             else if ( event.message.type == MessageType::AITurnStart ) {
                 if ( event.message.payload.size() == 1 && Color::Count( static_cast<PlayerColorsSet>( event.message.payload.front() ) ) == 1 ) {
                     _activeAITurnColor = static_cast<PlayerColor>( event.message.payload.front() );
+                    _lastChangedAIHeroId = -1;
                 }
             }
             else if ( event.message.type == MessageType::AITurnEnd ) {
                 _activeAITurnColor = PlayerColor::NONE;
+                _lastChangedAIHeroId = -1;
+                _turnStatus = TurnStatusMessage{};
             }
             else if ( event.message.type == MessageType::TurnStart ) {
                 _activeAITurnColor = PlayerColor::NONE;
+                _lastChangedAIHeroId = -1;
                 ++_turnStarts;
             }
             else if ( event.message.type == MessageType::ResolutionResult ) {

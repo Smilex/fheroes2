@@ -917,7 +917,7 @@ bool Game::requestNetworkLiveMove( const TurnOrders & orders )
     }
     if ( Game::isNetworkClient() ) {
         Network::ClientGameSession * session = Game::activeNetworkClientSession();
-        return session != nullptr && session->submitLiveMove( orders );
+        return session != nullptr && session->turnStatus().state != Network::TurnStatusState::Battle && session->submitLiveMove( orders );
     }
     return false;
 }

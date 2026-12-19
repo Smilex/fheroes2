@@ -48,7 +48,7 @@ namespace Network
         , _playerName( std::move( playerName ) )
         , _humanColors( normalizedColors( std::move( humanColors ) ) )
         , _transport( std::move( transport ) )
-        , _session( *_transport, _mapId, _humanColors )
+        , _session( *_transport, _mapId, _humanColors, _playerName )
     {
         if ( _mapId.empty() || _humanColors.empty() ) {
             // A host may open the lobby before selecting a map so clients can

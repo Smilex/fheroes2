@@ -27,7 +27,7 @@
 namespace Network
 {
     constexpr uint32_t protocolMagic = 0x46484E57U; // "FHNW"
-    constexpr uint16_t protocolVersion = 9;
+    constexpr uint16_t protocolVersion = 10;
     constexpr uint32_t maxProtocolPayloadSize = 16U * 1024U * 1024U;
     constexpr size_t maxProtocolStringSize = 256;
 
@@ -53,7 +53,8 @@ namespace Network
         LobbyStart,
         BattleInteractiveStart,
         BattleInteractiveResult,
-        BattleSettings
+        BattleSettings,
+        TurnStatus
     };
 
     constexpr uint32_t maxLobbySlots = 6;
@@ -105,6 +106,21 @@ namespace Network
         std::vector<LobbySlotInfo> slots;
     };
 
+    enum class TurnStatusState : uint8_t
+    {
+        None,
+        WaitingOrders,
+        Resolving,
+        Battle
+    };
+
+    struct TurnStatusMessage
+    {
+        TurnStatusState state{ TurnStatusState::None };
+        std::vector<uint8_t> colors;
+    };
+
+
     std::vector<uint8_t> serializeProtocolMessage( const ProtocolMessage & message );
     bool deserializeProtocolMessage( const std::vector<uint8_t> & data, ProtocolMessage & message );
 
@@ -119,4 +135,6 @@ namespace Network
 
     std::vector<uint8_t> serializeLobbyState( const LobbyStateMessage & message );
     bool deserializeLobbyState( const std::vector<uint8_t> & data, LobbyStateMessage & message );
+    std::vector<uint8_t> serializeTurnStatus( const TurnStatusMessage & message );
+    bool deserializeTurnStatus( const std::vector<uint8_t> & data, TurnStatusMessage & message );
 }

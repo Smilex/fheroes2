@@ -76,6 +76,13 @@ namespace Game
     bool isHeadlessMode();
     void setHeadlessMode( const bool enable );
 
+    // When enabled, local live-move preview animation must not resolve
+    // battles or mutate the world. Used by network clients before the host
+    // sends the authoritative post-battle state.
+    bool isNetworkPreviewMode();
+    void setNetworkPreviewMode( const bool enable );
+    bool isNetworkPreviewBattle();
+
     // Single entry point for applying one player's collected turn orders.
     // In interactive mode it animates movement; in headless mode it executes the
     // same gameplay movement/action calls without display/UI interaction.

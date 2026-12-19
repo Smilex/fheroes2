@@ -69,6 +69,8 @@ namespace
     uint32_t maps_animation_frame = 0;
 
     bool headlessMode = false;
+    bool networkPreviewMode = false;
+    bool networkPreviewBattle = false;
 }
 
 bool Game::isHeadlessMode()
@@ -79,6 +81,22 @@ bool Game::isHeadlessMode()
 void Game::setHeadlessMode( const bool enable )
 {
     headlessMode = enable;
+}
+
+bool Game::isNetworkPreviewMode()
+{
+    return networkPreviewMode;
+}
+
+void Game::setNetworkPreviewMode( const bool enable )
+{
+    networkPreviewMode = enable;
+    networkPreviewBattle = false;
+}
+
+bool Game::isNetworkPreviewBattle()
+{
+    return networkPreviewBattle;
 }
 
 bool Game::isCampaign()
@@ -518,6 +536,11 @@ void Game::PlayPickupSound()
 
 Battle::Result Game::BattleLoader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex )
 {
+    if ( isNetworkPreviewMode() ) {
+        networkPreviewBattle = true;
+        return {};
+    }
+
     Battle::Trace trace;
     const Battle::Result result = Battle::Loader( attackingArmy, defendingArmy, tileIndex, &trace, activeBattleTraceObserver(),
                                                   activeBattleCommandProvider() );

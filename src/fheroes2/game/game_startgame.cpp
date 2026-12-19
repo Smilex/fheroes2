@@ -134,6 +134,137 @@ namespace
         return session.submitInteractiveBattleResult( request.battleId, batches );
     }
 
+    void drawNetworkWaitingOverlay( const std::string & message )
+    {
+        if ( message.empty() ) {
+            return;
+        }
+
+        fheroes2::Display & display = fheroes2::Display::instance();
+        fheroes2::Text text( message, fheroes2::FontType::smallWhite() );
+        text.fitToOneRow( display.width() - 48 );
+
+        const int32_t width = std::min<int32_t>( display.width() - 32, text.width() + 24 );
+        const int32_t height = text.height() + 10;
+        const fheroes2::Rect rect{ ( display.width() - width ) / 2, 16, width, height };
+
+        fheroes2::Fill( display, rect.x, rect.y, rect.width, rect.height, fheroes2::GetColorId( 0x20, 0x10, 0x08 ) );
+        fheroes2::DrawRect( display, rect, 214 );
+        text.draw( rect.x, rect.y + 5, rect.width, display );
+    }
+
+    bool processNetworkWaitTick( Interface::AdventureMap & interface, const std::string & message, std::string & lastRenderedMessage )
+    {
+        LocalEvent & le = LocalEvent::Get();
+        if ( !le.HandleEvents( true, false ) ) {
+            return false;
+        }
+
+        bool shouldRender = ( message != lastRenderedMessage );
+        if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
+            Game::updateAdventureMapAnimationIndex();
+            shouldRender = true;
+        }
+
+        if ( shouldRender ) {
+            interface.redraw( Interface::REDRAW_GAMEAREA );
+            drawNetworkWaitingOverlay( message );
+            fheroes2::Display::instance().render();
+            lastRenderedMessage = message;
+        }
+
+        return true;
+    }
+
+    std::string lobbyColorName( const Network::ClientGameSession & session, const PlayerColor color )
+    {
+        if ( color == PlayerColor::NONE ) {
+            return {};
+        }
+
+        if ( session.hasLobbyState() ) {
+            const Network::LobbyStateMessage & state = session.lobbyState();
+            for ( const Network::LobbySlotInfo & slot : state.slots ) {
+                if ( slot.color == static_cast<uint8_t>( color ) ) {
+                    if ( slot.playerSlot == 0 && !state.hostName.empty() ) {
+                        return state.hostName;
+                    }
+                    if ( !slot.playerName.empty() ) {
+                        return slot.playerName;
+                    }
+                    break;
+                }
+            }
+        }
+
+        return Color::String( color );
+    }
+
+    std::string clientWaitingText( const Network::ClientGameSession & session )
+    {
+        const PlayerColor aiColor = session.activeAITurnColor();
+        if ( aiColor != PlayerColor::NONE ) {
+            return std::string( _( "Waiting for computer: " ) ) + lobbyColorName( session, aiColor ) + "...";
+        }
+
+        const Network::TurnStatusMessage & status = session.turnStatus();
+        switch ( status.state ) {
+        case Network::TurnStatusState::WaitingOrders: {
+            std::string names;
+            for ( const uint8_t rawColor : status.colors ) {
+                const PlayerColor color = static_cast<PlayerColor>( rawColor );
+                if ( !session.isSpectator() && color == session.localColor() ) {
+                    continue;
+                }
+                if ( !names.empty() ) {
+                    names += ", ";
+                }
+                names += lobbyColorName( session, color );
+            }
+            if ( !names.empty() ) {
+                return std::string( _( "Waiting for: " ) ) + names;
+            }
+            break;
+        }
+        case Network::TurnStatusState::Resolving:
+            if ( !status.colors.empty() ) {
+                return std::string( _( "Resolving: " ) ) + lobbyColorName( session, static_cast<PlayerColor>( status.colors.front() ) );
+            }
+            break;
+        case Network::TurnStatusState::Battle:
+            if ( !status.colors.empty() ) {
+                return std::string( _( "Waiting for " ) ) + lobbyColorName( session, static_cast<PlayerColor>( status.colors.front() ) )
+                       + _( " to finish battle..." );
+            }
+            break;
+        default:
+            break;
+        }
+
+        return _( "Waiting for host..." );
+    }
+
+    std::string hostWaitingOrdersText( const Network::HostGameSession & session )
+    {
+        const std::vector<PlayerColor> missing = session.missingOrderColors();
+        std::string names;
+        for ( const PlayerColor color : missing ) {
+            std::string name = session.playerNameForColor( color );
+            if ( name.empty() ) {
+                name = Color::String( color );
+            }
+            if ( !names.empty() ) {
+                names += ", ";
+            }
+            names += name;
+        }
+
+        if ( names.empty() ) {
+            return _( "Resolving turn..." );
+        }
+        return std::string( _( "Waiting for: " ) ) + names;
+    }
+
     bool SortPlayers( const Player * player1, const Player * player2 )
     {
         return ( player1->isControlHuman() && !player2->isControlHuman() )
@@ -949,6 +1080,14 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
         = ( conf.IsGameType( Game::TYPE_NETWORK ) && Game::isNetworkHost() ) ? Game::activeNetworkHostSession() : nullptr;
     const bool isNetworkHost = ( networkHostSession != nullptr );
 
+    std::string lastHostWaitText;
+    if ( isNetworkHost ) {
+        networkHostSession->setWaitUiCallback( [this, &lastHostWaitText]( const std::string & playerName ) -> bool {
+            const std::string message = std::string( _( "Waiting for " ) ) + playerName + _( " to finish battle..." );
+            return processNetworkWaitTick( *this, message, lastHostWaitText );
+        } );
+    }
+
     const bool isAutoPlaytest{ conf.IsGameType( Game::TYPE_AUTO_PLAYTEST ) };
     const bool isAutoPlaytestAnimationEnabled{ fheroes2::AutoPlaytest::instance().isAnimationEnabled() };
     const bool isSimultaneousGame = ( isSimultaneousTurnMode( conf ) || isNetworkHost ) && !isAutoPlaytest;
@@ -1086,7 +1225,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 const Network::HostGameSession::LiveMoveAnimator networkAnimator = [this, networkHostSession]( const PlayerColor color, const PlayerOrder & order ) {
                     animateNetworkLiveMove( color, order, networkHostSession->localColor() );
                 };
-                LocalEvent & networkEvent = LocalEvent::Get();
+                std::string lastHostWaitOrdersText;
                 while ( !networkHostSession->allOrdersReady() ) {
                     networkHostSession->process();
                     if ( networkHostSession->processPendingLiveMove( networkAnimator ) ) {
@@ -1099,12 +1238,15 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                         _gameArea.SetUpdateCursor();
                         redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
                         fheroes2::Display::instance().render();
+                        lastHostWaitOrdersText.clear();
                     }
                     if ( !networkHostSession->allPlayersJoined() ) {
                         res = fheroes2::GameMode::MAIN_MENU;
                         break;
                     }
-                    if ( !networkEvent.HandleEvents() ) {
+
+                    const std::string waitText = hostWaitingOrdersText( *networkHostSession );
+                    if ( !processNetworkWaitTick( *this, waitText, lastHostWaitOrdersText ) ) {
                         if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                             res = fheroes2::GameMode::QUIT_GAME;
                             break;
@@ -1121,6 +1263,11 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     _radar.SetHide( false );
                     _statusPanel.Reset();
                     _gameArea.SetUpdateCursor();
+                    redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                    fheroes2::Display::instance().render();
+                }
+
+                if ( res == fheroes2::GameMode::END_TURN ) {
                     redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
                     fheroes2::Display::instance().render();
                 }
@@ -1493,8 +1640,10 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     const PlayerColor previousColor = conf.CurrentColor();
     const bool previousHeadless = Game::isHeadlessMode();
     const bool previousAutoResolve = conf.BattleAutoResolve();
+    const bool previousPreviewMode = Game::isNetworkPreviewMode();
 
     const bool hostLocalManualBattle = Game::isNetworkHost() && color == viewerColor && !previousAutoResolve;
+    Game::setNetworkPreviewMode( !Game::isNetworkHost() );
 
     conf.SetCurrentColor( color );
     if ( !hostLocalManualBattle ) {
@@ -1510,8 +1659,17 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     // adventure map animation loop; headless mode only suppresses dialogs.
     const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, true );
 
+    const bool previewBattleTriggered = Game::isNetworkPreviewBattle();
+    if ( previewBattleTriggered ) {
+        if ( Heroes * previewHero = world.GetHeroes( order.heroId ); previewHero != nullptr ) {
+            previewHero->SetMove( false );
+            previewHero->GetPath().Reset();
+        }
+    }
+
     conf.setBattleAutoResolve( previousAutoResolve );
     Game::setHeadlessMode( previousHeadless );
+    Game::setNetworkPreviewMode( previousPreviewMode );
     conf.SetCurrentColor( previousColor );
 
     return mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( order.heroId );
@@ -1539,6 +1697,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
     validateFadeInAndRender();
 
     uint32_t processedTurnStarts = 0;
+    std::string lastClientWaitText;
     while ( true ) {
         while ( session->turnStarts() <= processedTurnStarts ) {
             const uint32_t updatesBefore = session->worldStateUpdates();
@@ -1565,14 +1724,28 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                 }
                 reset();
                 ResetFocus( isSpectator ? GameFocus::UNSEL : GameFocus::HEROES, false );
+
+                const int32_t aiHeroId = session->lastChangedAIHeroId();
+                if ( aiHeroId >= 0 ) {
+                    const Heroes * aiHero = world.GetHeroes( aiHeroId );
+                    if ( aiHero != nullptr && aiHero->isActive() ) {
+                        const PlayerColorsSet viewerColors = isSpectator ? 0 : Players::GetPlayerFriends( session->localColor() );
+                        if ( isSpectator || Maps::isTileVisibleForColors( aiHero->GetIndex(), viewerColors ) ) {
+                            _gameArea.SetCenter( aiHero->GetCenter() );
+                        }
+                    }
+                }
+
                 _radar.SetHide( false );
                 _statusPanel.Reset();
                 _gameArea.SetUpdateCursor();
                 redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
                 validateFadeInAndRender();
+                lastClientWaitText.clear();
             }
-            LocalEvent & le = LocalEvent::Get();
-            if ( !le.HandleEvents() ) {
+
+            const std::string waitText = clientWaitingText( *session );
+            if ( !processNetworkWaitTick( *this, waitText, lastClientWaitText ) ) {
                 if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                     return fheroes2::GameMode::QUIT_GAME;
                 }
@@ -1719,6 +1892,8 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
 
     const std::vector<Game::DelayType> delayTypes = { Game::DelayType::CURRENT_HERO_DELAY, Game::DelayType::MAPS_DELAY };
 
+    std::string lastNetworkWaitOverlay;
+
     LocalEvent & le = LocalEvent::Get();
     Cursor & cursor = Cursor::Get();
 
@@ -1788,6 +1963,24 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 }
                 networkSession->applyDeferredWorldStates();
                 processClientInteractiveBattle( *networkSession );
+                if ( networkSession->turnStatus().state == Network::TurnStatusState::Battle ) {
+                    const std::string waitText = clientWaitingText( *networkSession );
+                    bool shouldRender = ( waitText != lastNetworkWaitOverlay );
+                    if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
+                        Game::updateAdventureMapAnimationIndex();
+                        shouldRender = true;
+                    }
+                    if ( shouldRender ) {
+                        redraw( REDRAW_GAMEAREA );
+                        drawNetworkWaitingOverlay( waitText );
+                        fheroes2::Display::instance().render();
+                        lastNetworkWaitOverlay = waitText;
+                    }
+                    continue;
+                }
+                if ( !lastNetworkWaitOverlay.empty() ) {
+                    lastNetworkWaitOverlay.clear();
+                }
                 if ( animateUpdate || networkSession->worldStateUpdates() != updatesBefore ) {
                     // The host applied an authoritative update (a cheat or live
                     // movement) while this client was collecting orders. Rebuild

@@ -441,6 +441,10 @@ namespace
             Army army( tile );
 
             const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
+            if ( Game::isNetworkPreviewBattle() ) {
+                hero.SetAttackedMonsterTileIndex( -1 );
+                return;
+            }
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
             I.renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -562,6 +566,9 @@ namespace
             castle->ActionPreBattle();
 
             const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dstIndex );
+            if ( Game::isNetworkPreviewBattle() ) {
+                return;
+            }
 
             castle->ActionAfterBattle( res.isAttackerWin() );
 
@@ -639,6 +646,9 @@ namespace
         DEBUG_LOG( DBG_GAME, DBG_INFO, hero.GetName() << " attacks " << otherHero->GetName() )
 
         const Battle::Result res = Game::BattleLoader( hero.GetArmy(), otherHero->GetArmy(), dstIndex );
+        if ( Game::isNetworkPreviewBattle() ) {
+            return;
+        }
 
         // Hero' spell points and army could have changed. Update heroes icons and status area.
         Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -1182,6 +1192,9 @@ namespace
                 Army army( tile );
 
                 const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
+                if ( Game::isNetworkPreviewBattle() ) {
+                    return;
+                }
 
                 // Hero' spell points and army could have changed. Update heroes icons and status area.
                 Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -1402,6 +1415,9 @@ namespace
             Army army( tile );
 
             const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
+            if ( Game::isNetworkPreviewBattle() ) {
+                return;
+            }
 
             // Hero' spell points could have changed. Update heroes icons.
             Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS );
@@ -1743,6 +1759,9 @@ namespace
 
             if ( battle ) {
                 const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
+                if ( Game::isNetworkPreviewBattle() ) {
+                    return;
+                }
 
                 // Hero' spell points and army could have changed. Update heroes icons and status area.
                 Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -2153,6 +2172,9 @@ namespace
                 Army army( tile );
 
                 const Battle::Result result = Game::BattleLoader( hero.GetArmy(), army, dstIndex );
+                if ( Game::isNetworkPreviewBattle() ) {
+                    return;
+                }
 
                 // Hero' spell points and army could have changed. Update heroes icons and status area.
                 Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -2206,6 +2228,9 @@ namespace
             Army army( tile );
 
             const Battle::Result result = Game::BattleLoader( hero.GetArmy(), army, dstIndex );
+            if ( Game::isNetworkPreviewBattle() ) {
+                return;
+            }
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
             Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -2490,6 +2515,9 @@ namespace
             Army army( tile );
 
             const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
+            if ( Game::isNetworkPreviewBattle() ) {
+                return;
+            }
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
             Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
@@ -3203,6 +3231,9 @@ namespace
                     Army army( tile );
 
                     const Battle::Result res = Game::BattleLoader( hero.GetArmy(), army, dst_index );
+                    if ( Game::isNetworkPreviewBattle() ) {
+                        return;
+                    }
 
                     // Hero' spell points and army could have changed. Update heroes icons and status area.
                     Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );

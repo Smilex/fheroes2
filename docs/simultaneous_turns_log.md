@@ -1526,3 +1526,49 @@ no source edits before Step 0 map; no commits on master.
   signal without requiring a client OK click.
 - Verification: default Make build 70 passed, 0 failed; GNS-enabled CMake build
   72 passed, 0 failed.
+
+
+## Waiting UI, animated waits, visible AI movement and battle barriers
+
+- Network waiting status and active overworld animation:
+  - Protocol version 10 adds `TurnStatus` messages carrying the state
+    (`WaitingOrders`, `Resolving`, `Battle`) and affected player colors. The
+    host updates and broadcasts the missing-order set whenever it changes and
+    broadcasts resolving/battle ownership during resolution.
+  - Host and client waiting loops now animate the adventure map and render a
+    top-center waiting banner naming who is being waited on (`Waiting for:
+    Alice`, `Waiting for computer: Red`, `Waiting for Alice to finish
+    battle...`, `Resolving: ...`). Waiting no longer freezes map animation.
+  - Host waiting for remote battle now uses the same render/event-pump loop,
+    so the host window stays responsive and visibly reports who is fighting
+    instead of appearing frozen.
+- Visible AI bot movement:
+  - AI hero movement now notifies the host stream on each tile step (throttled
+    by the existing network update cadence), so clients receive incremental
+    world snapshots instead of one teleport per AI hero move.
+  - Clients detect which AI hero changed position in each snapshot; if that
+    hero is visible in the viewer's fog (or for spectators), the game area
+    centers on it so remote players can watch visible bots move.
+- Battle/overworld policy:
+  - Adopted a VCMI-style barrier: while any battle is in progress, overworld
+    movement pauses. Clients in order collection pause input and show the
+    waiting banner during `Battle`, new live-move requests are rejected while
+    the battle barrier is active, and the host processes live moves serially
+    across the battle.
+  - Client-side live-move preview animation no longer resolves battles. Added
+    a network preview mode which makes `Game::BattleLoader` report an
+    encountered battle without running it, and human hero action battle sites
+    abort the preview before modifying the hero/monster/object. This prevents
+    the attacked NPC (or hero/battle result) from disappearing on the
+    overworld preview before the authoritative battle finishes.
+- Added/extended headless tests:
+  - `state.network.turn_status`: verifies host missing-order status updates,
+    per-client waiting colors, and resolving status delivery.
+  - `state.network.ai_turn_stream`: verifies client detection of a changed AI
+    hero position from streamed world snapshots.
+  - `state.network.game_messages`: verifies `TurnStatus` payload round-trip
+    and malformed guards.
+  - Preview battle guard verifies `Game::BattleLoader` under preview mode
+    reports the encounter without mutating armies.
+- Verification: default Make build 71 passed, 0 failed; GNS-enabled CMake build
+  73 passed, 0 failed.

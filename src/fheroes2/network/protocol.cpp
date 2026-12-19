@@ -93,7 +93,7 @@ namespace Network
 
         bool isValidMessageType( const uint8_t type )
         {
-            return type <= static_cast<uint8_t>( MessageType::BattleSettings );
+            return type <= static_cast<uint8_t>( MessageType::TurnStatus );
         }
 
         bool isValidLobbyColor( const uint8_t color )
@@ -343,6 +343,61 @@ namespace Network
 
         if ( offset != data.size() ) {
             return false;
+        }
+
+        message = std::move( decoded );
+        return true;
+    }
+
+    std::vector<uint8_t> serializeTurnStatus( const TurnStatusMessage & message )
+    {
+        if ( static_cast<uint8_t>( message.state ) > static_cast<uint8_t>( TurnStatusState::Battle )
+             || message.colors.size() > maxLobbySlots ) {
+            return {};
+        }
+
+        std::vector<uint8_t> out;
+        out.reserve( 3 + message.colors.size() );
+        out.push_back( 1 );
+        out.push_back( static_cast<uint8_t>( message.state ) );
+        out.push_back( static_cast<uint8_t>( message.colors.size() ) );
+        for ( size_t i = 0; i < message.colors.size(); ++i ) {
+            const uint8_t color = message.colors[i];
+            if ( !isValidLobbyColor( color ) ) {
+                return {};
+            }
+            for ( size_t j = 0; j < i; ++j ) {
+                if ( message.colors[j] == color ) {
+                    return {};
+                }
+            }
+            out.push_back( color );
+        }
+
+        return out;
+    }
+
+    bool deserializeTurnStatus( const std::vector<uint8_t> & data, TurnStatusMessage & message )
+    {
+        if ( data.size() < 3 || data[0] != 1 ) {
+            return false;
+        }
+
+        const uint8_t state = data[1];
+        const uint8_t count = data[2];
+        if ( state > static_cast<uint8_t>( TurnStatusState::Battle ) || count > maxLobbySlots || data.size() != static_cast<size_t>( 3 + count ) ) {
+            return false;
+        }
+
+        TurnStatusMessage decoded;
+        decoded.state = static_cast<TurnStatusState>( state );
+        decoded.colors.reserve( count );
+        for ( uint8_t i = 0; i < count; ++i ) {
+            const uint8_t color = data[3 + i];
+            if ( !isValidLobbyColor( color ) || std::find( decoded.colors.begin(), decoded.colors.end(), color ) != decoded.colors.end() ) {
+                return false;
+            }
+            decoded.colors.push_back( color );
         }
 
         message = std::move( decoded );
