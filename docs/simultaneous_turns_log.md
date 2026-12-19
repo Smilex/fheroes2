@@ -1934,3 +1934,17 @@ no source edits before Step 0 map; no commits on master.
     and update both heroes after being applied.
 - Verification: default Make build 89 passed, 0 failed; GNS-enabled CMake build
   91 passed, 0 failed.
+
+## Graceful GNS host shutdown delivery
+
+- `GnsTransport::shutdown()` now flushes queued reliable data and closes
+  connections with GameNetworkingSockets lingering enabled before tearing down
+  the listen socket, poll group and GNS library.
+- Shutdown actively runs GNS callbacks and waits (bounded) for pending reliable
+  and unacknowledged data to drain, ensuring `HostShutdown` notifications reach
+  connected clients on real network transports.
+- Added GNS-only test:
+  - `state.network.gns_host_shutdown_message`: verifies a connected client
+    receives `HostShutdown` while the host shuts down its GNS transport.
+- Verification: default Make build 89 passed, 0 failed; GNS-enabled CMake build
+  92 passed, 0 failed.

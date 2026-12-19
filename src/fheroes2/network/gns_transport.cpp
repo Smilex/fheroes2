@@ -23,11 +23,13 @@
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -252,15 +254,43 @@ namespace Network
                 }
             }
 
-            if ( _listenSocket != k_HSteamListenSocket_Invalid ) {
-                _interface->CloseListenSocket( _listenSocket );
-                _listenSocket = k_HSteamListenSocket_Invalid;
-            }
-
             std::sort( connections.begin(), connections.end() );
             connections.erase( std::unique( connections.begin(), connections.end() ), connections.end() );
             for ( const HSteamNetConnection connection : connections ) {
-                _interface->CloseConnection( connection, 0, "shutdown", false );
+                // Force already queued reliable messages (such as the host
+                // shutdown notification) onto the wire before starting the
+                // lingering close handshake.
+                _interface->FlushMessagesOnConnection( connection );
+                _interface->CloseConnection( connection, 0, "shutdown", true );
+            }
+
+            // CloseConnection with linger only transitions to FinWait once
+            // queued reliable data has been flushed. Keep running GNS callbacks
+            // and allow the final messages to be acknowledged before tearing
+            // down the poll group and releasing the library.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( 2000 );
+            while ( !connections.empty() && std::chrono::steady_clock::now() < deadline ) {
+                _interface->RunCallbacks();
+
+                bool hasPendingData = false;
+                for ( const HSteamNetConnection connection : connections ) {
+                    SteamNetConnectionRealTimeStatus_t status{};
+                    const EResult result = _interface->GetConnectionRealTimeStatus( connection, &status, 0, nullptr );
+                    if ( result == k_EResultOK && ( status.m_cbPendingReliable > 0 || status.m_cbSentUnackedReliable > 0 ) ) {
+                        hasPendingData = true;
+                        break;
+                    }
+                }
+                if ( !hasPendingData ) {
+                    break;
+                }
+
+                std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
+            }
+
+            if ( _listenSocket != k_HSteamListenSocket_Invalid ) {
+                _interface->CloseListenSocket( _listenSocket );
+                _listenSocket = k_HSteamListenSocket_Invalid;
             }
 
             if ( _pollGroup != k_HSteamNetPollGroup_Invalid ) {

@@ -3803,6 +3803,61 @@ return false;
         host.shutdown();
         return clientBattleEvents.front().type == Battle::TraceEventType::Setup && clientBattleEvents.front().battleSeed != 0;
     }
+    bool testNetworkGnsHostShutdownMessage( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        auto hostTransport = Network::createGameNetworkingSocketsTransport();
+        auto clientTransport = Network::createGameNetworkingSocketsTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        auto host = std::make_unique<Network::HostGameSession>( *hostTransport, "gns-shutdown-map", humanColors, "GnsHost" );
+        Network::ClientGameSession client( *clientTransport, "gns-shutdown-map", "GnsClient", humanColors );
+
+        const Network::Endpoint endpoint{ "127.0.0.1", 24569 };
+        if ( !host->start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+
+        for ( int i = 0; i < 400 && ( !host->allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host->process();
+            client.process();
+            if ( !host->allPlayersJoined() || !client.isJoined() ) {
+                std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+            }
+        }
+        if ( !host->allPlayersJoined() || !client.isJoined() ) {
+            host->shutdown();
+            client.shutdown();
+            return false;
+        }
+
+        bool shutdownSeen = false;
+        std::thread clientPump( [&client, &shutdownSeen]() {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 5 );
+            while ( !shutdownSeen && std::chrono::steady_clock::now() < deadline ) {
+                client.process();
+                if ( client.isHostShutdown() ) {
+                    shutdownSeen = true;
+                    break;
+                }
+                std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
+            }
+        } );
+
+        host->shutdown();
+        clientPump.join();
+        host.reset();
+
+        const bool delivered = shutdownSeen && client.isHostShutdown() && !client.isJoined();
+        client.shutdown();
+        return delivered;
+    }
 #endif
 
     bool parseNetworkCli( std::initializer_list<const char *> args, Game::NetworkLaunchOptions & options )
@@ -8578,6 +8633,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },
         { "state.network.gns_game_flow", [&mapPath]() { return testNetworkGnsGameFlow( mapPath ); } },
+        { "state.network.gns_host_shutdown_message", [&mapPath]() { return testNetworkGnsHostShutdownMessage( mapPath ); } },
 #endif
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
