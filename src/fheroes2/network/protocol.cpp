@@ -93,7 +93,7 @@ namespace Network
 
         bool isValidMessageType( const uint8_t type )
         {
-            return type <= static_cast<uint8_t>( MessageType::TurnStatus );
+            return type <= static_cast<uint8_t>( MessageType::BattleRelayedEvent );
         }
 
         bool isValidLobbyColor( const uint8_t color )
@@ -401,6 +401,38 @@ namespace Network
         }
 
         message = std::move( decoded );
+        return true;
+    }
+
+    namespace
+    {
+        bool isValidBattleColorValue( const uint8_t color )
+        {
+            return color == static_cast<uint8_t>( PlayerColor::NONE ) || isValidLobbyColor( color )
+                   || color == static_cast<uint8_t>( PlayerColor::UNUSED );
+        }
+    }
+
+    std::vector<uint8_t> serializeBattleView( const BattleViewMessage & message )
+    {
+        if ( !isValidBattleColorValue( message.attackerColor ) || !isValidBattleColorValue( message.defenderColor ) ) {
+            return {};
+        }
+
+        return { 1, message.attackerColor, message.defenderColor, static_cast<uint8_t>( message.interactive ? 1 : 0 ) };
+    }
+
+    bool deserializeBattleView( const std::vector<uint8_t> & data, BattleViewMessage & message )
+    {
+        if ( data.size() != 4 || data[0] != 1 || data[3] > 1 || !isValidBattleColorValue( data[1] ) || !isValidBattleColorValue( data[2] ) ) {
+            return false;
+        }
+
+        BattleViewMessage decoded;
+        decoded.attackerColor = data[1];
+        decoded.defenderColor = data[2];
+        decoded.interactive = ( data[3] != 0 );
+        message = decoded;
         return true;
     }
 }

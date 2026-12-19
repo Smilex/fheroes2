@@ -27,7 +27,7 @@
 namespace Network
 {
     constexpr uint32_t protocolMagic = 0x46484E57U; // "FHNW"
-    constexpr uint16_t protocolVersion = 10;
+    constexpr uint16_t protocolVersion = 11;
     constexpr uint32_t maxProtocolPayloadSize = 16U * 1024U * 1024U;
     constexpr size_t maxProtocolStringSize = 256;
 
@@ -54,7 +54,9 @@ namespace Network
         BattleInteractiveStart,
         BattleInteractiveResult,
         BattleSettings,
-        TurnStatus
+        TurnStatus,
+        BattleView,
+        BattleRelayedEvent
     };
 
     constexpr uint32_t maxLobbySlots = 6;
@@ -120,6 +122,13 @@ namespace Network
         std::vector<uint8_t> colors;
     };
 
+    struct BattleViewMessage
+    {
+        uint8_t attackerColor{ 0 };
+        uint8_t defenderColor{ 0 };
+        bool interactive{ false };
+    };
+
 
     std::vector<uint8_t> serializeProtocolMessage( const ProtocolMessage & message );
     bool deserializeProtocolMessage( const std::vector<uint8_t> & data, ProtocolMessage & message );
@@ -137,4 +146,6 @@ namespace Network
     bool deserializeLobbyState( const std::vector<uint8_t> & data, LobbyStateMessage & message );
     std::vector<uint8_t> serializeTurnStatus( const TurnStatusMessage & message );
     bool deserializeTurnStatus( const std::vector<uint8_t> & data, TurnStatusMessage & message );
+    std::vector<uint8_t> serializeBattleView( const BattleViewMessage & message );
+    bool deserializeBattleView( const std::vector<uint8_t> & data, BattleViewMessage & message );
 }

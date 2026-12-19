@@ -1586,3 +1586,40 @@ no source edits before Step 0 map; no commits on master.
 - Added/verified waiting status and battle-block flow via the headless test
   suite. Default Make build 71 passed, 0 failed; GNS-enabled CMake build 73
   passed, 0 failed.
+
+
+## Allied battle viewing
+
+- Added `BattleView` and `BattleRelayedEvent` protocol messages (protocol
+  version 11):
+  - Host announces each battle with attacker/defender colors and whether it is
+    an interactive manual battle.
+  - For remote manual battles, the owning client relays each played battle
+    command/result event back to the host while the battle is happening; the
+    host forwards those events to other clients instead of replacing them with
+    a second authoritative event stream.
+  - `Battle::Setup` now records attacker/defender colors (battle trace/event
+    format version 2).
+- Allied players and spectators now watch interactive battles through the
+  battle interface:
+  - Eligible humans are those allied to either participant (and not a
+    participant themselves); spectators can watch interactive battles too.
+  - The ally battle stream plays Setup/Entry/Result events incrementally and
+    pauses normal overworld input/redraw while the battle playback UI is
+    active; when the result arrives the battle UI closes and the authoritative
+    map state is redrawn.
+  - Hosts allied to a remote player's battle also watch that battle live using
+    a temporary spectator arena while waiting for the owning client's command
+    batches, then release it before creating the authoritative arena.
+- Headless fixes needed for ally tests:
+  - Guarded monster-action overworld UI redraws and object fade animations in
+    headless mode, and removed an unnecessary interface lookup from
+    `ActionToMonster` when headless.
+- Added/extended tests:
+  - `state.network.ally_battle_viewer`: an allied remote player receives
+    `BattleView` + battle stream events, enters the ally playback path, and
+    closes with a completed result after a host battle.
+  - `state.network.game_messages`: `BattleView` and relayed battle event
+    payload round-trips and malformed guards.
+- Verification: default Make build 72 passed, 0 failed; GNS-enabled CMake build
+  74 passed, 0 failed.

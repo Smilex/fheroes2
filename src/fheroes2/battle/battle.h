@@ -90,7 +90,7 @@ namespace Battle
         Result result;
     };
 
-    constexpr uint8_t battleTraceEventFormatVersion = 1;
+    constexpr uint8_t battleTraceEventFormatVersion = 2;
     constexpr uint32_t battleTraceEventMaxPayloadSize = 16U * 1024U * 1024U;
 
     std::vector<uint8_t> serializeTraceEvent( const TraceEvent & event );
@@ -130,7 +130,8 @@ namespace Battle
     // Runs a battle interactively from a setup snapshot. Used by a network
     // client to play its own manual battle while recording command batches for
     // deterministic replay on the authoritative host.
-    Result RunInteractiveSnapshot( const Trace & setupTrace, std::vector<CommandBatch> & batches, PlayerColor ownerColor );
+    Result RunInteractiveSnapshot( const Trace & setupTrace, std::vector<CommandBatch> & batches, PlayerColor ownerColor,
+                                   const TraceObserver * observer = nullptr );
 
     // Incremental battle playback session for live spectators. Start with a
     // setup snapshot (and optional past entries for late join), then feed each

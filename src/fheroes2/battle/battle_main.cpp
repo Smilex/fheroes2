@@ -392,6 +392,8 @@ namespace
 
         setup.attackerCommander = getCommanderKind( attackingCommander );
         setup.defenderCommander = getCommanderKind( defendingCommander );
+        setup.attackerColor = attackingArmy.GetColor();
+        setup.defenderColor = defendingArmy.GetColor();
         setup.attackerArmy = serializeBattleObject( attackingArmy );
         setup.defenderArmy = serializeBattleObject( defendingArmy );
 
@@ -706,7 +708,8 @@ Battle::Result Battle::Replay( const Trace & trace, const bool showInterface )
     return result;
 }
 
-Battle::Result Battle::RunInteractiveSnapshot( const Trace & setupTrace, std::vector<CommandBatch> & batches, const PlayerColor ownerColor )
+Battle::Result Battle::RunInteractiveSnapshot( const Trace & setupTrace, std::vector<CommandBatch> & batches, const PlayerColor ownerColor,
+                                               const TraceObserver * observer )
 {
     Result result;
 
@@ -722,14 +725,20 @@ Battle::Result Battle::RunInteractiveSnapshot( const Trace & setupTrace, std::ve
         arena.enableAutoCombatExcept( ownerColor );
     }
 
-    CommandBatchObserver observer = [&batches]( const CommandBatch & batch ) { batches.push_back( batch ); };
-    arena.setCommandBatchObserver( &observer );
+    CommandBatchObserver batchObserver = [&batches]( const CommandBatch & batch ) { batches.push_back( batch ); };
+    arena.setCommandBatchObserver( &batchObserver );
+    if ( observer != nullptr ) {
+        arena.setTraceObserver( observer );
+    }
 
     while ( arena.BattleValid() ) {
         arena.Turns();
     }
 
     result = arena.GetResult();
+    if ( observer != nullptr && observer->onResult ) {
+        observer->onResult( result );
+    }
     if ( showInterface ) {
         arena.FadeArena( false );
         arena.DialogBattleSummary( result, {}, false );

@@ -119,7 +119,23 @@ namespace
             Battle::Trace setupTrace;
             setupTrace.battleSeed = request.battleSeed;
             setupTrace.setup = request.setup;
-            Battle::RunInteractiveSnapshot( setupTrace, batches, request.ownerColor );
+
+            Battle::TraceObserver relayObserver;
+            relayObserver.onEntry = [&session, &request]( const Battle::TraceEntry & entry ) {
+                Battle::TraceEvent event;
+                event.type = Battle::TraceEventType::Entry;
+                event.battleSeed = request.battleSeed;
+                event.entry = entry;
+                session.submitInteractiveBattleEvent( request.battleId, event );
+            };
+            relayObserver.onResult = [&session, &request]( const Battle::Result & result ) {
+                Battle::TraceEvent event;
+                event.type = Battle::TraceEventType::Result;
+                event.battleSeed = request.battleSeed;
+                event.result = result;
+                session.submitInteractiveBattleEvent( request.battleId, event );
+            };
+            Battle::RunInteractiveSnapshot( setupTrace, batches, request.ownerColor, &relayObserver );
 
             Game::setHeadlessMode( previousHeadless );
             conf.setBattleAutoResolve( previousAutoResolve );
@@ -1082,7 +1098,11 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 
     std::string lastHostWaitText;
     if ( isNetworkHost ) {
-        networkHostSession->setWaitUiCallback( [this, &lastHostWaitText]( const std::string & playerName ) -> bool {
+        networkHostSession->setHostUiEnabled( !Game::isHeadlessMode() );
+        networkHostSession->setWaitUiCallback( [this, &lastHostWaitText, networkHostSession]( const std::string & playerName ) -> bool {
+            if ( networkHostSession->isHostWatchingBattle() ) {
+                return LocalEvent::Get().HandleEvents( false, false );
+            }
             const std::string message = std::string( _( "Waiting for " ) ) + playerName + _( " to finish battle..." );
             return processNetworkWaitTick( *this, message, lastHostWaitText );
         } );
@@ -1706,6 +1726,16 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             if ( !session->isJoined() ) {
                 return fheroes2::GameMode::MAIN_MENU;
             }
+            const bool allyBattleClosed = session->closeFinishedAllyBattle();
+            if ( session->isWatchingAllyBattle() ) {
+                LocalEvent & le = LocalEvent::Get();
+                if ( !le.HandleEvents() ) {
+                    if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
+                        return fheroes2::GameMode::QUIT_GAME;
+                    }
+                }
+                continue;
+            }
             bool animatedUpdate = false;
             TurnOrders liveMove;
             const PlayerColor viewerColor = isSpectator ? PlayerColor::NONE : session->localColor();
@@ -1717,7 +1747,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             }
             session->applyDeferredWorldStates();
             processClientInteractiveBattle( *session );
-            if ( animatedUpdate || session->worldStateUpdates() != updatesBefore || session->activeAITurnColor() != aiTurnBefore ) {
+            if ( allyBattleClosed || animatedUpdate || session->worldStateUpdates() != updatesBefore || session->activeAITurnColor() != aiTurnBefore ) {
                 Settings::Get().SetCurrentColor( isSpectator ? PlayerColor::NONE : session->localColor() );
                 if ( !isSpectator ) {
                     Interface::GameArea::updateMapFogDirections();
@@ -1963,6 +1993,10 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 }
                 networkSession->applyDeferredWorldStates();
                 processClientInteractiveBattle( *networkSession );
+                const bool allyBattleClosed = networkSession->closeFinishedAllyBattle();
+                if ( networkSession->isWatchingAllyBattle() ) {
+                    continue;
+                }
                 if ( networkSession->turnStatus().state == Network::TurnStatusState::Battle ) {
                     const std::string waitText = clientWaitingText( *networkSession );
                     bool shouldRender = ( waitText != lastNetworkWaitOverlay );
@@ -1981,7 +2015,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 if ( !lastNetworkWaitOverlay.empty() ) {
                     lastNetworkWaitOverlay.clear();
                 }
-                if ( animateUpdate || networkSession->worldStateUpdates() != updatesBefore ) {
+                if ( allyBattleClosed || animateUpdate || networkSession->worldStateUpdates() != updatesBefore ) {
                     // The host applied an authoritative update (a cheat or live
                     // movement) while this client was collecting orders. Rebuild
                     // the local view state.

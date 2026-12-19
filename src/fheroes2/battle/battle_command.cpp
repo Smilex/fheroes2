@@ -160,24 +160,30 @@ namespace
 {
     void writeSetup( OStreamBase & stream, const Battle::Setup & setup )
     {
-        stream << setup.tileIndex << setup.attackerCommander << setup.defenderCommander << setup.attackerArmy << setup.defenderArmy << setup.attackerHero
-               << setup.defenderHero << setup.castle;
+        stream << setup.tileIndex << setup.attackerCommander << setup.defenderCommander << setup.attackerColor << setup.defenderColor << setup.attackerArmy
+               << setup.defenderArmy << setup.attackerHero << setup.defenderHero << setup.castle;
     }
 
     bool readSetup( IStreamBase & stream, Battle::Setup & setup )
     {
         uint8_t attackerCommander = 0;
         uint8_t defenderCommander = 0;
-        stream >> setup.tileIndex >> attackerCommander >> defenderCommander >> setup.attackerArmy >> setup.defenderArmy >> setup.attackerHero >> setup.defenderHero
-            >> setup.castle;
+        uint8_t attackerColor = 0;
+        uint8_t defenderColor = 0;
+        stream >> setup.tileIndex >> attackerCommander >> defenderCommander >> attackerColor >> defenderColor >> setup.attackerArmy >> setup.defenderArmy
+            >> setup.attackerHero >> setup.defenderHero >> setup.castle;
 
         if ( stream.fail() || attackerCommander > static_cast<uint8_t>( Battle::CommanderKind::Captain )
-             || defenderCommander > static_cast<uint8_t>( Battle::CommanderKind::Captain ) || setup.tileIndex < 0 ) {
+             || defenderCommander > static_cast<uint8_t>( Battle::CommanderKind::Captain )
+             || attackerColor > static_cast<uint8_t>( PlayerColor::UNUSED ) || defenderColor > static_cast<uint8_t>( PlayerColor::UNUSED )
+             || setup.tileIndex < 0 ) {
             return false;
         }
 
         setup.attackerCommander = static_cast<Battle::CommanderKind>( attackerCommander );
         setup.defenderCommander = static_cast<Battle::CommanderKind>( defenderCommander );
+        setup.attackerColor = static_cast<PlayerColor>( attackerColor );
+        setup.defenderColor = static_cast<PlayerColor>( defenderColor );
         return true;
     }
 

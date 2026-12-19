@@ -106,6 +106,9 @@ namespace Network
 
         _battleObserver.onSetup = [this]( const uint64_t seed, const Battle::Setup & setup ) { handleBattleSetup( seed, setup ); };
         _battleObserver.onEntry = [this]( const Battle::TraceEntry & entry ) {
+            if ( _suppressBattleEventBroadcast ) {
+                return;
+            }
             Battle::TraceEvent event;
             event.type = Battle::TraceEventType::Entry;
             event.battleSeed = _battleSeed;
@@ -114,11 +117,15 @@ namespace Network
         };
         _battleObserver.onResult = [this]( const Battle::Result & result ) {
             _battleInProgress = false;
+            const bool suppressBroadcast = _suppressBattleEventBroadcast;
+            _suppressBattleEventBroadcast = false;
             Battle::TraceEvent event;
             event.type = Battle::TraceEventType::Result;
             event.battleSeed = _battleSeed;
             event.result = result;
-            broadcastBattleEvent( event );
+            if ( !suppressBroadcast ) {
+                broadcastBattleEvent( event );
+            }
             if ( !_orderingPhase && _activeResolutionColor != PlayerColor::NONE ) {
                 broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
             }
@@ -417,13 +424,36 @@ namespace Network
         _waitUiCallback = std::move( callback );
     }
 
-    bool HostGameSession::broadcastBattleEvent( const Battle::TraceEvent & event )
+    void HostGameSession::setHostUiEnabled( const bool enabled )
+    {
+        _hostUiEnabled = enabled;
+    }
+
+    bool HostGameSession::isHostWatchingBattle() const
+    {
+        return _hostBattleStream != nullptr && _hostBattleStream->isActive() && !_hostBattleStream->hasResult();
+    }
+
+    bool HostGameSession::broadcastBattleEvent( const Battle::TraceEvent & event, const PeerId exceptPeer )
     {
         const std::vector<uint8_t> payload = serializeBattleEventPayload( event );
         if ( payload.empty() ) {
             return false;
         }
-        return _session.broadcast( MessageType::BattleEvent, payload, Channel::Spectator, SendMode::ReliableOrdered );
+        return _session.broadcast( MessageType::BattleEvent, payload, Channel::Spectator, SendMode::ReliableOrdered, exceptPeer );
+    }
+
+    bool HostGameSession::broadcastBattleView( const uint8_t attackerColor, const uint8_t defenderColor, const bool interactive )
+    {
+        BattleViewMessage message;
+        message.attackerColor = attackerColor;
+        message.defenderColor = defenderColor;
+        message.interactive = interactive;
+        const std::vector<uint8_t> payload = serializeBattleView( message );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.broadcast( MessageType::BattleView, payload, Channel::Spectator, SendMode::ReliableOrdered );
     }
 
     void HostGameSession::process()
@@ -490,6 +520,21 @@ namespace Network
                 if ( infoIter != _joinedPlayerInfo.end() && !infoIter->second.spectator && event.message.payload.size() == 1
                      && event.message.payload.front() <= 1 ) {
                     infoIter->second.autoResolveBattles = ( event.message.payload.front() != 0 );
+                }
+                break;
+            }
+            if ( event.message.type == MessageType::BattleRelayedEvent ) {
+                if ( event.peer == _pendingInteractiveBattlePeer ) {
+                    uint32_t battleId = 0;
+                    Battle::TraceEvent relayedEvent;
+                    if ( deserializeRelayedBattleEvent( event.message.payload, battleId, relayedEvent )
+                         && battleId == _pendingInteractiveBattleId ) {
+                        _relayedBattleEventReceived = true;
+                        broadcastBattleEvent( relayedEvent, _pendingInteractiveBattlePeer );
+                        if ( _hostBattleStream ) {
+                            _hostBattleStream->feed( relayedEvent );
+                        }
+                    }
                 }
                 break;
             }
@@ -571,6 +616,9 @@ namespace Network
         // executed automatically once the battle ends.
         _pendingLiveMoves.clear();
 
+        const bool interactiveBattle = _activeResolutionColor != PlayerColor::NONE && isManualBattleColor( _activeResolutionColor );
+        broadcastBattleView( static_cast<uint8_t>( setup.attackerColor ), static_cast<uint8_t>( setup.defenderColor ), interactiveBattle );
+
         Battle::TraceEvent event;
         event.type = Battle::TraceEventType::Setup;
         event.battleSeed = battleSeed;
@@ -604,6 +652,8 @@ namespace Network
         _remoteBattleBatchIndex = 0;
         _remoteBattleActive = false;
         _remoteBattleReady = false;
+        _suppressBattleEventBroadcast = true;
+        _relayedBattleEventReceived = false;
 
         broadcastTurnStatus( TurnStatusState::Battle, { _activeResolutionColor } );
 
@@ -611,7 +661,15 @@ namespace Network
         const std::vector<uint8_t> payload = serializeInteractiveBattleStart( _pendingInteractiveBattleId, battleSeed, setup );
         if ( payload.empty() || !_session.send( ownerPeer, MessageType::BattleInteractiveStart, payload, Channel::Battle, SendMode::ReliableOrdered ) ) {
             _remoteBattleReady = true;
+            _suppressBattleEventBroadcast = false;
             return;
+        }
+
+        if ( _hostUiEnabled && _localColor != PlayerColor::NONE && _localColor != setup.attackerColor && _localColor != setup.defenderColor
+             && ( Players::isFriends( _localColor, static_cast<PlayerColorsSet>( setup.attackerColor ) )
+                  || Players::isFriends( _localColor, static_cast<PlayerColorsSet>( setup.defenderColor ) ) ) ) {
+            _hostBattleStream = std::make_unique<BattleSpectatorStream>( true );
+            _hostBattleStream->feed( event );
         }
 
         const auto startTime = std::chrono::steady_clock::now();
@@ -640,6 +698,10 @@ namespace Network
 
         _remoteBattleActive = _remoteBattleReady;
         _remoteBattleBatchIndex = 0;
+        _hostBattleStream.reset();
+        if ( !_relayedBattleEventReceived ) {
+            _suppressBattleEventBroadcast = false;
+        }
         if ( !_orderingPhase ) {
             broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
         }
@@ -1016,6 +1078,7 @@ namespace Network
         _localReady = false;
         _turnStatus = TurnStatusMessage{};
         _lastChangedAIHeroId = -1;
+        _allyBattleStream.reset();
     }
 
     bool ClientGameSession::isJoined() const
@@ -1204,6 +1267,32 @@ namespace Network
         return _session.send( MessageType::BattleInteractiveResult, payload, Channel::Battle, SendMode::ReliableOrdered );
     }
 
+    bool ClientGameSession::submitInteractiveBattleEvent( const uint32_t battleId, const Battle::TraceEvent & event )
+    {
+        if ( !_joined || _spectator ) {
+            return false;
+        }
+        const std::vector<uint8_t> payload = serializeRelayedBattleEvent( battleId, event );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.send( MessageType::BattleRelayedEvent, payload, Channel::Battle, SendMode::ReliableOrdered );
+    }
+
+    bool ClientGameSession::isWatchingAllyBattle() const
+    {
+        return _allyBattleStream != nullptr && _allyBattleStream->isActive() && !_allyBattleStream->hasResult();
+    }
+
+    bool ClientGameSession::closeFinishedAllyBattle()
+    {
+        if ( _allyBattleStream == nullptr || !_allyBattleStream->isActive() || !_allyBattleStream->hasResult() ) {
+            return false;
+        }
+        _allyBattleStream.reset();
+        return true;
+    }
+
     bool ClientGameSession::applyWorldStatePayload( const std::vector<uint8_t> & payload )
     {
         std::map<int32_t, int32_t> aiHeroPositions;
@@ -1324,6 +1413,7 @@ namespace Network
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
+            _allyBattleStream.reset();
             break;
         case SessionEventType::MessageReceived: {
             if ( event.message.type == MessageType::WorldState ) {
@@ -1400,11 +1490,38 @@ namespace Network
                     _resolutionResults.push_back( std::move( result ) );
                 }
             }
+            else if ( event.message.type == MessageType::BattleView ) {
+                BattleViewMessage view;
+                if ( deserializeBattleView( event.message.payload, view ) ) {
+                    _allyBattleStream.reset();
+                    if ( view.interactive ) {
+                        bool watch = false;
+                        if ( _spectator ) {
+                            watch = true;
+                        }
+                        else if ( _joined && _localColor != PlayerColor::NONE ) {
+                            const PlayerColor attackerColor = static_cast<PlayerColor>( view.attackerColor );
+                            const PlayerColor defenderColor = static_cast<PlayerColor>( view.defenderColor );
+                            if ( _localColor != attackerColor && _localColor != defenderColor ) {
+                                const PlayerColorsSet friends = Players::GetPlayerFriends( _localColor );
+                                watch = ( friends & static_cast<PlayerColorsSet>( view.attackerColor ) ) != 0
+                                        || ( friends & static_cast<PlayerColorsSet>( view.defenderColor ) ) != 0;
+                            }
+                        }
+                        if ( watch ) {
+                            _allyBattleStream = std::make_unique<BattleSpectatorStream>( !Game::isHeadlessMode() );
+                        }
+                    }
+                }
+            }
             else if ( event.message.type == MessageType::BattleEvent ) {
                 Battle::TraceEvent battleEvent;
                 if ( deserializeBattleEventPayload( event.message.payload, battleEvent ) ) {
                     if ( _spectatorStream ) {
                         _spectatorStream->feed( battleEvent );
+                    }
+                    if ( _allyBattleStream ) {
+                        _allyBattleStream->feed( battleEvent );
                     }
                     _battleEvents.push_back( std::move( battleEvent ) );
                 }

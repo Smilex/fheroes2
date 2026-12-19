@@ -254,18 +254,20 @@ namespace
 
         assert( objectUID != 0 );
 
-        Interface::AdventureMap & I = Interface::AdventureMap::Get();
-        I.getGameArea().runSingleObjectAnimation( std::make_shared<Interface::ObjectFadingOutInfo>( objectUID, tile.GetIndex(), objectType ) );
+        if ( !Game::isHeadlessMode() ) {
+            Interface::AdventureMap & I = Interface::AdventureMap::Get();
+            I.getGameArea().runSingleObjectAnimation( std::make_shared<Interface::ObjectFadingOutInfo>( objectUID, tile.GetIndex(), objectType ) );
+
+            // Update radar in the place of the removed object.
+            I.getRadar().SetRenderArea( { Maps::GetPoint( tile.GetIndex() ), { 1, 1 } } );
+            I.setRedraw( Interface::REDRAW_RADAR );
+        }
 
         // If there is a map bug the Object Animation destructor is not able to properly remove this object from the map.
         if ( actualObjectType != objectType && actualObjectType != MP2::OBJ_NONE ) {
             // Remove an object by its actual sprite type.
             Maps::removeObjectFromTileByType( tile, actualObjectType );
         }
-
-        // Update radar in the place of the removed object.
-        I.getRadar().SetRenderArea( { Maps::GetPoint( tile.GetIndex() ), { 1, 1 } } );
-        I.setRedraw( Interface::REDRAW_RADAR );
     }
 
     void RecruitMonsterFromTile( Heroes & hero, Maps::Tile & tile, std::string msg, const Troop & troop, const bool remove )
@@ -353,8 +355,6 @@ namespace
         Maps::Tile & tile = world.getTile( dst_index );
         const Troop troop = getTroopFromTile( tile );
 
-        Interface::AdventureMap & I = Interface::AdventureMap::Get();
-
         bool destroy = false;
 
         const NeutralMonsterJoiningCondition join = Army::GetJoinSolution( hero, tile, troop );
@@ -392,7 +392,9 @@ namespace
             if ( Dialog::YES == Dialog::ArmyJoinFree( troop ) ) {
                 hero.GetArmy().JoinTroop( troop );
 
-                I.setRedraw( Interface::REDRAW_STATUS );
+                if ( !Game::isHeadlessMode() ) {
+                    Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_STATUS );
+                }
                 destroy = true;
             }
             else {
@@ -411,7 +413,9 @@ namespace
                 hero.GetArmy().JoinTroop( troop.GetMonster(), join.monsterCount, false );
                 hero.GetKingdom().OddFundsResource( Funds( Resource::GOLD, joiningCost ) );
 
-                I.setRedraw( Interface::REDRAW_STATUS );
+                if ( !Game::isHeadlessMode() ) {
+                    Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_STATUS );
+                }
                 destroy = true;
             }
             else {
@@ -434,9 +438,11 @@ namespace
             DEBUG_LOG( DBG_GAME, DBG_INFO, hero.GetName() << " attacks monster " << troop.GetName() )
 
             // Set the hero's attacked monster tile index and immediately redraw game area to show an attacking sprite for this monster
-            hero.SetAttackedMonsterTileIndex( dst_index );
+            if ( !Game::isHeadlessMode() ) {
+                hero.SetAttackedMonsterTileIndex( dst_index );
 
-            I.redraw( Interface::REDRAW_GAMEAREA );
+                Interface::AdventureMap::Get().redraw( Interface::REDRAW_GAMEAREA );
+            }
 
             Army army( tile );
 
@@ -447,7 +453,10 @@ namespace
             }
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
-            I.renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+            if ( !Game::isHeadlessMode() ) {
+                Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS
+                                                                             | Interface::REDRAW_STATUS );
+            }
 
             if ( res.isAttackerWin() ) {
                 hero.IncreaseExperience( res.getAttackerExperience() );

@@ -164,6 +164,8 @@ namespace Battle
         int32_t tileIndex{ -1 };
         CommanderKind attackerCommander{ CommanderKind::None };
         CommanderKind defenderCommander{ CommanderKind::None };
+        PlayerColor attackerColor{ PlayerColor::NONE };
+        PlayerColor defenderColor{ PlayerColor::NONE };
 
         std::vector<uint8_t> attackerArmy;
         std::vector<uint8_t> defenderArmy;
@@ -231,7 +233,7 @@ namespace Battle
         std::function<void( const Result & result )> onResult;
     };
 
-    constexpr uint8_t battleTraceFormatVersion = 1;
+    constexpr uint8_t battleTraceFormatVersion = 2;
 
     std::vector<uint8_t> serializeBattleTrace( const Trace & trace );
     bool deserializeBattleTrace( const std::vector<uint8_t> & buffer, Trace & trace );

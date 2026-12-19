@@ -2482,6 +2482,136 @@ namespace
                && previewAttacker.GetTroop( 0 )->GetCount() == previewIndexBefore;
     }
 
+    bool testNetworkAllyBattleViewer( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
+        Settings::Get().setBattleAutoResolve( false );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor allyColor = humanColors[1];
+        Player * hostPlayer = Players::Get( hostColor );
+        Player * allyPlayer = Players::Get( allyColor );
+        if ( hostPlayer == nullptr || allyPlayer == nullptr ) {
+            return false;
+        }
+        const PlayerColorsSet hostFriendsBefore = hostPlayer->GetFriends();
+        const PlayerColorsSet allyFriendsBefore = allyPlayer->GetFriends();
+        hostPlayer->SetFriends( static_cast<PlayerColorsSet>( hostColor ) | allyColor );
+        allyPlayer->SetFriends( static_cast<PlayerColorsSet>( hostColor ) | allyColor );
+        struct FriendsRestorer
+        {
+            Player * host;
+            Player * ally;
+            PlayerColorsSet hostFriends;
+            PlayerColorsSet allyFriends;
+
+            ~FriendsRestorer()
+            {
+                host->SetFriends( hostFriends );
+                ally->SetFriends( allyFriends );
+            }
+        };
+        const FriendsRestorer friendsRestorer{ hostPlayer, allyPlayer, hostFriendsBefore, allyFriendsBefore };
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "ally-battle-map", humanColors, "HostAlly" );
+        Network::ClientGameSession client( *clientTransport, "ally-battle-map", "Ally", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24695 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.localColor() != allyColor ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        Heroes * hero = findHeroForColor( hostColor );
+        if ( runStart < 0 || hero == nullptr ) {
+            return false;
+        }
+
+        hero->GetArmy().Clean();
+        hero->GetArmy().JoinTroop( Monster( Monster::PEASANT ), 5, false );
+        const int32_t targetTile = runStart + 1;
+        Maps::Tile & monsterTile = currentWorld.getTile( targetTile );
+        Maps::setMonsterOnTile( monsterTile, Monster( Monster::PEASANT ), 2 );
+        Maps::setMonsterOnTileJoinCondition( monsterTile, Monster::JOIN_CONDITION_SKIP );
+
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        PlayerOrder order;
+        order.type = OrderType::DefaultHeroAction;
+        order.heroId = hero->GetID();
+        order.tileIndex = targetTile;
+        hostOrders.orders.push_back( order );
+
+        TurnOrders allyOrders;
+        allyOrders.color = allyColor;
+        host.beginTurn();
+        if ( !host.submitLocalOrders( hostOrders ) || !client.submitOrders( allyOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+
+        bool allyPlaybackObserved = false;
+        for ( int i = 0; i < 12; ++i ) {
+            client.process();
+            if ( client.isWatchingAllyBattle() ) {
+                allyPlaybackObserved = true;
+            }
+            if ( client.closeFinishedAllyBattle() ) {
+                allyPlaybackObserved = true;
+            }
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return allyPlaybackObserved;
+    }
+
     bool testNetworkLoopbackTransport( const std::string & mapPath )
     {
         (void)mapPath;
@@ -3151,6 +3281,38 @@ return false;
         std::vector<uint8_t> malformedInteractiveResult = interactiveResultPayload;
         malformedInteractiveResult.push_back( 0 );
         if ( Network::deserializeInteractiveBattleResult( malformedInteractiveResult, decodedBattleId, decodedBatches ) ) {
+            return false;
+        }
+
+        Network::BattleViewMessage battleView;
+        battleView.attackerColor = static_cast<uint8_t>( PlayerColor::BLUE );
+        battleView.defenderColor = static_cast<uint8_t>( PlayerColor::NONE );
+        battleView.interactive = true;
+        Network::BattleViewMessage decodedBattleView;
+        const std::vector<uint8_t> battleViewPayload = Network::serializeBattleView( battleView );
+        if ( battleViewPayload.empty() || !Network::deserializeBattleView( battleViewPayload, decodedBattleView )
+             || decodedBattleView.attackerColor != battleView.attackerColor || decodedBattleView.defenderColor != battleView.defenderColor
+             || !decodedBattleView.interactive ) {
+            return false;
+        }
+        std::vector<uint8_t> malformedBattleView = battleViewPayload;
+        malformedBattleView[1] = 3;
+        if ( !Network::serializeBattleView( Network::BattleViewMessage{ 3, 0, true } ).empty()
+             || Network::deserializeBattleView( malformedBattleView, decodedBattleView ) ) {
+            return false;
+        }
+
+        Battle::TraceEvent relayedSource = entryEvent;
+        const std::vector<uint8_t> relayedPayload = Network::serializeRelayedBattleEvent( 17, relayedSource );
+        uint32_t relayedBattleId = 0;
+        Battle::TraceEvent relayedDecoded;
+        if ( relayedPayload.empty() || !Network::deserializeRelayedBattleEvent( relayedPayload, relayedBattleId, relayedDecoded )
+             || relayedBattleId != 17 || relayedDecoded.type != relayedSource.type || relayedDecoded.battleSeed != relayedSource.battleSeed ) {
+            return false;
+        }
+        std::vector<uint8_t> malformedRelayed = relayedPayload;
+        malformedRelayed.push_back( 0 );
+        if ( Network::deserializeRelayedBattleEvent( malformedRelayed, relayedBattleId, relayedDecoded ) ) {
             return false;
         }
 
@@ -6673,6 +6835,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.save_load_lobby", [&mapPath]() { return testNetworkSaveLoadLobby( mapPath ); } },
         { "state.network.lobby_map_after_connect", [&mapPath]() { return testNetworkLobbyMapAfterConnect( mapPath ); } },
         { "state.network.turn_status", [&mapPath]() { return testNetworkTurnStatus( mapPath ); } },
+        { "state.network.ally_battle_viewer", [&mapPath]() { return testNetworkAllyBattleViewer( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS

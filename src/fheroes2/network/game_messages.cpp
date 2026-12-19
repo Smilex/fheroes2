@@ -206,6 +206,53 @@ namespace Network
         return Battle::deserializeTraceEvent( payload, event );
     }
 
+    std::vector<uint8_t> serializeRelayedBattleEvent( const uint32_t battleId, const Battle::TraceEvent & event )
+    {
+        const std::vector<uint8_t> eventFrame = serializeBattleEventPayload( event );
+        if ( eventFrame.empty() || eventFrame.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameInteractiveBattleFormatVersion << battleId;
+        writeBytes( stream, eventFrame );
+        if ( stream.fail() ) {
+            return {};
+        }
+        return stream.getRaw( 0 );
+    }
+
+    bool deserializeRelayedBattleEvent( const std::vector<uint8_t> & payload, uint32_t & battleId, Battle::TraceEvent & event )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        uint8_t version = 0;
+        uint32_t decodedBattleId = 0;
+        std::vector<uint8_t> eventFrame;
+        stream >> version >> decodedBattleId;
+        if ( stream.fail() || version != gameInteractiveBattleFormatVersion ) {
+            return false;
+        }
+        if ( !readBytes( stream, eventFrame ) || stream.fail() || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+
+        Battle::TraceEvent decodedEvent;
+        if ( !deserializeBattleEventPayload( eventFrame, decodedEvent ) ) {
+            return false;
+        }
+
+        battleId = decodedBattleId;
+        event = std::move( decodedEvent );
+        return true;
+    }
+
     std::vector<uint8_t> serializeInteractiveBattleStart( const uint32_t battleId, const uint64_t battleSeed, const Battle::Setup & setup )
     {
         Battle::Trace trace;

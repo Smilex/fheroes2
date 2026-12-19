@@ -102,6 +102,8 @@ namespace Network
         std::string playerNameForColor( PlayerColor color ) const;
         using WaitUiCallback = std::function<bool( const std::string & playerName )>;
         void setWaitUiCallback( WaitUiCallback callback );
+        void setHostUiEnabled( bool enabled );
+        bool isHostWatchingBattle() const;
         void beginTurn();
         bool submitLocalOrders( const TurnOrders & orders );
         bool allOrdersReady() const;
@@ -129,7 +131,8 @@ namespace Network
     private:
         bool broadcastWorldState();
         bool broadcastLiveMoveStart( PlayerColor color, const PlayerOrder & order );
-        bool broadcastBattleEvent( const Battle::TraceEvent & event );
+        bool broadcastBattleEvent( const Battle::TraceEvent & event, PeerId exceptPeer = INVALID_PEER_ID );
+        bool broadcastBattleView( uint8_t attackerColor, uint8_t defenderColor, bool interactive );
         void handleSessionEvent( const SessionEvent & event );
         bool isManualBattleColor( PlayerColor color ) const;
         void handleBattleSetup( uint64_t battleSeed, const Battle::Setup & setup );
@@ -168,6 +171,10 @@ namespace Network
         bool _remoteBattleReady{ false };
         bool _battleInProgress{ false };
         bool _orderingPhase{ false };
+        bool _hostUiEnabled{ false };
+        bool _suppressBattleEventBroadcast{ false };
+        bool _relayedBattleEventReceived{ false };
+        std::unique_ptr<BattleSpectatorStream> _hostBattleStream;
         std::string _lastWaitingStatus;
         WaitUiCallback _waitUiCallback;
     };
@@ -214,6 +221,9 @@ namespace Network
         bool takePendingLiveMove( TurnOrders & orders );
         bool takePendingInteractiveBattle( PendingInteractiveBattle & request );
         bool submitInteractiveBattleResult( uint32_t battleId, const std::vector<Battle::CommandBatch> & batches );
+        bool submitInteractiveBattleEvent( uint32_t battleId, const Battle::TraceEvent & event );
+        bool isWatchingAllyBattle() const;
+        bool closeFinishedAllyBattle();
         bool applyNextDeferredWorldState();
         void applyDeferredWorldStates();
 
@@ -250,5 +260,6 @@ namespace Network
         std::vector<uint8_t> _latestWorldStatePayload;
         bool _hasLatestWorldState{ false };
         std::unique_ptr<BattleSpectatorStream> _spectatorStream;
+        std::unique_ptr<BattleSpectatorStream> _allyBattleStream;
     };
 }
