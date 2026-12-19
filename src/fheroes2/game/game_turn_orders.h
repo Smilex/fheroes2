@@ -124,7 +124,8 @@ enum class DecisionType : uint8_t
     MonsterJoin,
     RecruitMonster,
     MarketplaceTrade,
-    MeetingAction
+    MeetingAction,
+    TextInput
 };
 
 enum class MeetingAction : int32_t
@@ -160,7 +161,10 @@ enum class ResolutionPromptType : uint8_t
     LevelUpSkill,
     RecruitMonster,
     Marketplace,
-    Meeting
+    Meeting,
+    TextInput,
+    ObeliskPuzzle,
+    ThievesGuild
 };
 
 // A high-level interactive resolution prompt forwarded to the owning network
@@ -194,8 +198,10 @@ struct ResolutionPrompt
 
     int32_t monsterId{ 0 };
     uint32_t available{ 0 };
+    uint32_t maxLength{ 0 };
     bool allowDowngradedMonster{ false };
     bool fromTradingPost{ false };
+    bool multiLine{ false };
 };
 
 struct ResolvedBattle

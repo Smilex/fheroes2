@@ -557,6 +557,42 @@ namespace
                && result.decisions[1].type == DecisionType::IntegerChoice && result.decisions[1].value == 7;
     }
 
+    bool testDecisionTextInputForwarding( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        bool sawPrompt = false;
+        const ResolutionPromptRequester requester = [&sawPrompt]( const ResolutionPrompt & prompt ) -> std::optional<std::vector<DecisionOrder>> {
+            if ( prompt.type != ResolutionPromptType::TextInput || prompt.header != "Riddle" || prompt.maxLength != 0 || prompt.multiLine ) {
+                return std::nullopt;
+            }
+            sawPrompt = true;
+            DecisionOrder decision;
+            decision.type = DecisionType::TextInput;
+            decision.accepted = true;
+            const std::string answer = "Sword";
+            decision.payload.assign( answer.begin(), answer.end() );
+            return std::vector<DecisionOrder>{ decision };
+        };
+
+        TurnResolutionResult result;
+        std::string answer;
+        bool accepted = false;
+        {
+            const ResolutionDecisionScope decisionScope( result );
+            const ResolutionPromptRequesterScope requesterScope( &requester );
+            accepted = Dialog::inputString( fheroes2::Text{ "Riddle", fheroes2::FontType::normalYellow() },
+                                            fheroes2::Text{ "Your answer?", fheroes2::FontType::normalWhite() }, answer, 0, false, {} );
+        }
+
+        return sawPrompt && accepted && answer == "Sword" && result.decisions.size() == 1 && result.decisions[0].type == DecisionType::TextInput
+               && result.decisions[0].accepted
+               && std::string( result.decisions[0].payload.begin(), result.decisions[0].payload.end() ) == "Sword";
+    }
+
     bool testDecisionMarketplace( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -1158,6 +1194,30 @@ namespace
         }
 
         return wrongFrontOk;
+    }
+
+    bool testHeadlessActionUiGuards( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( hero == nullptr ) {
+            return false;
+        }
+
+        hero->setAlphaValue( 255 );
+        hero->FadeOut();
+        const bool fadedOut = hero->getAlphaValue() == 0;
+        hero->FadeIn();
+        const bool fadedIn = hero->getAlphaValue() == 255;
+
+        std::string text = "unchanged";
+        const bool inputAccepted = Dialog::inputString( fheroes2::Text{ "title", fheroes2::FontType::normalYellow() },
+                                                        fheroes2::Text{ "body", fheroes2::FontType::normalWhite() }, text, 0, false, {} );
+        return fadedOut && fadedIn && !inputAccepted && text.empty();
     }
 
     bool testCastleBuildOrder( const std::string & mapPath )
@@ -5767,6 +5827,8 @@ return false;
         request.prompt.available = 11;
         request.prompt.allowDowngradedMonster = true;
         request.prompt.fromTradingPost = true;
+        request.prompt.maxLength = 64;
+        request.prompt.multiLine = true;
         request.worldState = { 4, 5, 6 };
 
         const std::vector<uint8_t> requestBytes = Network::serializeResolutionDecisionRequest( request );
@@ -5780,8 +5842,8 @@ return false;
              || decodedRequest.prompt.primarySkill != Skill::Primary::DEFENSE || decodedRequest.prompt.secondarySkill1 != Skill::Secondary::WISDOM
              || decodedRequest.prompt.secondaryLevel1 != 2 || decodedRequest.prompt.secondarySkill2 != Skill::Secondary::LOGISTICS
              || decodedRequest.prompt.secondaryLevel2 != 3 || decodedRequest.prompt.monsterId != Monster::PEASANT || decodedRequest.prompt.available != 11
-             || !decodedRequest.prompt.allowDowngradedMonster || !decodedRequest.prompt.fromTradingPost
-             || decodedRequest.worldState != std::vector<uint8_t>{ 4, 5, 6 } ) {
+             || !decodedRequest.prompt.allowDowngradedMonster || !decodedRequest.prompt.fromTradingPost || decodedRequest.prompt.maxLength != 64
+             || !decodedRequest.prompt.multiLine || decodedRequest.worldState != std::vector<uint8_t>{ 4, 5, 6 } ) {
             return false;
         }
 
@@ -8048,6 +8110,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.order_serialization", [&mapPath]() { return testOrderSerialization( mapPath ); } },
         { "state.serialization_invalid_inputs", [&mapPath]() { return testSerializationInvalidInputs( mapPath ); } },
         { "state.orders.failure_paths", [&mapPath]() { return testOrderFailurePaths( mapPath ); } },
+        { "state.orders.headless_ui_guards", [&mapPath]() { return testHeadlessActionUiGuards( mapPath ); } },
         { "state.orders.sequence_and_replacement", [&mapPath]() { return testOrderSequenceAndReplacement( mapPath ); } },
         { "state.orders.replay_determinism", [&mapPath]() { return testOrderReplayDeterminism( mapPath ); } },
         { "state.battle.trace_replay", [&mapPath]() { return testBattleTraceReplay( mapPath ); } },
@@ -8103,6 +8166,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.orders.army_formation_helpers", [&mapPath]() { return testArmyFormationOrderHelpers( mapPath ); } },
         { "state.orders.marketplace_trade_helper", [&mapPath]() { return testMarketplaceTradeHelper( mapPath ); } },
         { "state.decision.buttons_and_count", [&mapPath]() { return testDecisionButtonsAndCount( mapPath ); } },
+        { "state.decision.text_input_forwarding", [&mapPath]() { return testDecisionTextInputForwarding( mapPath ); } },
         { "state.decision.marketplace_sequence", [&mapPath]() { return testDecisionMarketplace( mapPath ); } },
         { "state.decision.army_join_with_cost", [&mapPath]() { return testDecisionArmyJoinWithCost( mapPath ); } },
         { "state.decision.gold_or_exp", [&mapPath]() { return testDecisionGoldOrExp( mapPath ); } },

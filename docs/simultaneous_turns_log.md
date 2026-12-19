@@ -1866,3 +1866,26 @@ no source edits before Step 0 map; no commits on master.
     is forwarded to the client and applied to the authoritative hero.
 - Verification: default Make build 84 passed, 0 failed; GNS-enabled CMake build
   86 passed, 0 failed.
+
+## Headless action UI guards and text-input forwarding
+
+- Guarded headless order resolution against UI side effects in hero actions:
+  - victory/defeat radar updates, status/icon resets, render calls and radar
+    camera updates are skipped in headless mode;
+  - castle dialogs, puzzle-map dialogs and Oracle/Thieves Guild dialogs are not
+    opened on the host during authoritative headless resolution;
+  - `Heroes::FadeOut()` / `FadeIn()` complete immediately without event loops
+    in headless mode.
+- Added `TextInput` resolution prompts and decisions so Sphinx riddles are shown
+  on the owning remote client instead of running a local input dialog on the
+  host. Obelisk puzzle maps and Oracle information are also requested on the
+  owning client.
+- Protocol version 15 and resolution-decision format version 3 carry the new
+  text-input metadata.
+- Added headless tests:
+  - `state.decision.text_input_forwarding`: forwarded text input applies the
+    remote answer and records the decision.
+  - `state.orders.headless_ui_guards`: fade animations and input dialogs stay
+    headless without touching UI.
+- Verification: default Make build 86 passed, 0 failed; GNS-enabled CMake build
+  88 passed, 0 failed.

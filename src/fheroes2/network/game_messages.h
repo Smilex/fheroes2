@@ -63,7 +63,7 @@ namespace Network
 
     constexpr uint8_t gameResolutionResultFormatVersion = 1;
     constexpr uint8_t gameInteractiveBattleFormatVersion = 1;
-    constexpr uint8_t gameResolutionDecisionFormatVersion = 2;
+    constexpr uint8_t gameResolutionDecisionFormatVersion = 3;
     constexpr uint32_t maxGameMessageCollectionSize = 100000U;
     constexpr uint32_t maxGameMessagePayloadSize = 16U * 1024U * 1024U;
 }

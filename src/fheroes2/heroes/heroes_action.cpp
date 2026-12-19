@@ -213,15 +213,17 @@ namespace
         hero.FadeOut();
         hero.Dismiss( reason );
 
-        Interface::AdventureMap & I = Interface::AdventureMap::Get();
-        if ( !hero.GetKingdom().isLoss() ) {
-            // If the enemy is not vanquished we update only position of defeated hero on radar to remove hero mark.
-            const fheroes2::Point heroPosition = hero.GetCenter();
-            I.getRadar().SetRenderArea( { heroPosition.x, heroPosition.y, 1, 1 } );
-        }
-        // If the enemy is vanquished we do not set radar ROI and fully redraw the radar map image as there might be color reset of enemy's objects.
+        if ( !Game::isHeadlessMode() ) {
+            Interface::AdventureMap & I = Interface::AdventureMap::Get();
+            if ( !hero.GetKingdom().isLoss() ) {
+                // If the enemy is not vanquished we update only position of defeated hero on radar to remove hero mark.
+                const fheroes2::Point heroPosition = hero.GetCenter();
+                I.getRadar().SetRenderArea( { heroPosition.x, heroPosition.y, 1, 1 } );
+            }
+            // If the enemy is vanquished we do not set radar ROI and fully redraw the radar map image as there might be color reset of enemy's objects.
 
-        I.setRedraw( Interface::REDRAW_RADAR );
+            I.setRedraw( Interface::REDRAW_RADAR );
+        }
     }
 
     void runActionObjectFadeOutAnimation( const Maps::Tile & tile, const MP2::MapObjectType objectType )
@@ -299,7 +301,9 @@ namespace
 
                 hero.GetArmy().JoinTroop( troop.GetMonster(), recruit, false );
 
-                Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_STATUS );
+                if ( !Game::isHeadlessMode() ) {
+                    Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_STATUS );
+                }
             }
         }
     }
@@ -338,7 +342,9 @@ namespace
                 weakestTroop->SetCount( newCount );
             }
 
-            Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_STATUS );
+            if ( !Game::isHeadlessMode() ) {
+                Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_STATUS );
+            }
         }
     }
 
@@ -548,11 +554,16 @@ namespace
             Kingdom & enemyKingdom = castle->GetKingdom();
             enemyKingdom.RemoveCastle( castle );
             hero.GetKingdom().AddCastle( castle );
-            Interface::AdventureMap::Get().GetIconsPanel().resetIcons( ICON_CASTLES );
 
             world.CaptureObject( dstIndex, hero.GetColor() );
 
             castle->Scout();
+
+            if ( Game::isHeadlessMode() ) {
+                return;
+            }
+
+            Interface::AdventureMap::Get().GetIconsPanel().resetIcons( ICON_CASTLES );
 
             Interface::AdventureMap & I = Interface::AdventureMap::Get();
 
@@ -587,7 +598,9 @@ namespace
             castle->ActionAfterBattle( res.isAttackerWin() );
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
-            Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+            if ( !Game::isHeadlessMode() ) {
+                Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+            }
 
             // The defender was defeated
             if ( !res.isDefenderWin() && defender ) {
@@ -665,7 +678,9 @@ namespace
         }
 
         // Hero' spell points and army could have changed. Update heroes icons and status area.
-        Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+        if ( !Game::isHeadlessMode() ) {
+            Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+        }
 
         // TODO: make fading animation of both heroes together.
 
@@ -714,9 +729,11 @@ namespace
         hero.setAlphaValue( 255 );
 
         // Update the radar map image before changing the direction of the hero.
-        Interface::AdventureMap & I = Interface::AdventureMap::Get();
-        I.getRadar().SetRenderArea( hero.GetScoutRoi() );
-        I.redraw( Interface::REDRAW_RADAR );
+        if ( !Game::isHeadlessMode() ) {
+            Interface::AdventureMap & I = Interface::AdventureMap::Get();
+            I.getRadar().SetRenderArea( hero.GetScoutRoi() );
+            I.redraw( Interface::REDRAW_RADAR );
+        }
 
         // Set the direction of the hero to the one of the boat as the boat does not move when boarding it
         hero.setDirection( boatDirection );
@@ -766,9 +783,11 @@ namespace
         hero.ShowPath( true );
 
         // Clear hero position marker from the boat and scout the area on radar after disembarking.
-        Interface::AdventureMap & I = Interface::AdventureMap::Get();
-        I.getRadar().SetRenderArea( hero.GetScoutRoi() );
-        I.setRedraw( Interface::REDRAW_RADAR );
+        if ( !Game::isHeadlessMode() ) {
+            Interface::AdventureMap & I = Interface::AdventureMap::Get();
+            I.getRadar().SetRenderArea( hero.GetScoutRoi() );
+            I.setRedraw( Interface::REDRAW_RADAR );
+        }
 
         hero.ActionNewPosition( true );
     }
@@ -798,7 +817,7 @@ namespace
 
                 fheroes2::showResourceMessage( header, body, Dialog::OK, funds );
             }
-            else {
+            else if ( !Game::isHeadlessMode() ) {
                 const auto [resourceType, resourceCount] = funds.getFirstValidResource();
 
                 Interface::AdventureMap & I = Interface::AdventureMap::Get();
@@ -1211,7 +1230,9 @@ namespace
                 }
 
                 // Hero' spell points and army could have changed. Update heroes icons and status area.
-                Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+                if ( !Game::isHeadlessMode() ) {
+                    Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+                }
 
                 if ( res.isAttackerWin() ) {
                     hero.IncreaseExperience( res.getAttackerExperience() );
@@ -1434,7 +1455,9 @@ namespace
             }
 
             // Hero' spell points could have changed. Update heroes icons.
-            Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS );
+            if ( !Game::isHeadlessMode() ) {
+                Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS );
+            }
 
             if ( res.isAttackerWin() ) {
                 hero.IncreaseExperience( res.getAttackerExperience() );
@@ -1778,7 +1801,9 @@ namespace
                 }
 
                 // Hero' spell points and army could have changed. Update heroes icons and status area.
-                Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+                if ( !Game::isHeadlessMode() ) {
+                    Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+                }
 
                 if ( res.isAttackerWin() ) {
                     hero.IncreaseExperience( res.getAttackerExperience() );
@@ -1998,14 +2023,16 @@ namespace
         hero.GetPath().Reset();
 
         // Clear the previous hero position
-        Interface::AdventureMap & I = Interface::AdventureMap::Get();
-        I.getRadar().SetRenderArea( { fromPoint.x, fromPoint.y, 1, 1 } );
-        I.redraw( Interface::REDRAW_RADAR );
+        if ( !Game::isHeadlessMode() ) {
+            Interface::AdventureMap & I = Interface::AdventureMap::Get();
+            I.getRadar().SetRenderArea( { fromPoint.x, fromPoint.y, 1, 1 } );
+            I.redraw( Interface::REDRAW_RADAR );
 
-        I.getGameArea().SetCenter( hero.GetCenter() );
+            I.getGameArea().SetCenter( hero.GetCenter() );
 
-        I.getRadar().SetRenderArea( hero.GetScoutRoi() );
-        I.setRedraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+            I.getRadar().SetRenderArea( hero.GetScoutRoi() );
+            I.setRedraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+        }
 
         AudioManager::PlaySound( M82::KILLFADE );
         hero.FadeIn();
@@ -2039,14 +2066,16 @@ namespace
         WhirlpoolTroopLoseEffect( hero );
 
         // Clear the previous hero position
-        Interface::AdventureMap & I = Interface::AdventureMap::Get();
-        I.getRadar().SetRenderArea( { fromPoint.x, fromPoint.y, 1, 1 } );
-        I.redraw( Interface::REDRAW_RADAR );
+        if ( !Game::isHeadlessMode() ) {
+            Interface::AdventureMap & I = Interface::AdventureMap::Get();
+            I.getRadar().SetRenderArea( { fromPoint.x, fromPoint.y, 1, 1 } );
+            I.redraw( Interface::REDRAW_RADAR );
 
-        I.getGameArea().SetCenter( hero.GetCenter() );
+            I.getGameArea().SetCenter( hero.GetCenter() );
 
-        I.getRadar().SetRenderArea( hero.GetScoutRoi() );
-        I.setRedraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+            I.getRadar().SetRenderArea( hero.GetScoutRoi() );
+            I.setRedraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+        }
 
         AudioManager::PlaySound( M82::KILLFADE );
         hero.FadeIn();
@@ -2087,6 +2116,10 @@ namespace
                     break;
                 default:
                     break;
+                }
+
+                if ( Game::isHeadlessMode() ) {
+                    return;
                 }
 
                 Interface::AdventureMap & I = Interface::AdventureMap::Get();
@@ -2191,7 +2224,9 @@ namespace
                 }
 
                 // Hero' spell points and army could have changed. Update heroes icons and status area.
-                Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+                if ( !Game::isHeadlessMode() ) {
+                    Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+                }
 
                 if ( result.isAttackerWin() ) {
                     hero.IncreaseExperience( result.getAttackerExperience() );
@@ -2247,7 +2282,9 @@ namespace
             }
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
-            Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+            if ( !Game::isHeadlessMode() ) {
+                Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+            }
 
             if ( result.isAttackerWin() ) {
                 hero.IncreaseExperience( result.getAttackerExperience() );
@@ -2261,11 +2298,13 @@ namespace
                 const fheroes2::Point tilePoint = Maps::GetPoint( dstIndex );
                 const fheroes2::Rect radarRoi( tilePoint.x - 1, tilePoint.y - 1, 3, 2 );
 
-                Interface::AdventureMap & I = Interface::AdventureMap::Get();
+                if ( !Game::isHeadlessMode() ) {
+                    Interface::AdventureMap & I = Interface::AdventureMap::Get();
 
-                // Update the object on radar.
-                I.getRadar().SetRenderArea( radarRoi );
-                I.redraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+                    // Update the object on radar.
+                    I.getRadar().SetRenderArea( radarRoi );
+                    I.redraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+                }
 
                 fheroes2::showStandardTextMessage( MP2::StringObject( objectType ), _( "You beat the Ghosts and are able to restore the mine to production." ),
                                                    Dialog::OK );
@@ -2313,7 +2352,9 @@ namespace
                     setMonsterCountOnTile( tile, 0 );
                     hero.GetArmy().JoinTroop( troop );
 
-                    Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_STATUS );
+                    if ( !Game::isHeadlessMode() ) {
+                        Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_STATUS );
+                    }
                 }
             }
         }
@@ -2534,7 +2575,9 @@ namespace
             }
 
             // Hero' spell points and army could have changed. Update heroes icons and status area.
-            Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+            if ( !Game::isHeadlessMode() ) {
+                Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+            }
 
             if ( res.isAttackerWin() ) {
                 hero.IncreaseExperience( res.getAttackerExperience() );
@@ -2576,11 +2619,13 @@ namespace
         const int32_t scoutRange = GameStatic::getFogDiscoveryDistance( GameStatic::FogDiscoveryType::OBSERVATION_TOWER );
         Maps::ClearFog( dst_index, scoutRange, hero.GetColor() );
 
-        Interface::AdventureMap & I = Interface::AdventureMap::Get();
-        const fheroes2::Point towerPosition = Maps::GetPoint( dst_index );
-        const fheroes2::Rect towerRoi( towerPosition.x - scoutRange, towerPosition.y - scoutRange, 2 * scoutRange + 1, 2 * scoutRange + 1 );
-        I.getRadar().SetRenderArea( towerRoi );
-        I.setRedraw( Interface::REDRAW_RADAR );
+        if ( !Game::isHeadlessMode() ) {
+            Interface::AdventureMap & I = Interface::AdventureMap::Get();
+            const fheroes2::Point towerPosition = Maps::GetPoint( dst_index );
+            const fheroes2::Rect towerRoi( towerPosition.x - scoutRange, towerPosition.y - scoutRange, 2 * scoutRange + 1, 2 * scoutRange + 1 );
+            I.getRadar().SetRenderArea( towerRoi );
+            I.setRedraw( Interface::REDRAW_RADAR );
+        }
     }
 
     void ActionToArtesianSpring( Heroes & hero, const MP2::MapObjectType objectType, int32_t dst_index )
@@ -2838,9 +2883,11 @@ namespace
                     hero.setVisitedForAllies( dst_index );
 
                     // Fully update fog directions and redraw radar and game area.
-                    Interface::GameArea::updateMapFogDirections();
-                    Interface::AdventureMap & I = Interface::AdventureMap::Get();
-                    I.setRedraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+                    if ( !Game::isHeadlessMode() ) {
+                        Interface::GameArea::updateMapFogDirections();
+                        Interface::AdventureMap & I = Interface::AdventureMap::Get();
+                        I.setRedraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+                    }
                 }
             }
             else {
@@ -2938,22 +2985,27 @@ namespace
         const fheroes2::Text emptyText;
         const fheroes2::Text body( mapEvent->message, fheroes2::FontType::normalWhite(), Settings::Get().getCurrentMapInfo().getSupportedLanguage() );
 
-        int32_t dialogHeight = fheroes2::getDialogHeight( emptyText, body, Dialog::OK, elementUI );
-        const int32_t displayHeight = fheroes2::Display::instance().height();
-        if ( dialogHeight > displayHeight && !elementUI.empty() ) {
-            // We have to split the message into 2 as it is too big.
-            std::vector<const fheroes2::DialogElement *> secondDialogUIElement;
-            while ( dialogHeight > displayHeight && !elementUI.empty() ) {
-                secondDialogUIElement.push_back( elementUI.back() );
-                elementUI.pop_back();
-                dialogHeight = fheroes2::getDialogHeight( emptyText, body, Dialog::OK, elementUI );
-            }
-
+        if ( Game::isHeadlessMode() ) {
             fheroes2::showMessage( emptyText, body, Dialog::OK, elementUI );
-            fheroes2::showMessage( emptyText, emptyText, Dialog::OK, secondDialogUIElement );
         }
         else {
-            fheroes2::showMessage( emptyText, body, Dialog::OK, elementUI );
+            int32_t dialogHeight = fheroes2::getDialogHeight( emptyText, body, Dialog::OK, elementUI );
+            const int32_t displayHeight = fheroes2::Display::instance().height();
+            if ( dialogHeight > displayHeight && !elementUI.empty() ) {
+                // We have to split the message into 2 as it is too big.
+                std::vector<const fheroes2::DialogElement *> secondDialogUIElement;
+                while ( dialogHeight > displayHeight && !elementUI.empty() ) {
+                    secondDialogUIElement.push_back( elementUI.back() );
+                    elementUI.pop_back();
+                    dialogHeight = fheroes2::getDialogHeight( emptyText, body, Dialog::OK, elementUI );
+                }
+
+                fheroes2::showMessage( emptyText, body, Dialog::OK, elementUI );
+                fheroes2::showMessage( emptyText, emptyText, Dialog::OK, secondDialogUIElement );
+            }
+            else {
+                fheroes2::showMessage( emptyText, body, Dialog::OK, elementUI );
+            }
         }
 
         // PickupArtifact() has a built-in check for Artifact correctness, the presence of a magic book
@@ -2961,7 +3013,8 @@ namespace
         hero.PickupArtifact( art );
 
         if ( mapEvent->troop.isValid() && !hero.GetArmy().JoinTroop( mapEvent->troop ) ) {
-            assert( troopUI );
+            assert( troopUI || Game::isHeadlessMode() );
+            (void)troopUI;
 
             const fheroes2::Text monsterBody( _( "The monsters cannot join your full army. Insulted by this, they run away." ), fheroes2::FontType::normalWhite(),
                                               Settings::Get().getCurrentMapInfo().getSupportedLanguage() );
@@ -2996,7 +3049,11 @@ namespace
                 std::move( title ),
                 _( "You come upon an obelisk made from a type of stone you have never seen before. Staring at it intensely, the smooth surface suddenly changes to an inscription. The inscription is a piece of a lost ancient map. Quickly you copy down the piece and the inscription vanishes as abruptly as it appeared." ),
                 Dialog::OK );
-            kingdom.PuzzleMaps().ShowMapsDialog();
+            ResolutionPrompt puzzlePrompt;
+            puzzlePrompt.type = ResolutionPromptType::ObeliskPuzzle;
+            if ( !tryRequestResolutionPrompt( puzzlePrompt ).has_value() && !Game::isHeadlessMode() ) {
+                kingdom.PuzzleMaps().ShowMapsDialog();
+            }
         }
         else {
             fheroes2::showStandardTextMessage( std::move( title ), _( "You have already been to this obelisk." ), Dialog::OK );
@@ -3096,7 +3153,11 @@ namespace
                 Dialog::OK );
         }
 
-        Dialog::ThievesGuild( true );
+        ResolutionPrompt thievesGuildPrompt;
+        thievesGuildPrompt.type = ResolutionPromptType::ThievesGuild;
+        if ( !tryRequestResolutionPrompt( thievesGuildPrompt ).has_value() && !Game::isHeadlessMode() ) {
+            Dialog::ThievesGuild( true );
+        }
     }
 
     void ActionToDaemonCave( Heroes & hero, const MP2::MapObjectType objectType, const int32_t dst_index )
@@ -3250,7 +3311,9 @@ namespace
                     }
 
                     // Hero' spell points and army could have changed. Update heroes icons and status area.
-                    Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+                    if ( !Game::isHeadlessMode() ) {
+                        Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+                    }
 
                     if ( res.isAttackerWin() ) {
                         hero.IncreaseExperience( res.getAttackerExperience() );
@@ -3486,7 +3549,9 @@ namespace
                 prisoner->Recruit( hero.GetColor(), Maps::GetPoint( dst_index ) );
 
                 // Update the kingdom heroes list including the scrollbar.
-                Interface::AdventureMap::Get().GetIconsPanel().resetIcons( ICON_HEROES );
+                if ( !Game::isHeadlessMode() ) {
+                    Interface::AdventureMap::Get().GetIconsPanel().resetIcons( ICON_HEROES );
+                }
             }
         }
         else {

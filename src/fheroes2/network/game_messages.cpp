@@ -93,7 +93,7 @@ namespace Network
             uint8_t accepted = 0;
             DecisionOrder decoded;
             stream >> decisionType >> decoded.value >> decoded.objectIndex >> decoded.secondaryIndex >> decoded.count >> decoded.count2 >> accepted;
-            if ( stream.fail() || decisionType > static_cast<uint8_t>( DecisionType::MeetingAction ) || accepted > 1 ) {
+            if ( stream.fail() || decisionType > static_cast<uint8_t>( DecisionType::TextInput ) || accepted > 1 ) {
                 return false;
             }
             decoded.type = static_cast<DecisionType>( decisionType );
@@ -112,9 +112,10 @@ namespace Network
             writeString( stream, prompt.body );
             stream << prompt.minValue << prompt.maxValue << prompt.step << prompt.selectedValue << prompt.gold << prompt.experience << prompt.totalGold
                    << prompt.neededExperience << prompt.heroId << prompt.secondHeroId << prompt.primarySkill << prompt.secondarySkill1 << prompt.secondarySkill2
-                   << prompt.secondaryLevel1 << prompt.secondaryLevel2 << prompt.monsterId << prompt.available
+                   << prompt.secondaryLevel1 << prompt.secondaryLevel2 << prompt.monsterId << prompt.available << prompt.maxLength
                    << static_cast<uint8_t>( prompt.allowDowngradedMonster ? 1U : 0U )
-                   << static_cast<uint8_t>( prompt.fromTradingPost ? 1U : 0U );
+                   << static_cast<uint8_t>( prompt.fromTradingPost ? 1U : 0U )
+                   << static_cast<uint8_t>( prompt.multiLine ? 1U : 0U );
         }
 
         bool readResolutionPrompt( IStreamBase & stream, ResolutionPrompt & prompt )
@@ -122,9 +123,10 @@ namespace Network
             uint8_t promptType = 0;
             uint8_t allowDowngraded = 0;
             uint8_t fromTradingPost = 0;
+            uint8_t multiLine = 0;
             ResolutionPrompt decoded;
             stream >> promptType;
-            if ( stream.fail() || promptType > static_cast<uint8_t>( ResolutionPromptType::Meeting ) ) {
+            if ( stream.fail() || promptType > static_cast<uint8_t>( ResolutionPromptType::ThievesGuild ) ) {
                 return false;
             }
             decoded.type = static_cast<ResolutionPromptType>( promptType );
@@ -134,13 +136,14 @@ namespace Network
             }
             stream >> decoded.minValue >> decoded.maxValue >> decoded.step >> decoded.selectedValue >> decoded.gold >> decoded.experience
                 >> decoded.totalGold >> decoded.neededExperience >> decoded.heroId >> decoded.secondHeroId >> decoded.primarySkill >> decoded.secondarySkill1
-                >> decoded.secondarySkill2 >> decoded.secondaryLevel1 >> decoded.secondaryLevel2 >> decoded.monsterId >> decoded.available >> allowDowngraded
-                >> fromTradingPost;
-            if ( stream.fail() || allowDowngraded > 1 || fromTradingPost > 1 ) {
+                >> decoded.secondarySkill2 >> decoded.secondaryLevel1 >> decoded.secondaryLevel2 >> decoded.monsterId >> decoded.available
+                >> decoded.maxLength >> allowDowngraded >> fromTradingPost >> multiLine;
+            if ( stream.fail() || allowDowngraded > 1 || fromTradingPost > 1 || multiLine > 1 ) {
                 return false;
             }
             decoded.allowDowngradedMonster = ( allowDowngraded != 0 );
             decoded.fromTradingPost = ( fromTradingPost != 0 );
+            decoded.multiLine = ( multiLine != 0 );
             prompt = std::move( decoded );
             return true;
         }

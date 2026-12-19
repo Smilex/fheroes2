@@ -244,6 +244,26 @@ namespace
             }
             break;
         }
+        case ResolutionPromptType::TextInput: {
+            std::string answer;
+            const bool accepted = Dialog::inputString( fheroes2::Text{ prompt.header, fheroes2::FontType::normalYellow() },
+                                                       fheroes2::Text{ prompt.body, fheroes2::FontType::normalWhite() }, answer, prompt.maxLength,
+                                                       prompt.multiLine, {} );
+            DecisionOrder decision;
+            decision.type = DecisionType::TextInput;
+            decision.accepted = accepted;
+            decision.payload.assign( answer.begin(), answer.end() );
+            decisions.push_back( std::move( decision ) );
+            break;
+        }
+        case ResolutionPromptType::ObeliskPuzzle:
+            if ( session.localColor() != PlayerColor::NONE ) {
+                world.GetKingdom( session.localColor() ).PuzzleMaps().ShowMapsDialog();
+            }
+            break;
+        case ResolutionPromptType::ThievesGuild:
+            Dialog::ThievesGuild( true );
+            break;
         default:
             break;
         }
@@ -758,6 +778,10 @@ void Game::DialogPlayers( const PlayerColor color, std::string title, std::strin
 
 void Game::OpenCastleDialog( Castle & castle, bool updateFocus /* = true */, const bool renderBackgroundDialog /* = true */ )
 {
+    if ( Game::isHeadlessMode() ) {
+        return;
+    }
+
     // setup cursor
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 

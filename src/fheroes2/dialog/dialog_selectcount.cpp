@@ -34,6 +34,7 @@
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
 #include "game_turn_orders.h"
+#include "game.h"
 #include "game_delays.h"
 #include "icn.h"
 #include "image.h"
@@ -264,6 +265,37 @@ bool Dialog::SelectCount( std::string header, const int32_t min, const int32_t m
 bool Dialog::inputString( const fheroes2::TextBase & title, const fheroes2::TextBase & body, std::string & result, const size_t charLimit, const bool isMultiLine,
                           const std::optional<fheroes2::SupportedLanguage> & textLanguage )
 {
+    {
+        DecisionOrder decision;
+        if ( consumeResolutionDecision( DecisionType::TextInput, decision ) ) {
+            result.assign( decision.payload.begin(), decision.payload.end() );
+            return decision.accepted;
+        }
+    }
+
+    {
+        ResolutionPrompt prompt;
+        prompt.type = ResolutionPromptType::TextInput;
+        prompt.header = title.text();
+        prompt.body = body.text();
+        prompt.maxLength = static_cast<uint32_t>( charLimit );
+        prompt.multiLine = isMultiLine;
+
+        if ( const std::optional<std::vector<DecisionOrder>> forwarded = tryRequestResolutionPrompt( prompt ); forwarded.has_value() ) {
+            if ( forwarded->size() == 1 && forwarded->front().type == DecisionType::TextInput ) {
+                const DecisionOrder & remoteDecision = forwarded->front();
+                result.assign( remoteDecision.payload.begin(), remoteDecision.payload.end() );
+                recordResolutionDecision( remoteDecision );
+                return remoteDecision.accepted;
+            }
+        }
+    }
+
+    if ( Game::isHeadlessMode() ) {
+        result.clear();
+        return false;
+    }
+
     fheroes2::Display & display = fheroes2::Display::instance();
 
     // setup cursor

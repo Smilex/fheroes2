@@ -513,6 +513,11 @@ void Heroes::FadeOut( const int animSpeedMultiplier, const fheroes2::Point & off
 {
     assert( animSpeedMultiplier > 0 );
 
+    if ( Game::isHeadlessMode() ) {
+        _alphaValue = 0;
+        return;
+    }
+
     if ( !_isInVisibleMapArea() ) {
         return;
     }
@@ -553,6 +558,11 @@ void Heroes::FadeOut( const int animSpeedMultiplier, const fheroes2::Point & off
 void Heroes::FadeIn( const int animSpeedMultiplier, const fheroes2::Point & offset /* = {} */ ) const
 {
     assert( animSpeedMultiplier > 0 );
+
+    if ( Game::isHeadlessMode() ) {
+        _alphaValue = 255;
+        return;
+    }
 
     if ( !_isInVisibleMapArea() ) {
         return;
