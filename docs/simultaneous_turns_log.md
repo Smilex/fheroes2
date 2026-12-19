@@ -1572,3 +1572,17 @@ no source edits before Step 0 map; no commits on master.
     reports the encounter without mutating armies.
 - Verification: default Make build 71 passed, 0 failed; GNS-enabled CMake build
   73 passed, 0 failed.
+
+
+## Battle barrier without queued movement
+
+- Battles now discard pending and newly arriving `LiveMove` requests instead of
+  queueing them for execution after the battle. The host clears its live-move
+  queue when a battle starts and ignores live moves received while a battle or
+  authoritative resolution is active.
+- Clients remain in the waiting/battle overlay during the battle, apply the
+  authoritative post-battle world state, and then return control so players
+  can choose their next moves themselves.
+- Added/verified waiting status and battle-block flow via the headless test
+  suite. Default Make build 71 passed, 0 failed; GNS-enabled CMake build 73
+  passed, 0 failed.

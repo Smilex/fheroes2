@@ -166,6 +166,7 @@ namespace Network
         size_t _remoteBattleBatchIndex{ 0 };
         bool _remoteBattleActive{ false };
         bool _remoteBattleReady{ false };
+        bool _battleInProgress{ false };
         bool _orderingPhase{ false };
         std::string _lastWaitingStatus;
         WaitUiCallback _waitUiCallback;

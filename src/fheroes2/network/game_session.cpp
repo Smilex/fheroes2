@@ -113,12 +113,13 @@ namespace Network
             broadcastBattleEvent( event );
         };
         _battleObserver.onResult = [this]( const Battle::Result & result ) {
+            _battleInProgress = false;
             Battle::TraceEvent event;
             event.type = Battle::TraceEventType::Result;
             event.battleSeed = _battleSeed;
             event.result = result;
             broadcastBattleEvent( event );
-            if ( _activeResolutionColor != PlayerColor::NONE ) {
+            if ( !_orderingPhase && _activeResolutionColor != PlayerColor::NONE ) {
                 broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
             }
         };
@@ -517,6 +518,13 @@ namespace Network
                 }
             }
             else if ( event.message.type == MessageType::LiveMove ) {
+                if ( _activeResolutionColor != PlayerColor::NONE || _battleInProgress ) {
+                    // Do not queue overworld live moves during a battle or
+                    // during authoritative resolution. Players choose again
+                    // after the battle finishes.
+                    break;
+                }
+
                 TurnOrders orders;
                 PlayerColor moveColor = PlayerColor::NONE;
                 std::vector<PlayerOrder> prefix;
@@ -556,6 +564,12 @@ namespace Network
     void HostGameSession::handleBattleSetup( const uint64_t battleSeed, const Battle::Setup & setup )
     {
         _battleSeed = battleSeed;
+        _battleInProgress = true;
+
+        // A battle opens an overworld movement barrier. Players decide their
+        // next moves after the battle instead of having queued live moves
+        // executed automatically once the battle ends.
+        _pendingLiveMoves.clear();
 
         Battle::TraceEvent event;
         event.type = Battle::TraceEventType::Setup;
@@ -626,7 +640,9 @@ namespace Network
 
         _remoteBattleActive = _remoteBattleReady;
         _remoteBattleBatchIndex = 0;
-        broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
+        if ( !_orderingPhase ) {
+            broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
+        }
     }
 
     bool HostGameSession::consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions )
@@ -848,7 +864,17 @@ namespace Network
             }
         }
 
-        return broadcastWorldState();
+        const bool broadcasted = broadcastWorldState();
+        if ( broadcasted && _orderingPhase ) {
+            if ( missingOrderColors().empty() ) {
+                broadcastTurnStatus( TurnStatusState::None, {} );
+            }
+            else {
+                _lastWaitingStatus.clear();
+                updateOrderWaitingStatus();
+            }
+        }
+        return broadcasted;
     }
 
     bool HostGameSession::resolveTurn( std::vector<TurnResolutionResult> & results, const bool interactive, const bool broadcastFinalState )
