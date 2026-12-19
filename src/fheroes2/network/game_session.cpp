@@ -161,6 +161,19 @@ namespace Network
     {
         _localColor = _humanColors.empty() ? PlayerColor::NONE : _humanColors.front();
 
+        _heroMoveObserver.onMoveStart = [this]( const PlayerColor color, const PlayerOrder & order ) {
+            if ( _session.joinedPeers().empty() ) {
+                return;
+            }
+            broadcastHeroMoveStart( color, order );
+        };
+        _heroMoveObserver.onMoveEnd = [this]( const PlayerColor /* color */, const PlayerOrder & /* order */ ) {
+            if ( _session.joinedPeers().empty() ) {
+                return;
+            }
+            syncWorldState();
+        };
+
         _battleObserver.onSetup = [this]( const uint64_t seed, const Battle::Setup & setup ) { handleBattleSetup( seed, setup ); };
         _battleObserver.onEntry = [this]( const Battle::TraceEntry & entry ) {
             Battle::TraceEvent event;
@@ -1314,6 +1327,7 @@ namespace Network
 
             TurnResolutionResult result;
             const BattleTraceObserverScope observerScope( &_battleObserver );
+            const HeroMoveObserverScope heroMoveObserverScope( &_heroMoveObserver );
             const fheroes2::GameMode mode = Game::ResolveTurnOrders( *orders, result, interactive );
             if ( mode != fheroes2::GameMode::CANCEL ) {
                 return false;

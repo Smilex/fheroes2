@@ -6558,6 +6558,141 @@ return false;
         return client.isHostShutdown() && !client.isJoined();
     }
 
+    bool testNetworkSubmittedMoveAnimationStream( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+
+        const int32_t hostHeroId = hostHero->GetID();
+        const int32_t remoteHeroId = remoteHero->GetID();
+        hostHero->GetPath().Reset();
+        hostHero->SetMove( false );
+        remoteHero->GetPath().Reset();
+        remoteHero->SetMove( false );
+        hostHero->Move2Dest( runStart + 4 );
+        remoteHero->Move2Dest( runStart );
+        for ( const PlayerColor color : humanColors ) {
+            currentWorld.ClearFog( color );
+        }
+        currentWorld.resetPathfinder();
+
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !collectHeroMoveOrder( hostOrders, *hostHero, runStart + 3 ) ) {
+            return false;
+        }
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        if ( !collectHeroMoveOrder( remoteOrders, *remoteHero, runStart + 1 ) ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "queued-move-map", humanColors, "HostQueued" );
+        Network::ClientGameSession client( *clientTransport, "queued-move-map", "RemoteQueued", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24705 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor ) {
+            return false;
+        }
+        if ( !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> preTurnState = Game::SerializeWorldState();
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, false ) || results.size() != 2 ) {
+            return false;
+        }
+
+        if ( !Game::DeserializeWorldState( preTurnState ) ) {
+            return false;
+        }
+
+        const uint32_t updatesBefore = client.worldStateUpdates();
+        client.process();
+        if ( client.worldStateUpdates() != updatesBefore ) {
+            return false;
+        }
+
+        TurnOrders firstMove;
+        TurnOrders secondMove;
+        if ( !client.takePendingLiveMove( firstMove ) || !client.takePendingLiveMove( secondMove ) || firstMove.orders.size() != 1
+             || secondMove.orders.size() != 1 ) {
+            return false;
+        }
+
+        const PlayerOrder & firstOrder = firstMove.orders.front();
+        const PlayerOrder & secondOrder = secondMove.orders.front();
+        if ( firstMove.color != hostColor || firstOrder.type != OrderType::MoveHero || firstOrder.heroId != hostHeroId
+             || firstOrder.tileIndex != runStart + 3 || firstOrder.path.empty() || firstOrder.path.front().GetFrom() != runStart + 4
+             || firstOrder.path.front().GetIndex() != runStart + 3 || secondMove.color != remoteColor || secondOrder.type != OrderType::MoveHero
+             || secondOrder.heroId != remoteHeroId || secondOrder.tileIndex != runStart + 1 || secondOrder.path.empty()
+             || secondOrder.path.front().GetFrom() != runStart || secondOrder.path.front().GetIndex() != runStart + 1 ) {
+            return false;
+        }
+
+        if ( !client.applyNextDeferredWorldState() || client.worldStateUpdates() != updatesBefore + 1 ) {
+            return false;
+        }
+        if ( !client.applyNextDeferredWorldState() || client.worldStateUpdates() != updatesBefore + 2 ) {
+            return false;
+        }
+
+        const Heroes * movedHostHero = currentWorld.GetHeroes( hostHeroId );
+        const Heroes * movedRemoteHero = currentWorld.GetHeroes( remoteHeroId );
+        if ( movedHostHero == nullptr || movedRemoteHero == nullptr || movedHostHero->GetIndex() != runStart + 3
+             || movedRemoteHero->GetIndex() != runStart + 1 ) {
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testNetworkAIMoveAnimationStream( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -8429,6 +8564,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.remote_battle_monster_removed", [&mapPath]() { return testRemoteBattleMonsterRemoved( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },
         { "state.network.ai_move_animation_stream", [&mapPath]() { return testNetworkAIMoveAnimationStream( mapPath ); } },
+        { "state.network.submitted_move_animation_stream", [&mapPath]() { return testNetworkSubmittedMoveAnimationStream( mapPath ); } },
         { "state.network.host_shutdown_message", [&mapPath]() { return testNetworkHostShutdownMessage( mapPath ); } },
         { "state.network.camera_sleep_state", [&mapPath]() { return testNetworkCameraSleepState( mapPath ); } },
         { "state.network.client_focus_and_battle_settings", [&mapPath]() { return testNetworkClientFocusAndBattleSettings( mapPath ); } },

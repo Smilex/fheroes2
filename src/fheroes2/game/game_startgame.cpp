@@ -3122,6 +3122,27 @@ fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResol
 
         hero->SetMove( true );
 
+        const HeroMoveObserver * moveObserver = activeHeroMoveObserver();
+        PlayerOrder streamedOrder;
+        bool moveStreamStarted = false;
+        const auto finishMoveStream = [&]() {
+            if ( moveStreamStarted && moveObserver != nullptr && moveObserver->onMoveEnd ) {
+                moveObserver->onMoveEnd( orders.color, streamedOrder );
+            }
+            moveStreamStarted = false;
+        };
+        if ( moveObserver != nullptr && moveObserver->onMoveStart != nullptr && !pathToUse.empty() ) {
+            streamedOrder = order;
+            streamedOrder.path = pathToUse;
+            const int32_t destinationIndex = pathToUse.back().GetIndex();
+            streamedOrder.tileIndex = destinationIndex;
+            streamedOrder.destinationObjectType = world.getTile( destinationIndex ).getMainObjectType();
+            streamedOrder.destinationObjectOwner = world.ColorCapturedObject( destinationIndex );
+            streamedOrder.pathShown = false;
+            moveObserver->onMoveStart( orders.color, streamedOrder );
+            moveStreamStarted = true;
+        }
+
         size_t safetyCounter = 0;
         const size_t maxSteps = world.getSize() * 2 + 100;
 
@@ -3140,6 +3161,7 @@ fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResol
 
                 if ( gameState != fheroes2::GameMode::CANCEL ) {
                     hero->SetMove( false );
+                    finishMoveStream();
 
                     return gameState;
                 }
@@ -3147,6 +3169,7 @@ fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResol
         }
 
         hero->SetMove( false );
+        finishMoveStream();
     }
 
     return fheroes2::GameMode::CANCEL;

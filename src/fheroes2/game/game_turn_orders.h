@@ -240,6 +240,29 @@ private:
 
 const Battle::TraceObserver * activeBattleTraceObserver();
 
+// Observes movement of non-interactive (authoritative) hero orders so a
+// network host can stream queued turn movement animations to waiting clients.
+struct HeroMoveObserver
+{
+    std::function<void( PlayerColor, const PlayerOrder & )> onMoveStart;
+    std::function<void( PlayerColor, const PlayerOrder & )> onMoveEnd;
+};
+
+class HeroMoveObserverScope final
+{
+public:
+    explicit HeroMoveObserverScope( const HeroMoveObserver * observer );
+    ~HeroMoveObserverScope();
+
+    HeroMoveObserverScope( const HeroMoveObserverScope & ) = delete;
+    HeroMoveObserverScope & operator=( const HeroMoveObserverScope & ) = delete;
+
+private:
+    const HeroMoveObserver * _previousObserver{ nullptr };
+};
+
+const HeroMoveObserver * activeHeroMoveObserver();
+
 // Supplies explicit battle command orders during turn resolution.
 class BattleCommandProviderScope final
 {

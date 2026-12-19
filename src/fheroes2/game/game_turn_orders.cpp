@@ -73,6 +73,7 @@ namespace
     const PlayerOrder * activeResolutionOrder = nullptr;
     PlayerColor activeResolutionOrderColor = PlayerColor::NONE;
     const Battle::TraceObserver * activeBattleObserver = nullptr;
+    const HeroMoveObserver * activeHeroMoveObserverPtr = nullptr;
     const Battle::CommandProvider * activeBattleCommandProviderPtr = nullptr;
     const ResolutionPromptRequester * activePromptRequester = nullptr;
 
@@ -304,6 +305,22 @@ BattleTraceObserverScope::~BattleTraceObserverScope()
 const Battle::TraceObserver * activeBattleTraceObserver()
 {
     return activeBattleObserver;
+}
+
+HeroMoveObserverScope::HeroMoveObserverScope( const HeroMoveObserver * observer )
+    : _previousObserver( activeHeroMoveObserverPtr )
+{
+    activeHeroMoveObserverPtr = observer;
+}
+
+HeroMoveObserverScope::~HeroMoveObserverScope()
+{
+    activeHeroMoveObserverPtr = _previousObserver;
+}
+
+const HeroMoveObserver * activeHeroMoveObserver()
+{
+    return activeHeroMoveObserverPtr;
 }
 
 BattleCommandProviderScope::BattleCommandProviderScope( const Battle::CommandProvider * provider )

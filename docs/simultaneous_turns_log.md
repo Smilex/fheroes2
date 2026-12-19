@@ -1917,3 +1917,20 @@ no source edits before Step 0 map; no commits on master.
     receives a turn request and retreats through a command batch.
 - Verification: default Make build 88 passed, 0 failed; GNS-enabled CMake build
   90 passed, 0 failed.
+
+## Animate submitted hero movement on waiting clients
+
+- Added a `HeroMoveObserver` scope around non-interactive turn resolution so
+  the host streams queued `MoveHero` orders to waiting clients:
+  - before each resolved move the host broadcasts a `LiveMoveStart` event with
+    the actual validated path and destination;
+  - after each resolved move it broadcasts the matching authoritative snapshot;
+  - waiting clients reuse the existing live-move animation path, preserving
+    sleep camera follow, manual camera movement tracking and deferred snapshot
+    ordering.
+- Added headless test:
+  - `state.network.submitted_move_animation_stream`: verifies queued host and
+    remote hero movement events and deferred snapshots are delivered in order
+    and update both heroes after being applied.
+- Verification: default Make build 89 passed, 0 failed; GNS-enabled CMake build
+  91 passed, 0 failed.

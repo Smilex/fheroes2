@@ -190,6 +190,7 @@ namespace Network
         };
         std::deque<PendingLiveMove> _pendingLiveMoves;
         Battle::TraceObserver _battleObserver;
+        HeroMoveObserver _heroMoveObserver;
         PlayerColor _activeResolutionColor{ PlayerColor::NONE };
         bool _localManualBattle{ false };
         bool _allowHostBattleInterfaceOverride{ false };
