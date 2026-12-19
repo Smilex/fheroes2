@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Network
@@ -47,8 +48,22 @@ namespace Network
 
     struct Endpoint
     {
+        Endpoint() = default;
+
+        Endpoint( std::string address_, const uint16_t port_ )
+            : address( std::move( address_ ) )
+            , port( port_ )
+        {}
+
         std::string address;
         uint16_t port{ 0 };
+        // Non-empty room enables rendezvous/ICE P2P mode. address/port then
+        // identify the rendezvous signaling server rather than the host.
+        std::string room;
+        std::string stunServers;
+        std::string turnServers;
+        std::string turnUser;
+        std::string turnPassword;
     };
 
     struct Message

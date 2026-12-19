@@ -2215,7 +2215,6 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 bool clientBattleFinished = false;
                 const bool clientBattleActive = processClientInteractiveBattle( *networkSession, clientBattleFinished );
                 if ( clientBattleActive ) {
-                    LocalEvent & le = LocalEvent::Get();
                     if ( !le.HandleEvents() ) {
                         if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                             return fheroes2::GameMode::QUIT_GAME;

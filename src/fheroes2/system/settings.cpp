@@ -391,6 +391,30 @@ bool Settings::Read( const std::string & filePath )
         }
     }
 
+    if ( config.Exists( "network relay server" ) ) {
+        _networkRelayServer = config.StrParams( "network relay server" );
+    }
+
+    if ( config.Exists( "network room" ) ) {
+        _networkRoom = config.StrParams( "network room" );
+    }
+
+    if ( config.Exists( "network stun servers" ) ) {
+        _networkStunServers = config.StrParams( "network stun servers" );
+    }
+
+    if ( config.Exists( "network turn server" ) ) {
+        _networkTurnServer = config.StrParams( "network turn server" );
+    }
+
+    if ( config.Exists( "network turn username" ) ) {
+        _networkTurnUser = config.StrParams( "network turn username" );
+    }
+
+    if ( config.Exists( "network turn password" ) ) {
+        _networkTurnPassword = config.StrParams( "network turn password" );
+    }
+
     if ( config.Exists( "save file sorting" ) ) {
         if ( config.StrParams( "save file sorting" ) == "date" ) {
             _saveFileSortType = SaveFileSortingMethod::TIMESTAMP;
@@ -604,6 +628,24 @@ std::string Settings::getOptionsString() const
 
     os << std::endl << "# Network port" << std::endl;
     os << "network port = " << _networkPort << std::endl;
+
+    os << std::endl << "# Network rendezvous/signaling server (host or host:port, empty for direct connections)" << std::endl;
+    os << "network relay server = " << _networkRelayServer << std::endl;
+
+    os << std::endl << "# Network rendezvous room code" << std::endl;
+    os << "network room = " << _networkRoom << std::endl;
+
+    os << std::endl << "# Network STUN server list for rendezvous P2P connections" << std::endl;
+    os << "network stun servers = " << _networkStunServers << std::endl;
+
+    os << std::endl << "# Network TURN relay server for rendezvous P2P connections" << std::endl;
+    os << "network turn server = " << _networkTurnServer << std::endl;
+
+    os << std::endl << "# Network TURN username" << std::endl;
+    os << "network turn username = " << _networkTurnUser << std::endl;
+
+    os << std::endl << "# Network TURN password" << std::endl;
+    os << "network turn password = " << _networkTurnPassword << std::endl;
 
     return os.str();
 }

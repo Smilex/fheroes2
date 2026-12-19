@@ -451,6 +451,66 @@ public:
         }
     }
 
+    const std::string & getNetworkRelayServer() const
+    {
+        return _networkRelayServer;
+    }
+
+    void setNetworkRelayServer( std::string server )
+    {
+        _networkRelayServer = std::move( server );
+    }
+
+    const std::string & getNetworkRoom() const
+    {
+        return _networkRoom;
+    }
+
+    void setNetworkRoom( std::string room )
+    {
+        _networkRoom = std::move( room );
+    }
+
+    const std::string & getNetworkStunServers() const
+    {
+        return _networkStunServers;
+    }
+
+    void setNetworkStunServers( std::string servers )
+    {
+        _networkStunServers = std::move( servers );
+    }
+
+    const std::string & getNetworkTurnServer() const
+    {
+        return _networkTurnServer;
+    }
+
+    void setNetworkTurnServer( std::string server )
+    {
+        _networkTurnServer = std::move( server );
+    }
+
+    const std::string & getNetworkTurnUser() const
+    {
+        return _networkTurnUser;
+    }
+
+    void setNetworkTurnUser( std::string user )
+    {
+        _networkTurnUser = std::move( user );
+    }
+
+    const std::string & getNetworkTurnPassword() const
+    {
+        return _networkTurnPassword;
+    }
+
+    void setNetworkTurnPassword( std::string password )
+    {
+        _networkTurnPassword = std::move( password );
+    }
+
     static const std::vector<std::string> & GetRootDirs();
 
     static ListFiles FindFiles( const std::string & prefixDir, const std::string & fileNameFilter, const bool exactMatch );
@@ -485,6 +545,12 @@ private:
     std::string _networkPlayerName;
     std::string _networkHostAddress{ "127.0.0.1" };
     uint16_t _networkPort{ 24567 };
+    std::string _networkRelayServer;
+    std::string _networkRoom;
+    std::string _networkStunServers;
+    std::string _networkTurnServer;
+    std::string _networkTurnUser;
+    std::string _networkTurnPassword;
 
     Maps::FileInfo _currentMapInfo;
 

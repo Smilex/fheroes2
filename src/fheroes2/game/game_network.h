@@ -77,6 +77,12 @@ namespace Game
         bool loadSaveRequested{ false };
         std::string address;
         uint16_t port{ 24567 };
+        std::string relayServer;
+        std::string room;
+        std::string stunServers;
+        std::string turnServer;
+        std::string turnUser;
+        std::string turnPassword;
         std::string playerName;
         uint8_t humanPlayerCount{ 2 };
         bool spectator{ false };

@@ -2768,21 +2768,44 @@ namespace
         const std::string previousName = conf.getNetworkPlayerName();
         const std::string previousAddress = conf.getNetworkHostAddress();
         const uint16_t previousPort = conf.getNetworkPort();
+        const std::string previousRelay = conf.getNetworkRelayServer();
+        const std::string previousRoom = conf.getNetworkRoom();
+        const std::string previousStun = conf.getNetworkStunServers();
+        const std::string previousTurn = conf.getNetworkTurnServer();
+        const std::string previousTurnUser = conf.getNetworkTurnUser();
+        const std::string previousTurnPassword = conf.getNetworkTurnPassword();
 
         conf.setNetworkPlayerName( "AliceNet" );
         conf.setNetworkHostAddress( "192.168.10.25" );
         conf.setNetworkPort( 24655 );
+        conf.setNetworkRelayServer( "relay.example.com:24568" );
+        conf.setNetworkRoom( "island42" );
+        conf.setNetworkStunServers( "stun.example.com:3478" );
+        conf.setNetworkTurnServer( "turn.example.com:3478" );
+        conf.setNetworkTurnUser( "alice" );
+        conf.setNetworkTurnPassword( "secret" );
 
         const std::string options = conf.getOptionsString();
-        const bool present = options.find( "network player name = AliceNet" ) != std::string::npos
-                             && options.find( "network host address = 192.168.10.25" ) != std::string::npos
-                             && options.find( "network port = 24655" ) != std::string::npos
-                             && conf.getNetworkPlayerName() == "AliceNet" && conf.getNetworkHostAddress() == "192.168.10.25"
-                             && conf.getNetworkPort() == 24655;
+        const bool present
+            = options.find( "network player name = AliceNet" ) != std::string::npos && options.find( "network host address = 192.168.10.25" ) != std::string::npos
+              && options.find( "network port = 24655" ) != std::string::npos && options.find( "network relay server = relay.example.com:24568" ) != std::string::npos
+              && options.find( "network room = island42" ) != std::string::npos && options.find( "network stun servers = stun.example.com:3478" ) != std::string::npos
+              && options.find( "network turn server = turn.example.com:3478" ) != std::string::npos
+              && options.find( "network turn username = alice" ) != std::string::npos && options.find( "network turn password = secret" ) != std::string::npos
+              && conf.getNetworkPlayerName() == "AliceNet" && conf.getNetworkHostAddress() == "192.168.10.25" && conf.getNetworkPort() == 24655
+              && conf.getNetworkRelayServer() == "relay.example.com:24568" && conf.getNetworkRoom() == "island42"
+              && conf.getNetworkStunServers() == "stun.example.com:3478" && conf.getNetworkTurnServer() == "turn.example.com:3478" && conf.getNetworkTurnUser() == "alice"
+              && conf.getNetworkTurnPassword() == "secret";
 
         conf.setNetworkPlayerName( previousName );
         conf.setNetworkHostAddress( previousAddress );
         conf.setNetworkPort( previousPort );
+        conf.setNetworkRelayServer( previousRelay );
+        conf.setNetworkRoom( previousRoom );
+        conf.setNetworkStunServers( previousStun );
+        conf.setNetworkTurnServer( previousTurn );
+        conf.setNetworkTurnUser( previousTurnUser );
+        conf.setNetworkTurnPassword( previousTurnPassword );
         return present;
     }
 
@@ -3944,6 +3967,38 @@ return false;
             return false;
         }
 
+        Game::NetworkLaunchOptions relayHost;
+        if ( !parseNetworkCli( { "--network-host", "map.fh2m", "--network-relay", "relay.example.com:25010", "--network-room", "island42", "--network-stun",
+                                 "stun.example.com:3478", "--network-turn", "turn.example.com:3478", "--network-turn-user", "alice", "--network-turn-password",
+                                 "secret" },
+                               relayHost )
+             || relayHost.mode != Game::NetworkLaunchOptions::Mode::Host || relayHost.relayServer != "relay.example.com:25010" || relayHost.room != "island42"
+             || relayHost.stunServers != "stun.example.com:3478" || relayHost.turnServer != "turn.example.com:3478" || relayHost.turnUser != "alice"
+             || relayHost.turnPassword != "secret" ) {
+            return false;
+        }
+
+        Game::NetworkLaunchOptions relayHostDefaultRoom;
+        if ( !parseNetworkCli( { "--network-host", "map.fh2m", "--network-relay", "relay.example.com" }, relayHostDefaultRoom )
+             || relayHostDefaultRoom.mode != Game::NetworkLaunchOptions::Mode::Host || relayHostDefaultRoom.relayServer != "relay.example.com"
+             || relayHostDefaultRoom.room != "24567" ) {
+            return false;
+        }
+
+        Game::NetworkLaunchOptions relayJoin;
+        if ( !parseNetworkCli( { "--network-join", "relay.example.com:25010", "--network-room", "island42" }, relayJoin )
+             || relayJoin.mode != Game::NetworkLaunchOptions::Mode::Join || relayJoin.address != "relay.example.com:25010"
+             || relayJoin.relayServer != "relay.example.com:25010" || relayJoin.room != "island42" ) {
+            return false;
+        }
+
+        Game::NetworkLaunchOptions implicitRelayJoin;
+        if ( !parseNetworkCli( { "--network-relay", "relay.example.com", "--network-room", "island42", "--network-spectator" }, implicitRelayJoin )
+             || implicitRelayJoin.mode != Game::NetworkLaunchOptions::Mode::Join || implicitRelayJoin.relayServer != "relay.example.com"
+             || implicitRelayJoin.address != "relay.example.com" || implicitRelayJoin.room != "island42" || !implicitRelayJoin.spectator ) {
+            return false;
+        }
+
         Game::NetworkLaunchOptions invalid;
         if ( parseNetworkCli( { "--network-host" }, invalid ) || parseNetworkCli( { "--network-host", "map", "--network-port", "0" }, invalid )
              || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-port", "70000" }, invalid )
@@ -3955,7 +4010,12 @@ return false;
              || parseNetworkCli( { "--network-host", "map", "--network-players", "7" }, invalid )
              || parseNetworkCli( { "--network-host", "map", "--network-players", "abc" }, invalid )
              || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-players", "3" }, invalid )
-             || parseNetworkCli( { "--network-host", "map", "--network-load", "save.savm" }, invalid ) ) {
+             || parseNetworkCli( { "--network-host", "map", "--network-load", "save.savm" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-room", "island42" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-relay", "relay.example.com:0" }, invalid )
+             || parseNetworkCli( { "--network-host", "map", "--network-relay", "relay.example.com", "--network-room", "bad room" }, invalid )
+             || parseNetworkCli( { "--network-join", "relay.example.com", "--network-room", "island42", "--network-relay", "other.example.com" }, invalid )
+             || parseNetworkCli( { "--network-join", "127.0.0.1", "--network-turn", "turn.example.com:3478" }, invalid ) ) {
             return false;
         }
 

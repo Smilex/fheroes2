@@ -66,6 +66,9 @@ namespace
 {
     std::chrono::steady_clock::time_point lastNetworkHostAIUpdate{};
 
+    constexpr uint16_t defaultRendezvousPort = 24568;
+    constexpr const char * defaultRendezvousRoom = "24567";
+
     struct NetworkSessionHolder
     {
         std::unique_ptr<Network::HostLobby> hostLobby;
@@ -84,8 +87,14 @@ namespace
         std::cerr << "Network options:\n"
                   << "  --network-host <map|save>   Host a game with a map or saved game file\n"
                   << "  --network-load <save>       Host a game loaded from a save file\n"
-                  << "  --network-join <address>    Join a host (address or address:port)\n"
-                  << "  --network-port <port>       Optional port (default 24567)\n"
+                  << "  --network-join <address>    Join a host or rendezvous server (address[:port])\n"
+                  << "  --network-port <port>       Optional direct host port (default 24567)\n"
+                  << "  --network-relay <server>    Host/join through a rendezvous server (default port 24568)\n"
+                  << "  --network-room <code>       Rendezvous room code (default 24567)\n"
+                  << "  --network-stun <servers>    Optional STUN server list for rendezvous P2P\n"
+                  << "  --network-turn <server>     Optional TURN relay server for strict NATs\n"
+                  << "  --network-turn-user <name>  TURN username\n"
+                  << "  --network-turn-password <p> TURN password\n"
                   << "  --network-name <name>       Optional player name\n"
                   << "  --network-players <count>   Host number of human players (2-6)\n"
                   << "  --network-spectator         Join as a spectator (join mode only)\n"
@@ -105,6 +114,62 @@ namespace
         }
         port = static_cast<uint16_t>( value );
         return true;
+    }
+
+    bool isValidNetworkRoom( const std::string & room )
+    {
+        if ( room.empty() || room.size() > 64 ) {
+            return false;
+        }
+        for ( const char character : room ) {
+            const bool valid = ( character >= 'a' && character <= 'z' ) || ( character >= 'A' && character <= 'Z' ) || ( character >= '0' && character <= '9' )
+                               || character == '_' || character == '-' || character == '.';
+            if ( !valid ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool parseRendezvousServer( const std::string & input, std::string & host, uint16_t & port )
+    {
+        if ( input.empty() ) {
+            return false;
+        }
+        for ( const char character : input ) {
+            if ( character == ' ' || character == '\t' || character == '\r' || character == '\n' || character == '/' || character == '\\' ) {
+                return false;
+            }
+        }
+
+        port = defaultRendezvousPort;
+        host.clear();
+        if ( input.front() == '[' ) {
+            const size_t bracketPos = input.find( ']' );
+            if ( bracketPos == std::string::npos || bracketPos <= 1 ) {
+                return false;
+            }
+            host = input.substr( 1, bracketPos - 1 );
+            if ( bracketPos + 1 < input.size() ) {
+                if ( input[bracketPos + 1] != ':' || !parsePort( input.substr( bracketPos + 2 ), port ) ) {
+                    return false;
+                }
+            }
+            return !host.empty();
+        }
+
+        const size_t firstColon = input.find( ':' );
+        const size_t lastColon = input.rfind( ':' );
+        if ( firstColon != std::string::npos && firstColon == lastColon ) {
+            host = input.substr( 0, firstColon );
+            if ( !parsePort( input.substr( firstColon + 1 ), port ) ) {
+                return false;
+            }
+        }
+        else {
+            host = input;
+        }
+        return !host.empty();
     }
 
     bool findMapForCli( const std::string & query, Maps::FileInfo & foundInfo )
@@ -236,7 +301,7 @@ namespace
         return 2;
     }
 
-    fheroes2::GameMode runHostLobbyUi( Network::HostLobby & lobby, const uint16_t port, const bool autoStart )
+    fheroes2::GameMode runHostLobbyUi( Network::HostLobby & lobby, const Network::Endpoint & endpoint, const bool autoStart )
     {
         fheroes2::Display & display = fheroes2::Display::instance();
         fheroes2::StandardWindow background( 560, 420, true, display );
@@ -330,12 +395,25 @@ namespace
                 const fheroes2::Text loadGameText( _( "LOAD GAME" ), fheroes2::FontType::smallWhite() );
                 loadGameText.draw( loadGameRect.x, loadGameRect.y + 2, loadGameRect.width, display );
 
-                fheroes2::Text ipText( std::string( _( "Host IP: " ) ) + localHostIPText(), fheroes2::FontType::normalWhite() );
-                ipText.fitToOneRow( roi.width - 32 );
-                ipText.draw( roi.x + 16, roi.y + 48, roi.width - 32, display );
+                if ( !endpoint.room.empty() ) {
+                    const std::string serverAddress
+                        = ( endpoint.address.find( ':' ) != std::string::npos ? "[" + endpoint.address + "]" : endpoint.address ) + ":" + std::to_string( endpoint.port );
+                    fheroes2::Text serverText( std::string( _( "Server: " ) ) + serverAddress, fheroes2::FontType::normalWhite() );
+                    serverText.fitToOneRow( roi.width - 32 );
+                    serverText.draw( roi.x + 16, roi.y + 48, roi.width - 32, display );
 
-                const fheroes2::Text portText( std::string( _( "Port: " ) ) + std::to_string( port ), fheroes2::FontType::normalWhite() );
-                portText.draw( roi.x + 16, roi.y + 66, roi.width - 32, display );
+                    fheroes2::Text roomText( std::string( _( "Room: " ) ) + endpoint.room, fheroes2::FontType::normalWhite() );
+                    roomText.fitToOneRow( roi.width - 32 );
+                    roomText.draw( roi.x + 16, roi.y + 66, roi.width - 32, display );
+                }
+                else {
+                    fheroes2::Text ipText( std::string( _( "Host IP: " ) ) + localHostIPText(), fheroes2::FontType::normalWhite() );
+                    ipText.fitToOneRow( roi.width - 32 );
+                    ipText.draw( roi.x + 16, roi.y + 48, roi.width - 32, display );
+
+                    const fheroes2::Text portText( std::string( _( "Port: " ) ) + std::to_string( endpoint.port ), fheroes2::FontType::normalWhite() );
+                    portText.draw( roi.x + 16, roi.y + 66, roi.width - 32, display );
+                }
 
                 const fheroes2::Text rosterTitle( _( "Players:" ), fheroes2::FontType::normalYellow() );
                 rosterTitle.draw( roi.x + 16, roi.y + 88, roi.width - 32, display );
@@ -871,32 +949,91 @@ fheroes2::GameMode Game::NetworkMenu()
     }
 
     uint16_t port = useCli ? launch.port : conf.getNetworkPort();
+    std::string relayServer = useCli ? launch.relayServer : conf.getNetworkRelayServer();
+    std::string room = useCli ? launch.room : conf.getNetworkRoom();
+    std::string stunServers = useCli ? launch.stunServers : conf.getNetworkStunServers();
+    std::string turnServer = useCli ? launch.turnServer : conf.getNetworkTurnServer();
+    std::string turnUser = useCli ? launch.turnUser : conf.getNetworkTurnUser();
+    std::string turnPassword = useCli ? launch.turnPassword : conf.getNetworkTurnPassword();
+
+    bool useRelay = !relayServer.empty();
     if ( !useCli ) {
-        std::string portText = std::to_string( port );
-        if ( !askText( isHost ? _( "Enter listen port:" ) : _( "Enter host port:" ), portText, 5 ) ) {
-            return fheroes2::GameMode::MAIN_MENU;
+        const int relayAnswer = fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Use a rendezvous server for NAT traversal?" ), Dialog::YES | Dialog::NO );
+        useRelay = ( relayAnswer == Dialog::YES );
+        if ( useRelay ) {
+            if ( !askText( _( "Enter rendezvous server:" ), relayServer, 128 ) || relayServer.empty() ) {
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+            if ( room.empty() || !isValidNetworkRoom( room ) ) {
+                room = defaultRendezvousRoom;
+            }
+            if ( !askText( _( "Enter room code:" ), room, 64 ) || !isValidNetworkRoom( room ) ) {
+                fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Invalid room code." ), Dialog::OK );
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+            conf.setNetworkRelayServer( relayServer );
+            conf.setNetworkRoom( room );
         }
-        const int portValue = std::atoi( portText.c_str() );
-        if ( portValue <= 0 || portValue > 65535 ) {
-            fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Invalid port number." ), Dialog::OK );
-            return fheroes2::GameMode::MAIN_MENU;
+        else {
+            relayServer.clear();
+            conf.setNetworkRelayServer( std::string() );
+            std::string portText = std::to_string( port );
+            if ( !askText( isHost ? _( "Enter listen port:" ) : _( "Enter host port:" ), portText, 5 ) ) {
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+            const int portValue = std::atoi( portText.c_str() );
+            if ( portValue <= 0 || portValue > 65535 ) {
+                fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Invalid port number." ), Dialog::OK );
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+            port = static_cast<uint16_t>( portValue );
+            conf.setNetworkPort( port );
         }
-        port = static_cast<uint16_t>( portValue );
-        conf.setNetworkPort( port );
     }
 
+    const auto makeEndpoint = [&]( const std::string & directAddress, const bool hostRole ) -> Network::Endpoint {
+        Network::Endpoint endpoint;
+        if ( useRelay ) {
+            std::string relayHost;
+            uint16_t relayPort = 0;
+            if ( !parseRendezvousServer( relayServer, relayHost, relayPort ) ) {
+                return endpoint;
+            }
+            endpoint.address = std::move( relayHost );
+            endpoint.port = relayPort;
+            endpoint.room = room;
+            endpoint.stunServers = stunServers;
+            endpoint.turnServers = turnServer;
+            endpoint.turnUser = turnUser;
+            endpoint.turnPassword = turnPassword;
+        }
+        else if ( hostRole ) {
+            endpoint = Network::Endpoint( std::string(), port );
+        }
+        else {
+            endpoint = Network::Endpoint( directAddress, port );
+        }
+        return endpoint;
+    };
+
     if ( isHost ) {
+        const Network::Endpoint endpoint = makeEndpoint( std::string(), true );
+        if ( endpoint.port == 0 || ( useRelay && ( endpoint.address.empty() || endpoint.room.empty() ) ) ) {
+            fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Invalid rendezvous server address." ), Dialog::OK );
+            return fheroes2::GameMode::MAIN_MENU;
+        }
+
         if ( !useCli ) {
             conf.Save( Settings::configFileName );
         }
 
         auto lobby = std::make_unique<Network::HostLobby>( std::move( transport ), mapId, playerName, humanColors, loadedFromSave );
-        if ( !lobby->start( Network::Endpoint{ "", port } ) ) {
+        if ( !lobby->start( endpoint ) ) {
             fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Unable to listen for connections." ), Dialog::OK );
             return fheroes2::GameMode::MAIN_MENU;
         }
 
-        const fheroes2::GameMode result = runHostLobbyUi( *lobby, port, useCli && launch.autoStart );
+        const fheroes2::GameMode result = runHostLobbyUi( *lobby, endpoint, useCli && launch.autoStart );
         if ( result == fheroes2::GameMode::START_GAME ) {
             networkSessionHolder().hostLobby = std::move( lobby );
         }
@@ -907,7 +1044,7 @@ fheroes2::GameMode Game::NetworkMenu()
     if ( useCli ) {
         address = launch.address;
     }
-    else {
+    else if ( !useRelay ) {
         address = conf.getNetworkHostAddress();
         if ( address.empty() ) {
             address = "127.0.0.1";
@@ -925,12 +1062,18 @@ fheroes2::GameMode Game::NetworkMenu()
         conf.Save( Settings::configFileName );
     }
 
+    const Network::Endpoint endpoint = makeEndpoint( address, false );
+    if ( endpoint.port == 0 || ( useRelay && ( endpoint.address.empty() || endpoint.room.empty() ) ) ) {
+        fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Invalid rendezvous server address." ), Dialog::OK );
+        return fheroes2::GameMode::MAIN_MENU;
+    }
+
     // Joining clients do not choose a map locally: the host's map ID and the
     // authoritative human-color assignment arrive during handshake and world
     // synchronization.
     auto lobby = std::make_unique<Network::ClientLobby>( std::move( transport ), std::string(), playerName, std::vector<PlayerColor>(), isSpectator, isSpectator,
                                                          false );
-    if ( !lobby->connect( Network::Endpoint{ address, port } ) ) {
+    if ( !lobby->connect( endpoint ) ) {
         fheroes2::showStandardTextMessage( _( "Network Game" ), _( "Unable to connect to host." ), Dialog::OK );
         return fheroes2::GameMode::MAIN_MENU;
     }
@@ -1106,6 +1249,8 @@ bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunch
     NetworkLaunchOptions parsed;
     bool portSpecified = false;
     bool embeddedPortSpecified = false;
+    bool relaySpecified = false;
+    bool joinAddressSpecified = false;
     uint16_t embeddedPort = 0;
 
     const auto extractValue = [&]( const int index, const std::string & arg, const char * flag, std::string & value ) -> int {
@@ -1169,7 +1314,93 @@ bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunch
             }
             parsed.mode = NetworkLaunchOptions::Mode::Join;
             parsed.address = std::move( value );
+            joinAddressSpecified = true;
             if ( arg == "--network-join" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        result = extractValue( i, arg, "--network-relay", value );
+        if ( result != 0 ) {
+            if ( relaySpecified || result < 0 || value.empty() ) {
+                std::cerr << "Invalid or duplicate --network-relay value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.relayServer = std::move( value );
+            relaySpecified = true;
+            if ( arg == "--network-relay" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        result = extractValue( i, arg, "--network-room", value );
+        if ( result != 0 ) {
+            if ( result < 0 || value.empty() || !isValidNetworkRoom( value ) ) {
+                std::cerr << "Invalid --network-room value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.room = std::move( value );
+            if ( arg == "--network-room" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        result = extractValue( i, arg, "--network-stun", value );
+        if ( result != 0 ) {
+            if ( result < 0 || value.empty() ) {
+                std::cerr << "Invalid --network-stun value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.stunServers = std::move( value );
+            if ( arg == "--network-stun" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        result = extractValue( i, arg, "--network-turn", value );
+        if ( result != 0 ) {
+            if ( result < 0 || value.empty() ) {
+                std::cerr << "Invalid --network-turn value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.turnServer = std::move( value );
+            if ( arg == "--network-turn" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        result = extractValue( i, arg, "--network-turn-user", value );
+        if ( result != 0 ) {
+            if ( result < 0 || value.empty() ) {
+                std::cerr << "Invalid --network-turn-user value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.turnUser = std::move( value );
+            if ( arg == "--network-turn-user" ) {
+                ++i;
+            }
+            continue;
+        }
+
+        result = extractValue( i, arg, "--network-turn-password", value );
+        if ( result != 0 ) {
+            if ( result < 0 || value.empty() ) {
+                std::cerr << "Invalid --network-turn-password value." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.turnPassword = std::move( value );
+            if ( arg == "--network-turn-password" ) {
                 ++i;
             }
             continue;
@@ -1244,6 +1475,11 @@ bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunch
         }
     }
 
+    if ( parsed.mode == NetworkLaunchOptions::Mode::None && relaySpecified ) {
+        parsed.mode = NetworkLaunchOptions::Mode::Join;
+        parsed.address = parsed.relayServer;
+    }
+
     if ( parsed.mode == NetworkLaunchOptions::Mode::None ) {
         options = std::move( parsed );
         return true;
@@ -1267,25 +1503,79 @@ bool Game::parseNetworkCommandLineOptions( int argc, char ** argv, NetworkLaunch
         return false;
     }
 
-    if ( parsed.mode == NetworkLaunchOptions::Mode::Join ) {
-        // Accept address:port shorthand while keeping --network-port authoritative.
-        const size_t colonPos = parsed.address.rfind( ':' );
-        if ( colonPos != std::string::npos && parsed.address.find( ':' ) == colonPos ) {
-            const std::string portPart = parsed.address.substr( colonPos + 1 );
-            uint16_t parsedEmbeddedPort = 0;
-            if ( parsePort( portPart, parsedEmbeddedPort ) ) {
-                parsed.address.resize( colonPos );
-                embeddedPort = parsedEmbeddedPort;
-                embeddedPortSpecified = true;
+    const bool customTraversalConfigured = !parsed.stunServers.empty() || !parsed.turnServer.empty() || !parsed.turnUser.empty() || !parsed.turnPassword.empty();
+
+    if ( parsed.mode == NetworkLaunchOptions::Mode::Host ) {
+        if ( !relaySpecified ) {
+            if ( !parsed.room.empty() || customTraversalConfigured ) {
+                std::cerr << "Rendezvous options require --network-relay." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
             }
         }
-        if ( parsed.address.empty() ) {
-            std::cerr << "Invalid --network-join address." << std::endl;
+        else if ( parsed.room.empty() ) {
+            parsed.room = defaultRendezvousRoom;
+        }
+    }
+    else if ( parsed.mode == NetworkLaunchOptions::Mode::Join ) {
+        if ( relaySpecified ) {
+            if ( joinAddressSpecified ) {
+                std::cerr << "Use either --network-join or --network-relay for the rendezvous server." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            parsed.address = parsed.relayServer;
+            if ( parsed.room.empty() ) {
+                parsed.room = defaultRendezvousRoom;
+            }
+        }
+        else if ( !parsed.room.empty() ) {
+            parsed.relayServer = parsed.address;
+            parsed.address = parsed.relayServer;
+        }
+        else {
+            if ( customTraversalConfigured ) {
+                std::cerr << "Rendezvous options require --network-room or --network-relay." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            // Accept address:port shorthand while keeping --network-port authoritative.
+            const size_t colonPos = parsed.address.rfind( ':' );
+            if ( colonPos != std::string::npos && parsed.address.find( ':' ) == colonPos ) {
+                const std::string portPart = parsed.address.substr( colonPos + 1 );
+                uint16_t parsedEmbeddedPort = 0;
+                if ( parsePort( portPart, parsedEmbeddedPort ) ) {
+                    parsed.address.resize( colonPos );
+                    embeddedPort = parsedEmbeddedPort;
+                    embeddedPortSpecified = true;
+                }
+            }
+            if ( parsed.address.empty() ) {
+                std::cerr << "Invalid --network-join address." << std::endl;
+                printNetworkCommandLineUsage();
+                return false;
+            }
+            if ( !portSpecified && embeddedPortSpecified ) {
+                parsed.port = embeddedPort;
+            }
+        }
+    }
+
+    if ( !parsed.relayServer.empty() ) {
+        std::string relayHost;
+        uint16_t relayPort = 0;
+        if ( !parseRendezvousServer( parsed.relayServer, relayHost, relayPort ) ) {
+            std::cerr << "Invalid rendezvous server address." << std::endl;
             printNetworkCommandLineUsage();
             return false;
         }
-        if ( !portSpecified && embeddedPortSpecified ) {
-            parsed.port = embeddedPort;
+        if ( parsed.room.empty() ) {
+            parsed.room = defaultRendezvousRoom;
+        }
+        if ( !isValidNetworkRoom( parsed.room ) ) {
+            std::cerr << "Invalid rendezvous room code." << std::endl;
+            printNetworkCommandLineUsage();
+            return false;
         }
     }
 

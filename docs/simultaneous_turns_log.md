@@ -1963,3 +1963,43 @@ no source edits before Step 0 map; no commits on master.
     chosen while an order list is active are captured as resolution decisions.
 - Verification: default Make build 91 passed, 0 failed; GNS-enabled CMake build
   94 passed, 0 failed.
+
+## Rendezvous NAT traversal for network games
+
+- Extended the optional GameNetworkingSockets transport with rendezvous/ICE
+  P2P support:
+  - `Endpoint` can carry a rendezvous room and optional STUN/TURN settings.
+  - `GnsTransport` connects outbound to a TCP rendezvous server, registers as
+    host or client, exchanges opaque GNS signaling messages with room peers,
+    and creates P2P listen/connect sockets through GNS custom signaling.
+  - A per-process random GNS identity is generated for P2P rendezvous.
+  - STUN and TURN default to `<rendezvous-host>:3478`; authenticated TURN
+    credentials can be configured. ICE hole punching is attempted first and
+    GNS falls back to encrypted TURN relay traffic when direct NAT traversal
+    is unavailable.
+  - GNS graceful shutdown keeps polling the signaling channel while draining
+    reliable data so final close signals can still be delivered.
+- Added a Python rendezvous server:
+  - `script/network/rendezvous_server.py` provides room-based TCP signaling,
+    STUN binding, and TURN allocate/refresh/create-permission/send/data relay
+    with optional long-term credential authentication.
+- Added network configuration and CLI/UI support:
+  - New `--network-relay <server[:port]>`, `--network-room <code>`,
+    `--network-stun <servers>`, `--network-turn <server>`,
+    `--network-turn-user <name>` and `--network-turn-password <pass>` options.
+  - Interactive host/join asks whether to use a rendezvous server, then
+    collects the server address and room code.
+  - Host lobby shows the rendezvous server and room instead of the local IP
+    and port in rendezvous mode.
+  - Persisted `network relay server`, `network room`, STUN/TURN settings and
+    TURN credentials in `fheroes2.cfg`.
+  - Documented setup and usage in `docs/NETWORKING.md`.
+- Verification:
+  - default Make build: 91 passed, 0 failed.
+  - GNS-enabled CMake build rebuilt with `ENABLE_ICE=ON`: 94 passed, 0 failed.
+  - separate host/client transport probes over a local rendezvous server
+    connected through ICE and exchanged reliable messages, including with
+    TURN authentication enabled (server built without Python dependencies
+    beyond the standard library).
+  - STUN binding and TURN allocation/permission/relay exchange verified
+    against the bundled server script.

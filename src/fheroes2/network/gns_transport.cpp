@@ -25,15 +25,37 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <random>
 #include <set>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#if defined( _WIN32 )
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <cerrno>
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
+
 #include <steam/isteamnetworkingutils.h>
+#include <steam/steamnetworkingcustomsignaling.h>
 #include <steam/steamnetworkingsockets.h>
 
 namespace Network
@@ -47,6 +69,9 @@ namespace Network
             std::mutex mutex;
             int users{ 0 };
             bool initialized{ false };
+#if defined( _WIN32 )
+            bool winsockInitialized{ false };
+#endif
             std::map<HSteamNetConnection, GnsTransport *> connections;
             std::map<HSteamListenSocket, GnsTransport *> listeners;
         };
@@ -65,8 +90,30 @@ namespace Network
             std::lock_guard<std::mutex> lock( state.mutex );
 
             if ( !state.initialized ) {
+#if defined( _WIN32 )
+                WSADATA winsockData{};
+                if ( WSAStartup( MAKEWORD( 2, 2 ), &winsockData ) != 0 ) {
+                    return false;
+                }
+                state.winsockInitialized = true;
+#endif
+                // P2P rendezvous requires a non-localhost identity. Generate a
+                // per-process random identity so peers do not all look like the
+                // default localhost identity.
+                std::random_device randomDevice;
+                const uint64_t randomValue = ( static_cast<uint64_t>( randomDevice() ) << 32 ) ^ static_cast<uint64_t>( randomDevice() );
+                char identityText[SteamNetworkingIdentity::k_cchMaxGenericString] = {};
+                std::snprintf( identityText, sizeof( identityText ), "fh2-%016llx", static_cast<unsigned long long>( randomValue ) );
+                SteamNetworkingIdentity identity;
+                identity.Clear();
+                identity.SetGenericString( identityText );
+
                 SteamNetworkingErrMsg error;
-                if ( !GameNetworkingSockets_Init( nullptr, error ) ) {
+                if ( !GameNetworkingSockets_Init( &identity, error ) ) {
+#if defined( _WIN32 )
+                    WSACleanup();
+                    state.winsockInitialized = false;
+#endif
                     return false;
                 }
 
@@ -102,6 +149,12 @@ namespace Network
                 if ( state.users == 0 && state.initialized ) {
                     GameNetworkingSockets_Kill();
                     state.initialized = false;
+#if defined( _WIN32 )
+                    if ( state.winsockInitialized ) {
+                        WSACleanup();
+                        state.winsockInitialized = false;
+                    }
+#endif
                 }
             }
         }
@@ -157,6 +210,505 @@ namespace Network
         }
     }
 
+    namespace
+    {
+#if defined( _WIN32 )
+        using SocketHandle = SOCKET;
+        using SocketLength = int;
+        constexpr SocketHandle invalidSocketHandle = INVALID_SOCKET;
+#else
+        using SocketHandle = int;
+        using SocketLength = socklen_t;
+        constexpr SocketHandle invalidSocketHandle = -1;
+#endif
+        constexpr const char * relayDefaultUdpPort = "3478";
+        constexpr size_t maxSignalingLineSize = 256U * 1024U;
+        constexpr size_t maxSignalingReceiveBuffer = maxSignalingLineSize + 1024U;
+        constexpr size_t maxPendingSignalingLines = 512;
+
+        void closeSocketHandle( SocketHandle & socket )
+        {
+            if ( socket == invalidSocketHandle ) {
+                return;
+            }
+#if defined( _WIN32 )
+            closesocket( socket );
+#else
+            close( socket );
+#endif
+            socket = invalidSocketHandle;
+        }
+
+        bool setSocketNonBlocking( const SocketHandle socket )
+        {
+#if defined( _WIN32 )
+            u_long mode = 1;
+            return ioctlsocket( socket, FIONBIO, &mode ) == 0;
+#else
+            const int flags = fcntl( socket, F_GETFL, 0 );
+            return flags >= 0 && fcntl( socket, F_SETFL, flags | O_NONBLOCK ) == 0;
+#endif
+        }
+
+        bool socketWouldBlock()
+        {
+#if defined( _WIN32 )
+            const int error = WSAGetLastError();
+            return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS || error == WSAEALREADY;
+#else
+            return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINPROGRESS || errno == EALREADY;
+#endif
+        }
+
+        bool socketInterrupted()
+        {
+#if defined( _WIN32 )
+            return WSAGetLastError() == WSAEINTR;
+#else
+            return errno == EINTR;
+#endif
+        }
+
+        bool socketWritable( const SocketHandle socket )
+        {
+            fd_set writeSet;
+            fd_set exceptSet;
+            FD_ZERO( &writeSet );
+            FD_ZERO( &exceptSet );
+            FD_SET( socket, &writeSet );
+            FD_SET( socket, &exceptSet );
+            timeval timeout{};
+            const int result = select( static_cast<int>( socket ) + 1, nullptr, &writeSet, &exceptSet, &timeout );
+            return result > 0 && ( FD_ISSET( socket, &writeSet ) != 0 || FD_ISSET( socket, &exceptSet ) != 0 );
+        }
+
+        std::string encodeHex( const void * data, const size_t size )
+        {
+            static const char digits[] = "0123456789abcdef";
+            const uint8_t * bytes = static_cast<const uint8_t *>( data );
+            std::string result;
+            result.resize( size * 2 );
+            for ( size_t i = 0; i < size; ++i ) {
+                result[i * 2] = digits[bytes[i] >> 4];
+                result[i * 2 + 1] = digits[bytes[i] & 0x0F];
+            }
+            return result;
+        }
+
+        int hexDigitValue( const char value )
+        {
+            if ( value >= '0' && value <= '9' ) {
+                return value - '0';
+            }
+            if ( value >= 'a' && value <= 'f' ) {
+                return value - 'a' + 10;
+            }
+            if ( value >= 'A' && value <= 'F' ) {
+                return value - 'A' + 10;
+            }
+            return -1;
+        }
+
+        bool decodeHex( const std::string & text, std::vector<uint8_t> & output )
+        {
+            if ( text.empty() || text.size() % 2 != 0 || text.size() > maxSignalingLineSize ) {
+                return false;
+            }
+            output.clear();
+            output.reserve( text.size() / 2 );
+            for ( size_t i = 0; i < text.size(); i += 2 ) {
+                const int high = hexDigitValue( text[i] );
+                const int low = hexDigitValue( text[i + 1] );
+                if ( high < 0 || low < 0 ) {
+                    output.clear();
+                    return false;
+                }
+                output.push_back( static_cast<uint8_t>( ( high << 4 ) | low ) );
+            }
+            return true;
+        }
+
+        bool isValidSignalingName( const std::string & value )
+        {
+            if ( value.empty() || value.size() > 64 ) {
+                return false;
+            }
+            for ( const char character : value ) {
+                const bool valid = ( character >= 'a' && character <= 'z' ) || ( character >= 'A' && character <= 'Z' ) || ( character >= '0' && character <= '9' )
+                                   || character == '_' || character == '-' || character == '.';
+                if ( !valid ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        std::string formatHostPortForGns( const std::string & host, const char * port )
+        {
+            if ( host.find( ':' ) != std::string::npos && ( host.empty() || host.front() != '[' ) ) {
+                return "[" + host + "]:" + port;
+            }
+            return host + ":" + port;
+        }
+
+        struct ReceivedRoomSignal
+        {
+            std::string from;
+            std::vector<uint8_t> payload;
+        };
+
+        class SignalingCore final
+        {
+        public:
+            SignalingCore( std::string room, char role )
+                : _room( std::move( room ) )
+                , _role( role )
+            {
+                if ( _role == 'H' ) {
+                    _selfId = "host";
+                }
+                else {
+                    std::random_device randomDevice;
+                    const uint64_t value = ( static_cast<uint64_t>( randomDevice() ) << 32 ) ^ static_cast<uint64_t>( randomDevice() );
+                    char buffer[32] = {};
+                    std::snprintf( buffer, sizeof( buffer ), "c-%016llx", static_cast<unsigned long long>( value ) );
+                    _selfId = buffer;
+                }
+            }
+
+            ~SignalingCore()
+            {
+                shutdown();
+            }
+
+            bool resolveServer( const std::string & serverAddress, const uint16_t serverPort )
+            {
+                if ( serverAddress.empty() || serverPort == 0 || !isValidSignalingName( _room ) ) {
+                    return false;
+                }
+                const std::string portText = std::to_string( serverPort );
+                addrinfo hints{};
+                hints.ai_family = AF_UNSPEC;
+                hints.ai_socktype = SOCK_STREAM;
+                hints.ai_protocol = IPPROTO_TCP;
+                addrinfo * result = nullptr;
+                if ( getaddrinfo( serverAddress.c_str(), portText.c_str(), &hints, &result ) != 0 || result == nullptr ) {
+                    return false;
+                }
+
+                // Prefer IPv4 when both families are available; the default
+                // rendezvous server listens on IPv4 and dual-stack issues are
+                // common on small VPS instances.
+                const addrinfo * selected = nullptr;
+                for ( const addrinfo * current = result; current != nullptr; current = current->ai_next ) {
+                    if ( current->ai_family == AF_INET ) {
+                        selected = current;
+                        break;
+                    }
+                    if ( selected == nullptr ) {
+                        selected = current;
+                    }
+                }
+                if ( selected == nullptr || selected->ai_addrlen > sizeof( _serverAddress ) ) {
+                    freeaddrinfo( result );
+                    return false;
+                }
+                std::memcpy( &_serverAddress, selected->ai_addr, selected->ai_addrlen );
+                _serverAddressLength = static_cast<SocketLength>( selected->ai_addrlen );
+                freeaddrinfo( result );
+                return true;
+            }
+
+            void queueSignal( const std::string & destination, const void * data, const int size )
+            {
+                if ( size < 0 || ( size > 0 && data == nullptr ) || !isValidSignalingName( destination ) ) {
+                    return;
+                }
+                if ( static_cast<size_t>( size ) > maxSignalingLineSize / 2 ) {
+                    return;
+                }
+                const std::string line = "SIGNAL " + destination + " " + encodeHex( data, static_cast<size_t>( size ) ) + "\n";
+                std::lock_guard<std::mutex> lock( _mutex );
+                if ( _closed ) {
+                    return;
+                }
+                if ( _pendingLines.size() >= maxPendingSignalingLines ) {
+                    _pendingLines.erase( _pendingLines.begin() );
+                }
+                _pendingLines.push_back( line );
+            }
+
+            std::vector<ReceivedRoomSignal> poll()
+            {
+                std::vector<ReceivedRoomSignal> signals;
+                std::lock_guard<std::mutex> lock( _mutex );
+                if ( _closed ) {
+                    return signals;
+                }
+
+                const auto now = std::chrono::steady_clock::now();
+                if ( _socket == invalidSocketHandle ) {
+                    if ( now < _nextReconnect ) {
+                        return signals;
+                    }
+                    if ( !startConnect( now ) ) {
+                        return signals;
+                    }
+                }
+
+                if ( _connecting ) {
+                    if ( now - _connectStart > std::chrono::seconds( 10 ) ) {
+                        closeConnection( now );
+                        return signals;
+                    }
+                    if ( !socketWritable( _socket ) ) {
+                        return signals;
+                    }
+                    int socketError = 0;
+                    SocketLength errorLength = sizeof( socketError );
+                    if ( getsockopt( _socket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>( &socketError ), &errorLength ) != 0 || socketError != 0 ) {
+                        closeConnection( now );
+                        return signals;
+                    }
+                    _connecting = false;
+                    _connected = true;
+                    _sendBuffer += "HELLO " + _room + " " + std::string( 1, _role ) + " " + _selfId + "\n";
+                }
+
+                if ( _connected ) {
+                    for ( const std::string & line : _pendingLines ) {
+                        _sendBuffer += line;
+                    }
+                    _pendingLines.clear();
+
+                    while ( !_sendBuffer.empty() ) {
+#if defined( MSG_NOSIGNAL )
+                        const int sendFlags = MSG_NOSIGNAL;
+#else
+                        const int sendFlags = 0;
+#endif
+                        const int sent = static_cast<int>( ::send( _socket, _sendBuffer.data(), static_cast<int>( _sendBuffer.size() ), sendFlags ) );
+                        if ( sent > 0 ) {
+                            _sendBuffer.erase( 0, static_cast<size_t>( sent ) );
+                            continue;
+                        }
+                        if ( sent < 0 && socketInterrupted() ) {
+                            continue;
+                        }
+                        if ( sent < 0 && socketWouldBlock() ) {
+                            break;
+                        }
+                        closeConnection( now );
+                        break;
+                    }
+                }
+
+                if ( _connected ) {
+                    char buffer[4096];
+                    while ( true ) {
+                        const int received = static_cast<int>( ::recv( _socket, buffer, static_cast<int>( sizeof( buffer ) ), 0 ) );
+                        if ( received > 0 ) {
+                            _recvBuffer.append( buffer, static_cast<size_t>( received ) );
+                            if ( _recvBuffer.size() > maxSignalingReceiveBuffer ) {
+                                closeConnection( now );
+                                break;
+                            }
+                            continue;
+                        }
+                        if ( received == 0 ) {
+                            closeConnection( now );
+                            break;
+                        }
+                        if ( socketInterrupted() ) {
+                            continue;
+                        }
+                        if ( socketWouldBlock() ) {
+                            break;
+                        }
+                        closeConnection( now );
+                        break;
+                    }
+                }
+
+                if ( _connected ) {
+                    size_t newlinePos = _recvBuffer.find( '\n' );
+                    while ( newlinePos != std::string::npos ) {
+                        std::string line = _recvBuffer.substr( 0, newlinePos );
+                        _recvBuffer.erase( 0, newlinePos + 1 );
+                        if ( !line.empty() && line.back() == '\r' ) {
+                            line.pop_back();
+                        }
+                        const size_t firstSpace = line.find( ' ' );
+                        if ( firstSpace != std::string::npos && line.compare( 0, firstSpace, "SIGNAL" ) == 0 ) {
+                            const size_t secondSpace = line.find( ' ', firstSpace + 1 );
+                            if ( secondSpace != std::string::npos ) {
+                                ReceivedRoomSignal signal;
+                                signal.from = line.substr( firstSpace + 1, secondSpace - firstSpace - 1 );
+                                const std::string payloadText = line.substr( secondSpace + 1 );
+                                if ( isValidSignalingName( signal.from ) && decodeHex( payloadText, signal.payload ) ) {
+                                    signals.push_back( std::move( signal ) );
+                                }
+                            }
+                        }
+                        newlinePos = _recvBuffer.find( '\n' );
+                    }
+                }
+
+                return signals;
+            }
+
+            void shutdown()
+            {
+                std::lock_guard<std::mutex> lock( _mutex );
+                _closed = true;
+                closeSocketHandle( _socket );
+                _connected = false;
+                _connecting = false;
+                _pendingLines.clear();
+                _sendBuffer.clear();
+                _recvBuffer.clear();
+            }
+
+        private:
+            bool startConnect( const std::chrono::steady_clock::time_point now )
+            {
+                SocketHandle socket = ::socket( _serverAddress.ss_family, SOCK_STREAM, IPPROTO_TCP );
+                if ( socket == invalidSocketHandle ) {
+                    _nextReconnect = now + std::chrono::seconds( 2 );
+                    return false;
+                }
+#if defined( SO_NOSIGPIPE )
+                int noSigPipe = 1;
+                setsockopt( socket, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof( noSigPipe ) );
+#endif
+                if ( !setSocketNonBlocking( socket ) ) {
+                    closeSocketHandle( socket );
+                    _nextReconnect = now + std::chrono::seconds( 2 );
+                    return false;
+                }
+
+                _socket = socket;
+                _connectStart = now;
+                _recvBuffer.clear();
+                _sendBuffer.clear();
+                const int result = ::connect( _socket, reinterpret_cast<const sockaddr *>( &_serverAddress ), _serverAddressLength );
+                if ( result == 0 ) {
+                    _connecting = false;
+                    _connected = true;
+                    _sendBuffer += "HELLO " + _room + " " + std::string( 1, _role ) + " " + _selfId + "\n";
+                    return true;
+                }
+                if ( socketWouldBlock() ) {
+                    _connecting = true;
+                    _connected = false;
+                    return true;
+                }
+                closeSocketHandle( _socket );
+                _connecting = false;
+                _connected = false;
+                _nextReconnect = now + std::chrono::seconds( 2 );
+                return false;
+            }
+
+            void closeConnection( const std::chrono::steady_clock::time_point now )
+            {
+                closeSocketHandle( _socket );
+                _connected = false;
+                _connecting = false;
+                _sendBuffer.clear();
+                _recvBuffer.clear();
+                _nextReconnect = now + std::chrono::seconds( 2 );
+            }
+
+            std::mutex _mutex;
+            std::string _room;
+            char _role{ 'C' };
+            std::string _selfId;
+            sockaddr_storage _serverAddress{};
+            SocketLength _serverAddressLength{ 0 };
+            SocketHandle _socket{ invalidSocketHandle };
+            bool _connecting{ false };
+            bool _connected{ false };
+            bool _closed{ false };
+            std::chrono::steady_clock::time_point _connectStart{};
+            std::chrono::steady_clock::time_point _nextReconnect{};
+            std::string _sendBuffer;
+            std::string _recvBuffer;
+            std::vector<std::string> _pendingLines;
+        };
+
+        class RoomConnectionSignaling final : public ISteamNetworkingConnectionSignaling
+        {
+        public:
+            RoomConnectionSignaling( std::shared_ptr<SignalingCore> signaling, std::string destination )
+                : _signaling( std::move( signaling ) )
+                , _destination( std::move( destination ) )
+            {}
+
+            bool SendSignal( HSteamNetConnection /* connection */, const SteamNetConnectionInfo_t & /* info */, const void * msg, const int size ) override
+            {
+                if ( _signaling ) {
+                    _signaling->queueSignal( _destination, msg, size );
+                }
+                return true;
+            }
+
+            void Release() override
+            {
+                delete this;
+            }
+
+        private:
+            std::shared_ptr<SignalingCore> _signaling;
+            std::string _destination;
+        };
+
+        class RoomSignalContext final : public ISteamNetworkingSignalingRecvContext
+        {
+        public:
+            RoomSignalContext( std::shared_ptr<SignalingCore> signaling, std::string sourceId )
+                : _signaling( std::move( signaling ) )
+                , _sourceId( std::move( sourceId ) )
+            {}
+
+            ISteamNetworkingConnectionSignaling * OnConnectRequest( HSteamNetConnection /* connection */, const SteamNetworkingIdentity & /* identity */,
+                                                                    int /* localVirtualPort */ ) override
+            {
+                return new RoomConnectionSignaling( _signaling, _sourceId );
+            }
+
+            void SendRejectionSignal( const SteamNetworkingIdentity & /* identity */, const void * msg, const int size ) override
+            {
+                if ( _signaling ) {
+                    _signaling->queueSignal( _sourceId, msg, size );
+                }
+            }
+
+        private:
+            std::shared_ptr<SignalingCore> _signaling;
+            std::string _sourceId;
+        };
+
+        bool configureP2PTraversal( const Endpoint & endpoint )
+        {
+            ISteamNetworkingUtils * utils = SteamNetworkingUtils();
+            if ( utils == nullptr ) {
+                return false;
+            }
+
+            const std::string defaultUdpServer = formatHostPortForGns( endpoint.address, relayDefaultUdpPort );
+            const std::string stunServers = endpoint.stunServers.empty() ? defaultUdpServer : endpoint.stunServers;
+            const std::string turnServers = endpoint.turnServers.empty() ? defaultUdpServer : endpoint.turnServers;
+
+            utils->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_STUN_ServerList, stunServers.c_str() );
+            utils->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_ServerList, turnServers.c_str() );
+            utils->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_UserList, endpoint.turnUser.c_str() );
+            utils->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_PassList, endpoint.turnPassword.c_str() );
+            utils->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All );
+            return true;
+        }
+    }
+
     class GnsTransport final : public Transport
     {
     public:
@@ -171,6 +723,31 @@ namespace Network
         {
             if ( _listenSocket != k_HSteamListenSocket_Invalid || !ensureInitialized() ) {
                 return false;
+            }
+
+            if ( !endpoint.room.empty() ) {
+                if ( !ensurePollGroup() || !configureP2PTraversal( endpoint ) ) {
+                    return false;
+                }
+
+                auto signaling = std::make_shared<SignalingCore>( endpoint.room, 'H' );
+                if ( !signaling->resolveServer( endpoint.address, endpoint.port ) ) {
+                    return false;
+                }
+
+                const HSteamListenSocket listenSocket = _interface->CreateListenSocketP2P( 1, 0, nullptr );
+                if ( listenSocket == k_HSteamListenSocket_Invalid ) {
+                    return false;
+                }
+
+                _listenSocket = listenSocket;
+                _signaling = std::move( signaling );
+                {
+                    GnsState & state = gnsState();
+                    std::lock_guard<std::mutex> lock( state.mutex );
+                    state.listeners[_listenSocket] = this;
+                }
+                return true;
             }
 
             SteamNetworkingIPAddr address;
@@ -202,6 +779,31 @@ namespace Network
                 return false;
             }
 
+            if ( !endpoint.room.empty() ) {
+                if ( !ensurePollGroup() || !configureP2PTraversal( endpoint ) ) {
+                    return false;
+                }
+
+                auto signaling = std::make_shared<SignalingCore>( endpoint.room, 'C' );
+                if ( !signaling->resolveServer( endpoint.address, endpoint.port ) ) {
+                    return false;
+                }
+
+                RoomConnectionSignaling * connectionSignaling = new RoomConnectionSignaling( signaling, "host" );
+                const HSteamNetConnection connection = _interface->ConnectP2PCustomSignaling( connectionSignaling, nullptr, 1, 0, nullptr );
+                if ( connection == k_HSteamNetConnection_Invalid ) {
+                    return false;
+                }
+
+                _signaling = std::move( signaling );
+                {
+                    GnsState & state = gnsState();
+                    std::lock_guard<std::mutex> lock( state.mutex );
+                    state.connections[connection] = this;
+                }
+                return true;
+            }
+
             SteamNetworkingIPAddr address;
             if ( !parseEndpointAddress( endpoint, false, address ) ) {
                 return false;
@@ -227,6 +829,10 @@ namespace Network
         void shutdown() override
         {
             if ( _interface == nullptr ) {
+                if ( _signaling ) {
+                    _signaling->shutdown();
+                    _signaling.reset();
+                }
                 return;
             }
 
@@ -270,6 +876,9 @@ namespace Network
             // down the poll group and releasing the library.
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( 2000 );
             while ( !connections.empty() && std::chrono::steady_clock::now() < deadline ) {
+                if ( _signaling ) {
+                    dispatchSignalingSignals();
+                }
                 _interface->RunCallbacks();
 
                 bool hasPendingData = false;
@@ -298,6 +907,11 @@ namespace Network
                 _pollGroup = k_HSteamNetPollGroup_Invalid;
             }
 
+            if ( _signaling ) {
+                _signaling->shutdown();
+                _signaling.reset();
+            }
+
             _interface = nullptr;
             if ( _gnsAcquired ) {
                 releaseGns();
@@ -311,6 +925,9 @@ namespace Network
                 return;
             }
 
+            if ( _signaling ) {
+                dispatchSignalingSignals();
+            }
             _interface->RunCallbacks();
 
             if ( _pollGroup == k_HSteamNetPollGroup_Invalid ) {
@@ -619,6 +1236,22 @@ namespace Network
         }
 
     private:
+        void dispatchSignalingSignals()
+        {
+            if ( !_signaling || _interface == nullptr ) {
+                return;
+            }
+
+            const std::vector<ReceivedRoomSignal> signals = _signaling->poll();
+            for ( const ReceivedRoomSignal & signal : signals ) {
+                if ( signal.payload.empty() ) {
+                    continue;
+                }
+                RoomSignalContext context( _signaling, signal.from );
+                _interface->ReceivedP2PCustomSignal( signal.payload.data(), static_cast<int>( signal.payload.size() ), &context );
+            }
+        }
+
         bool ensureInitialized()
         {
             if ( _interface != nullptr ) {
@@ -658,6 +1291,7 @@ namespace Network
         };
 
         ISteamNetworkingSockets * _interface{ nullptr };
+        std::shared_ptr<SignalingCore> _signaling;
         HSteamListenSocket _listenSocket{ k_HSteamListenSocket_Invalid };
         HSteamNetPollGroup _pollGroup{ k_HSteamNetPollGroup_Invalid };
         bool _gnsAcquired{ false };

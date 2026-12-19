@@ -1,0 +1,103 @@
+# Network multiplayer and NAT traversal
+
+fheroes2 network games are host-authoritative and run over GameNetworkingSockets (GNS). Direct connections use
+plain UDP and require the host's UDP port to be reachable. For players behind typical home routers, the game also
+supports rendezvous-based NAT traversal:
+
+- Players connect outbound over TCP to a small rendezvous server.
+- The server exchanges GNS signaling messages and provides STUN/TURN services.
+- GNS ICE first tries direct UDP hole punching between the players.
+- If a direct route is not possible (for example, symmetric NAT), GNS falls back to relaying encrypted traffic
+  through the TURN service on the same server.
+
+The rendezvous server never sees plaintext game traffic; GNS encrypts the peer-to-peer/relayed connection.
+
+## Building with NAT traversal support
+
+NAT traversal requires fheroes2 to be built with networking enabled and with GameNetworkingSockets compiled with
+ICE support:
+
+```shell
+cmake -B build -DENABLE_NETWORKING=ON
+```
+
+When building GameNetworkingSockets from source, configure it with `-DENABLE_ICE=ON`.
+
+## Running a rendezvous server
+
+The repository includes a small Python 3 server that provides room signaling, STUN and TURN on one machine:
+
+```shell
+python3 script/network/rendezvous_server.py --bind 0.0.0.0 --signaling-port 24568 --udp-port 3478
+```
+
+The server must be reachable by both players. On a public VPS or other internet-facing host, allow inbound TCP port
+`24568` and UDP port `3478` in the firewall. A home router behind NAT cannot act as the public rendezvous point unless
+its ports are forwarded or it has a public address.
+
+For a public server, it is recommended to require TURN credentials:
+
+```shell
+python3 script/network/rendezvous_server.py --bind 0.0.0.0 --signaling-port 24568 --udp-port 3478 \
+    --username fheroes --password change-me
+```
+
+Then configure the same TURN username and password in the game (see below). Without credentials, the server accepts
+unauthenticated TURN allocations; only run it that way on a trusted or temporary server. If the server itself is
+behind a 1:1 NAT (for example, a cloud instance whose public IP is not assigned directly to its network interface),
+pass `--external-address <public-ip>` so TURN relay allocations advertise the reachable address.
+
+## Hosting and joining through the rendezvous server
+
+Interactive mode asks whether to use a rendezvous server. Answer YES, enter the server address (for example
+`relay.example.com` or `relay.example.com:24568`) and share the room code with the other players. The default room
+code is `24567`; use a different room for each simultaneous game on the same server.
+
+Command-line examples:
+
+```shell
+# Host using the default room code 24567
+./fheroes2 --network-host 7_deserts.fh2m --network-relay relay.example.com \
+    --network-name Host --network-auto-start
+
+# Client joining the same room
+./fheroes2 --network-join relay.example.com --network-room 24567 \
+    --network-name Player --network-auto-start
+```
+
+If the server requires TURN authentication, add the credentials on both host and client:
+
+```shell
+./fheroes2 --network-host 7_deserts.fh2m --network-relay relay.example.com \
+    --network-turn-user fheroes --network-turn-password change-me --network-auto-start
+```
+
+Optional advanced flags:
+
+- `--network-stun <servers>` overrides the STUN server list (default: `<relay-host>:3478`).
+- `--network-turn <server>` overrides the TURN server address (default: `<relay-host>:3478`).
+- `--network-room <code>` selects the rendezvous room; room codes may contain letters, digits, `_`, `-` and `.`.
+
+The same values can be stored in `fheroes2.cfg`:
+
+```ini
+network relay server = relay.example.com:24568
+network room = 24567
+network turn username = fheroes
+network turn password = change-me
+```
+
+## Direct connections
+
+Without `--network-room` (or when answering NO to the rendezvous prompt), the existing direct mode is used:
+
+```shell
+# Host: requires UDP port 24567 (or --network-port) to be reachable
+./fheroes2 --network-host 7_deserts.fh2m --network-port 24567
+
+# Client
+./fheroes2 --network-join 203.0.113.10:24567
+```
+
+If port forwarding is unavailable, use the rendezvous server above or a virtual LAN tool such as Tailscale or
+ZeroTier and connect through the VPN address.
