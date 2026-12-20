@@ -27,38 +27,39 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <cstdio>
 #include <ctime>
 #include <iostream>
 #include <ostream>
 #include <utility>
 #include <vector>
 
+#include "army.h"
+#include "army_troop.h"
+#include "artifact.h"
 #include "campaign_savedata.h"
 #include "campaign_scenariodata.h"
+#include "castle.h"
 #include "color.h"
 #include "dialog.h"
 #include "game.h"
 #include "game_language.h"
 #include "game_over.h"
 #include "game_turn_orders.h"
-#include "logging.h"
-#include "army.h"
-#include "maps_tiles.h"
-#include "skill.h"
-#include "monster.h"
-#include "artifact.h"
-#include "army_troop.h"
-#include "castle.h"
-#include "resource.h"
 #include "heroes.h"
 #include "kingdom.h"
+#include "logging.h"
 #include "maps.h"
 #include "maps_fileinfo.h"
+#include "maps_tiles.h"
+#include "monster.h"
 #include "players.h"
 #include "rand.h"
+#include "resource.h"
 #include "save_format_version.h"
 #include "serialize.h"
 #include "settings.h"
+#include "skill.h"
 #include "system.h"
 #include "translations.h"
 #include "ui_dialog.h"
@@ -70,6 +71,8 @@
 namespace
 {
     const std::string autoSaveName{ "AUTOSAVE" };
+
+    const std::string autoSavePreviousName{ "AUTOSAVE_PREVIOUS" };
 
     const std::string quickSaveName{ "QUICKSAVE" };
 
@@ -121,11 +124,40 @@ namespace
     {
         return stream >> hdr.requirements >> hdr.info >> hdr.gameType;
     }
+
+    bool replaceFile( const std::string & sourcePath, const std::string & destinationPath )
+    {
+#if defined( _WIN32 )
+        std::remove( destinationPath.c_str() );
+#endif
+        return std::rename( sourcePath.c_str(), destinationPath.c_str() ) == 0;
+    }
 }
 
 bool Game::AutoSave()
 {
-    return Game::Save( System::concatPath( GetSaveDir(), autoSaveName + GetSaveFileExtension() ), true );
+    const std::string saveDir = GetSaveDir();
+    const std::string extension = GetSaveFileExtension();
+    const std::string savePath = System::concatPath( saveDir, autoSaveName + extension );
+    const std::string previousPath = System::concatPath( saveDir, autoSavePreviousName + extension );
+    const std::string stagingPath = System::concatPath( saveDir, autoSaveName + "_STAGING" + extension );
+
+    std::remove( stagingPath.c_str() );
+    if ( !Game::Save( stagingPath, true ) ) {
+        std::remove( stagingPath.c_str() );
+        return false;
+    }
+
+    if ( System::IsFile( savePath ) ) {
+        std::remove( previousPath.c_str() );
+        std::rename( savePath.c_str(), previousPath.c_str() );
+    }
+
+    if ( !replaceFile( stagingPath, savePath ) ) {
+        std::remove( stagingPath.c_str() );
+        return false;
+    }
+    return true;
 }
 
 bool Game::QuickSave()
@@ -147,11 +179,12 @@ bool Game::Save( const std::string & filePath, const bool autoSave /* = false */
 {
     DEBUG_LOG( DBG_GAME, DBG_INFO, filePath )
 
+    const std::string temporaryPath = filePath + ".tmp";
     StreamFile fileStream;
     fileStream.setBigendian( true );
 
-    if ( !fileStream.open( filePath, "wb" ) ) {
-        DEBUG_LOG( DBG_GAME, DBG_WARN, "Error opening the file " << filePath )
+    if ( !fileStream.open( temporaryPath, "wb" ) ) {
+        DEBUG_LOG( DBG_GAME, DBG_WARN, "Error opening the file " << temporaryPath )
         return false;
     }
 
@@ -165,6 +198,8 @@ bool Game::Save( const std::string & filePath, const bool autoSave /* = false */
     fileStream << saveFileMagicNumber << std::to_string( saveFileVersion ) << saveFileVersion
                << HeaderSAV( conf.getCurrentMapInfo(), conf.GameType(), world.GetDay(), world.GetWeek(), world.GetMonth() );
     if ( fileStream.fail() ) {
+        fileStream.close();
+        std::remove( temporaryPath.c_str() );
         return false;
     }
 
@@ -173,6 +208,8 @@ bool Game::Save( const std::string & filePath, const bool autoSave /* = false */
 
     dataStream << World::Get() << conf << GameOver::Result::Get();
     if ( dataStream.fail() ) {
+        fileStream.close();
+        std::remove( temporaryPath.c_str() );
         return false;
     }
 
@@ -183,6 +220,14 @@ bool Game::Save( const std::string & filePath, const bool autoSave /* = false */
     // End-of-data marker
     dataStream << saveFileMagicNumber;
     if ( dataStream.fail() || !Compression::zipStreamBuf( dataStream, fileStream ) ) {
+        fileStream.close();
+        std::remove( temporaryPath.c_str() );
+        return false;
+    }
+
+    fileStream.close();
+    if ( !replaceFile( temporaryPath, filePath ) ) {
+        std::remove( temporaryPath.c_str() );
         return false;
     }
 

@@ -145,7 +145,8 @@ waits for the disconnected player to return instead of treating the game as ende
 The client stores its reconnect token and endpoint details in `fheroes2.cfg`. If the game process exits
 unexpectedly, joining again with the same rendezvous server/room (or direct host address), player name and port
 reclaims the reserved slot automatically. Stale tokens from an ended game are discarded, and a rejected expired
-token falls back to a fresh join.
+token falls back to a fresh join. Spectators reconnect through the same token flow; when they return during an
+interactive battle, the host resends the battle view, setup, and recorded trace entries so playback resumes.
 
 While the host is waiting for a disconnected player it shows `Press ESC to manage disconnected players.`. Pressing
 ESC opens a dialog with three choices:
@@ -161,7 +162,9 @@ While a player is disconnected, the host can continue saving or quick-saving the
 screens whenever no resolution or battle is in progress. The host also automatically saves the game when a joined
 player disconnects during an active game and displays a short `Game auto-saved.` notice while waiting for orders; if
 the disconnect happens mid-resolution or mid-battle, the autosave is deferred until that resolution or battle
-finishes so the saved state is consistent.
+finishes so the saved state is consistent. Autosaves rotate the previous `AUTOSAVE` copy to `AUTOSAVE_PREVIOUS`,
+and save files are written through a temporary file before replacing the destination so a failed save does not
+corrupt an existing save.
 
 ## Recovering after host loss
 

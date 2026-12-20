@@ -28,22 +28,28 @@ namespace Network
 
     BattleSpectatorStream::~BattleSpectatorStream() = default;
 
+    void BattleSpectatorStream::reset()
+    {
+        _session.reset();
+        _initialTrace = Battle::Trace{};
+        _result = Battle::Result{};
+        _active = false;
+        _finished = false;
+        _hasResult = false;
+        _entryCount = 0;
+    }
+
     bool BattleSpectatorStream::feed( const Battle::TraceEvent & event )
     {
         switch ( event.type ) {
         case Battle::TraceEventType::Setup: {
-            if ( _active ) {
+            if ( _active && !_finished ) {
                 return false;
             }
 
-            _session.reset();
-            _initialTrace = Battle::Trace{};
+            reset();
             _initialTrace.battleSeed = event.battleSeed;
             _initialTrace.setup = event.setup;
-            _result = Battle::Result{};
-            _hasResult = false;
-            _finished = false;
-            _entryCount = 0;
 
             _session = std::make_unique<Battle::SpectatorSession>( _showInterface );
             if ( !_session->start( _initialTrace ) ) {

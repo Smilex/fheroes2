@@ -41,6 +41,7 @@ namespace Network
         BattleSpectatorStream & operator=( const BattleSpectatorStream & ) = delete;
 
         bool feed( const Battle::TraceEvent & event );
+        void reset();
 
         bool isActive() const;
         bool isFinished() const;

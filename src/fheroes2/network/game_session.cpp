@@ -176,7 +176,7 @@ namespace Network
 
         _battleObserver.onSetup = [this]( const uint64_t seed, const Battle::Setup & setup ) { handleBattleSetup( seed, setup ); };
         _battleObserver.onEntry = [this]( const Battle::TraceEntry & entry ) {
-            if ( _battleInProgress && _activeInteractiveBattleId != 0 ) {
+            if ( _battleInProgress ) {
                 _activeBattleEntries.push_back( entry );
             }
             Battle::TraceEvent event;
@@ -653,8 +653,37 @@ namespace Network
             sendTurnStatusToPeer( peer, TurnStatusState::Resolving, { _activeResolutionColor } );
         }
 
-        if ( _battleInProgress && _activeInteractiveBattleId != 0 && color != PlayerColor::NONE
-             && _interactiveBattleManualColors.find( color ) != _interactiveBattleManualColors.end() ) {
+        if ( _battleInProgress && color == PlayerColor::NONE ) {
+            BattleViewMessage view;
+            view.attackerColor = static_cast<uint8_t>( _activeBattleSetup.attackerColor );
+            view.defenderColor = static_cast<uint8_t>( _activeBattleSetup.defenderColor );
+            view.interactive = ( _activeInteractiveBattleId != 0 );
+            const std::vector<uint8_t> viewPayload = serializeBattleView( view );
+            if ( !viewPayload.empty() ) {
+                _session.send( peer, MessageType::BattleView, viewPayload, Channel::Spectator, SendMode::ReliableOrdered );
+            }
+
+            Battle::TraceEvent setupEvent;
+            setupEvent.type = Battle::TraceEventType::Setup;
+            setupEvent.battleSeed = _battleSeed;
+            setupEvent.setup = _activeBattleSetup;
+            const std::vector<uint8_t> setupPayload = serializeBattleEventPayload( setupEvent );
+            if ( !setupPayload.empty() ) {
+                _session.send( peer, MessageType::BattleEvent, setupPayload, Channel::Spectator, SendMode::ReliableOrdered );
+            }
+            for ( const Battle::TraceEntry & entry : _activeBattleEntries ) {
+                Battle::TraceEvent event;
+                event.type = Battle::TraceEventType::Entry;
+                event.battleSeed = _battleSeed;
+                event.entry = entry;
+                const std::vector<uint8_t> payload = serializeBattleEventPayload( event );
+                if ( !payload.empty() ) {
+                    _session.send( peer, MessageType::BattleEvent, payload, Channel::Spectator, SendMode::ReliableOrdered );
+                }
+            }
+        }
+        else if ( _battleInProgress && _activeInteractiveBattleId != 0 && color != PlayerColor::NONE
+                  && _interactiveBattleManualColors.find( color ) != _interactiveBattleManualColors.end() ) {
             const std::vector<uint8_t> startPayload = serializeInteractiveBattleStart( _activeInteractiveBattleId, _battleSeed, _activeBattleSetup );
             if ( !startPayload.empty() ) {
                 _session.send( peer, MessageType::BattleInteractiveStart, startPayload, Channel::Spectator, SendMode::ReliableOrdered );
@@ -2380,6 +2409,10 @@ namespace Network
             _latestWorldStatePayload.clear();
             _hasLatestWorldState = false;
             _pendingDecisionRequests.clear();
+            _allyBattleStream.reset();
+            if ( _spectatorStream ) {
+                _spectatorStream->reset();
+            }
             if ( _spectator ) {
                 _localColor = PlayerColor::NONE;
                 _joined = true;
@@ -2414,6 +2447,9 @@ namespace Network
             _hasLatestWorldState = false;
             _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
+            if ( _spectatorStream ) {
+                _spectatorStream->reset();
+            }
             _interactiveBattleSession.reset();
             _pendingInteractiveBattles.clear();
             _pendingInteractiveBattleTurns.clear();
@@ -2445,6 +2481,9 @@ namespace Network
             _hasLatestWorldState = false;
             _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
+            if ( _spectatorStream ) {
+                _spectatorStream->reset();
+            }
             _interactiveBattleSession.reset();
             _pendingInteractiveBattles.clear();
             _pendingInteractiveBattleTurns.clear();
@@ -2467,6 +2506,9 @@ namespace Network
             _turnStatus = TurnStatusMessage{};
             _lastChangedAIHeroId = -1;
             _allyBattleStream.reset();
+            if ( _spectatorStream ) {
+                _spectatorStream->reset();
+            }
             _interactiveBattleSession.reset();
             _pendingInteractiveBattles.clear();
             _pendingInteractiveBattleTurns.clear();
@@ -2606,7 +2648,7 @@ namespace Network
                                         || ( friends & static_cast<PlayerColorsSet>( view.defenderColor ) ) != 0;
                             }
                         }
-                        if ( watch ) {
+                        if ( watch && ( !_spectator || _spectatorStream != nullptr ) ) {
                             _allyBattleStream = std::make_unique<BattleSpectatorStream>( !Game::isHeadlessMode() );
                         }
                     }

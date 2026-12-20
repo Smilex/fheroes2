@@ -2252,3 +2252,31 @@ no source edits before Step 0 map; no commits on master.
   Extended connection field persistence checks for reconnect token fields.
 - Verification: default Make build 101 passed, 0 failed; GNS ICE-enabled CMake
   build 108 passed, 0 failed; local validation script passed.
+
+## Polish: spectator reconnect and save hardening
+
+- Spectator reconnect/resume:
+  - `BattleSpectatorStream` can reset and can start a new battle after a
+    finished one.
+  - `ClientGameSession` resets playback streams on join/disconnect/failure/host
+    shutdown so a reconnecting spectator gets fresh state.
+  - Reconnecting spectators during an active battle receive `BattleView`, the
+    battle `Setup` event, and all recorded trace entries from the host.
+  - Host battle trace entries are retained for all active battles, not only
+    interactive battles.
+  - Non-playback spectators no longer create an extra local battle playback
+    stream.
+- Save/autosave hardening:
+  - `Game::Save()` writes to a temporary file and replaces the destination only
+    after the complete compressed save succeeds.
+  - `Game::AutoSave()` keeps the previous autosave as `AUTOSAVE_PREVIOUS` and
+    swaps in the new autosave atomically via a staging file.
+- Tests:
+  - Added `state.network.spectator_reconnect` for spectator reconnect,
+    authoritative state resync, and continued live world updates.
+  - Extended `state.network.reconnect_interactive_battle` with a spectator that
+    disconnects during a manual battle and receives setup/trace replay through
+    result on reconnect.
+  - Added `state.network.autosave_rotation` verifying previous autosave rotation.
+- Verification: default Make build 103 passed, 0 failed; GNS ICE-enabled CMake
+  build 110 passed, 0 failed; local validation script passed.
