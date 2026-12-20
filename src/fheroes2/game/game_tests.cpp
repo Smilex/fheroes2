@@ -18,14 +18,12 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
-#include "game_io.h"
-
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
-#include <cstdio>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <functional>
 #include <iostream>
@@ -36,17 +34,18 @@
 
 #include "ai_hero_action.h"
 #include "army.h"
+#include "army_troop.h"
+#include "artifact.h"
 #include "battle.h"
 #include "battle_arena.h"
 #include "battle_army.h"
 #include "battle_command.h"
-#include "army_troop.h"
-#include "artifact.h"
 #include "castle.h"
 #include "color.h"
 #include "dialog.h"
 #include "direction.h"
 #include "game.h"
+#include "game_io.h"
 #include "game_messages.h"
 #include "game_network.h"
 #include "game_over.h"
@@ -56,8 +55,8 @@
 #include "ground.h"
 #include "heroes.h"
 #include "kingdom.h"
-#include "loopback_transport.h"
 #include "lobby.h"
+#include "loopback_transport.h"
 #include "map_format_info.h"
 #include "maps.h"
 #include "maps_fileinfo.h"
@@ -66,6 +65,7 @@
 #include "monster.h"
 #include "mp2.h"
 #include "players.h"
+#include "port_mapping.h"
 #include "protocol.h"
 #include "puzzle.h"
 #include "rand.h"
@@ -2860,6 +2860,69 @@ namespace
         return !client.isConnectionFailed() && client.connectionFailureReason().empty();
     }
 
+    bool testNetworkPortMappingProtocol( const std::string & mapPath )
+    {
+        (void)mapPath;
+
+        const std::string description = "<root><URLBase>http://192.168.1.1:5000/</URLBase><device><deviceList><device>"
+                                        "<serviceList><service><serviceType>urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1</serviceType>"
+                                        "<controlURL>/ctl/CmnIfCfg</controlURL></service></serviceList>"
+                                        "<device><serviceList><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>"
+                                        "<controlURL>/ctl/IPConn</controlURL></service></serviceList></device>"
+                                        "</device></deviceList></device></root>";
+        std::string controlUrl;
+        std::string serviceType;
+        if ( !Network::PortMapping::parseUpnpIgdDescription( description, "http://192.168.1.1:5000/rootDesc.xml", controlUrl, serviceType )
+             || controlUrl != "http://192.168.1.1:5000/ctl/IPConn" || serviceType != "urn:schemas-upnp-org:service:WANIPConnection:1" ) {
+            return false;
+        }
+        if ( Network::PortMapping::resolveUpnpUrl( "http://192.168.1.1:5000/rootDesc.xml", "ctl/IPConn" ) != "http://192.168.1.1:5000/ctl/IPConn" ) {
+            return false;
+        }
+
+        const std::string pppDescription = "<root><device><serviceList><service><serviceType>urn:schemas-upnp-org:service:WANPPPConnection:1</serviceType>"
+                                           "<controlURL>http://192.168.1.1:5000/ppp</controlURL></service></serviceList></device></root>";
+        if ( !Network::PortMapping::parseUpnpIgdDescription( pppDescription, "http://192.168.1.1:5000/rootDesc.xml", controlUrl, serviceType )
+             || controlUrl != "http://192.168.1.1:5000/ppp" || serviceType != "urn:schemas-upnp-org:service:WANPPPConnection:1" ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> externalRequest = Network::PortMapping::buildNatPmpExternalAddressRequest();
+        if ( externalRequest != std::vector<uint8_t>{ 0, 0 } ) {
+            return false;
+        }
+        const std::vector<uint8_t> mapRequest = Network::PortMapping::buildNatPmpPortMapRequest( true, 24567, 24567, 3600 );
+        if ( mapRequest != std::vector<uint8_t>{ 0, 1, 0, 0, 0x5F, 0xF7, 0x5F, 0xF7, 0, 0, 0x0E, 0x10 } ) {
+            return false;
+        }
+        const std::vector<uint8_t> deleteRequest = Network::PortMapping::buildNatPmpDeleteRequest( true, 24567 );
+        if ( deleteRequest != std::vector<uint8_t>{ 0, 1, 0, 0, 0x5F, 0xF7, 0, 0, 0, 0, 0, 0 } ) {
+            return false;
+        }
+
+        std::string externalAddress;
+        if ( !Network::PortMapping::parseNatPmpExternalAddressResponse( { 0, 128, 0, 0, 0, 0, 0, 1, 203, 0, 113, 5 }, externalAddress )
+             || externalAddress != "203.0.113.5"
+             || Network::PortMapping::parseNatPmpExternalAddressResponse( { 0, 128, 0, 1, 0, 0, 0, 1, 203, 0, 113, 5 }, externalAddress )
+             || Network::PortMapping::parseNatPmpExternalAddressResponse( { 0, 128, 0, 0 }, externalAddress ) ) {
+            return false;
+        }
+
+        Network::PortMapping::NatPmpMapResponse mapResponse;
+        if ( !Network::PortMapping::parseNatPmpPortMapResponse( { 0, 129, 0, 0, 0, 0, 0, 2, 0x5F, 0xF7, 0x5F, 0xF8, 0, 0, 0x0E, 0x10 }, mapResponse )
+             || mapResponse.resultCode != 0 || mapResponse.internalPort != 24567 || mapResponse.externalPort != 24568 || mapResponse.lifetimeSeconds != 3600 ) {
+            return false;
+        }
+        if ( !Network::PortMapping::parseNatPmpPortMapResponse( { 0, 129, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0 }, mapResponse ) || mapResponse.resultCode != 2
+             || mapResponse.externalPort != 0 ) {
+            return false;
+        }
+        if ( Network::PortMapping::parseNatPmpPortMapResponse( { 0, 129, 0, 0 }, mapResponse ) ) {
+            return false;
+        }
+        return true;
+    }
+
     bool testNetworkConnectionFieldsPersistence( const std::string & mapPath )
     {
         (void)mapPath;
@@ -5527,7 +5590,8 @@ return false;
              || client.localColor() != humanColors[1] || !client.hasLobbyState() || !spectator.isSpectator() || spectator.playerSlot() != 0
              || spectator.mapId() != "test-map" || spectator.localColor() != PlayerColor::NONE || !spectator.hasLobbyState()
              || client.connectionDiagnostics().path != Network::ConnectionPath::Direct || client.serviceStatus().state != Network::TransportServiceState::Unavailable
-             || host.serviceStatus().state != Network::TransportServiceState::Unavailable ) {
+             || host.serviceStatus().state != Network::TransportServiceState::Unavailable || host.portMappingResult().mapped
+             || !host.portMappingResult().error.empty() ) {
             return false;
         }
         if ( client.lobbyState().hostName != "HostPlayer" || client.lobbyState().slots.empty() ) {
@@ -8943,6 +9007,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.interactive_batches", [&mapPath]() { return testBattleInteractiveBatches( mapPath ); } },
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.network.connection_diagnostics", [&mapPath]() { return testNetworkConnectionDiagnostics( mapPath ); } },
+        { "state.network.port_mapping_protocol", [&mapPath]() { return testNetworkPortMappingProtocol( mapPath ); } },
         { "state.network.connection_fields_persistence", [&mapPath]() { return testNetworkConnectionFieldsPersistence( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },

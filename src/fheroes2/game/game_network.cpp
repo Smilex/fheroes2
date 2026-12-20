@@ -349,6 +349,7 @@ namespace
             const std::vector<Network::LobbySlot> slots = lobby.slots();
             const std::vector<Network::LobbyPlayer> players = lobby.players();
             const Network::TransportServiceStatus serviceStatus = lobby.serviceStatus();
+            const Network::PortMappingResult portMapping = lobby.portMappingResult();
             const bool mapSelected = !lobby.mapId().empty();
             const bool ready = mapSelected && lobby.allPlayersJoined() && lobby.allClientsReady();
             if ( ready != buttonStart.isEnabled() ) {
@@ -366,6 +367,11 @@ namespace
             signature += lobby.mapId();
             signature += std::to_string( static_cast<int>( serviceStatus.state ) );
             signature += serviceStatus.message;
+            signature += portMapping.mapped ? 'M' : 'U';
+            signature += std::to_string( static_cast<int>( portMapping.method ) );
+            signature += std::to_string( portMapping.externalPort );
+            signature += portMapping.externalAddress;
+            signature += portMapping.error;
             for ( const Network::LobbySlot & slot : slots ) {
                 signature += std::to_string( static_cast<int>( slot.color ) );
                 signature += slot.human ? 'H' : 'A';
@@ -430,11 +436,20 @@ namespace
                     roomText.draw( roi.x + 16, roi.y + 66, roi.width - 32, display );
                 }
                 else {
-                    fheroes2::Text ipText( std::string( _( "Host IP: " ) ) + localHostIPText(), fheroes2::FontType::normalWhite() );
+                    std::string hostLine = std::string( _( "Host IP: " ) ) + localHostIPText();
+                    if ( portMapping.mapped && !portMapping.externalAddress.empty() ) {
+                        hostLine += std::string( "  " ) + _( "Public IP: " ) + portMapping.externalAddress;
+                    }
+                    fheroes2::Text ipText( hostLine, fheroes2::FontType::normalWhite() );
                     ipText.fitToOneRow( roi.width - 32 );
                     ipText.draw( roi.x + 16, roi.y + 48, roi.width - 32, display );
 
-                    const fheroes2::Text portText( std::string( _( "Port: " ) ) + std::to_string( endpoint.port ), fheroes2::FontType::normalWhite() );
+                    const uint16_t advertisedPort = portMapping.mapped && portMapping.externalPort != 0 ? portMapping.externalPort : endpoint.port;
+                    std::string portLine = std::string( _( "Port: " ) ) + std::to_string( advertisedPort );
+                    if ( portMapping.mapped ) {
+                        portLine += portMapping.method == Network::PortMappingMethod::UPnP ? " (UPnP)" : " (NAT-PMP)";
+                    }
+                    const fheroes2::Text portText( portLine, fheroes2::FontType::normalWhite() );
                     portText.draw( roi.x + 16, roi.y + 66, roi.width - 32, display );
                 }
 
@@ -548,8 +563,14 @@ namespace
                 status.draw( roi.x + 16, roi.y + 258, roi.width - 32, display );
 
                 if ( !feedback.empty() ) {
-                    const fheroes2::Text feedbackText( feedback, fheroes2::FontType::smallYellow() );
+                    fheroes2::Text feedbackText( feedback, fheroes2::FontType::smallYellow() );
+                    feedbackText.fitToOneRow( roi.width - 32 );
                     feedbackText.draw( roi.x + 16, roi.y + 280, roi.width - 32, display );
+                }
+                else if ( endpoint.room.empty() && !portMapping.mapped && !portMapping.error.empty() ) {
+                    fheroes2::Text mappingText( std::string( _( "Port mapping: " ) ) + portMapping.error, fheroes2::FontType::smallYellow() );
+                    mappingText.fitToOneRow( roi.width - 32 );
+                    mappingText.draw( roi.x + 16, roi.y + 280, roi.width - 32, display );
                 }
 
                 int spectatorCount = 0;
@@ -1106,6 +1127,7 @@ fheroes2::GameMode Game::NetworkMenu()
         }
         else if ( hostRole ) {
             endpoint = Network::Endpoint( std::string(), port );
+            endpoint.enablePortMapping = true;
         }
         else {
             endpoint = Network::Endpoint( directAddress, port );

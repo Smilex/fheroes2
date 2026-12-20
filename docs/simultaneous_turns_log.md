@@ -2038,3 +2038,34 @@ no source edits before Step 0 map; no commits on master.
   - GNS ICE-enabled CMake build: 95 passed, 0 failed.
   - repeated network-filter runs confirmed shutdown notification delivery
     stability after the deferred close/linger fix.
+
+## Automatic UPnP IGD and NAT-PMP port mapping for direct hosts
+
+- Added `network/port_mapping.h/.cpp`:
+  - UPnP IGD discovery via SSDP multicast M-SEARCH, device description
+    parsing for `WANIPConnection`/`WANPPPConnection` services, SOAP
+    `AddPortMapping`/`GetExternalIPAddress`/`DeletePortMapping` actions, and
+    relative `controlURL` resolution.
+  - NAT-PMP external address request, UDP port mapping request, response
+    parsing, default gateway discovery (Linux `/proc/net/route`, macOS/BSD
+    `route`, Windows `GetBestRoute`), and delete request cleanup.
+  - Tries UPnP first and falls back to NAT-PMP; stores mapping cleanup details
+    and restores the router on `unmap()` or destruction.
+- Integrated automatic port mapping into direct host startup:
+  - Endpoint carries an `enablePortMapping` flag; `NetworkMenu` enables it for
+    direct host mode only.
+  - `GnsTransport` maps the listening UDP port after creating the direct listen
+    socket and removes the mapping on shutdown.
+  - `HostLobby` exposes the mapping result; host lobby displays `UPnP` or
+    `NAT-PMP` on the port line, public IP when discovered, and a clear mapping
+    error when neither method works.
+  - Added Windows `ws2_32` linkage for the new socket code.
+- Added headless protocol test:
+  - `state.network.port_mapping_protocol`: verifies UPnP IGD XML parsing and
+    URL resolution plus NAT-PMP request/response codecs and error handling.
+  - Extended lobby test to verify loopback transports report no port mapping.
+- Manually validated the full network code paths against local fake NAT-PMP
+  and UPnP IGD servers, including mapping, external address reporting, and
+  deletion on cleanup.
+- Verification: default Make build 93 passed, 0 failed; GNS ICE-enabled CMake
+  build 96 passed, 0 failed.

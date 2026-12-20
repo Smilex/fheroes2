@@ -20,6 +20,8 @@
 
 #include "gns_transport.h"
 
+#include "port_mapping.h"
+
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
 
 #include <algorithm>
@@ -828,6 +830,10 @@ namespace Network
                 std::lock_guard<std::mutex> lock( state.mutex );
                 state.listeners[_listenSocket] = this;
             }
+
+            if ( endpoint.enablePortMapping && ( endpoint.address.empty() || endpoint.address == "*" || endpoint.address == "0.0.0.0" ) ) {
+                _portMapper.mapUdpPort( endpoint.port );
+            }
             return true;
         }
 
@@ -894,6 +900,8 @@ namespace Network
 
         void shutdown() override
         {
+            _portMapper.unmap();
+
             if ( _interface == nullptr ) {
                 if ( _signaling ) {
                     _signaling->shutdown();
@@ -1268,6 +1276,11 @@ namespace Network
             return {};
         }
 
+        PortMappingResult portMappingResult() const override
+        {
+            return _portMapper.result();
+        }
+
         void onConnectionStatusChanged( const SteamNetConnectionStatusChangedCallback_t & info )
         {
             const HSteamNetConnection connection = info.m_hConn;
@@ -1439,6 +1452,7 @@ namespace Network
 
         ISteamNetworkingSockets * _interface{ nullptr };
         std::shared_ptr<SignalingCore> _signaling;
+        PortMapper _portMapper;
         HSteamListenSocket _listenSocket{ k_HSteamListenSocket_Invalid };
         HSteamNetPollGroup _pollGroup{ k_HSteamNetPollGroup_Invalid };
         bool _gnsAcquired{ false };

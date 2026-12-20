@@ -115,7 +115,7 @@ target_link_libraries(
 	)
 
 if(WIN32)
-	target_link_libraries(fheroes2 iphlpapi)
+	target_link_libraries(fheroes2 iphlpapi ws2_32)
 endif()
 
 if(ENABLE_NETWORKING)

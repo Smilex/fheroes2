@@ -256,6 +256,14 @@ namespace Network
         return {};
     }
 
+    PortMappingResult HostLobby::portMappingResult() const
+    {
+        if ( _transport ) {
+            return _transport->portMappingResult();
+        }
+        return {};
+    }
+
     int HostLobby::requiredHumanSlots() const
     {
         int required = 1;

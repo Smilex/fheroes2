@@ -90,6 +90,7 @@ namespace Network
         bool allClientsReady() const;
         bool isStarted() const;
         TransportServiceStatus serviceStatus() const;
+        PortMappingResult portMappingResult() const;
 
         // Applies a newly loaded map/save while preserving the transport and
         // connected clients. Existing clients keep their slot numbers and are

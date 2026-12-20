@@ -25,6 +25,8 @@
 #include <utility>
 #include <vector>
 
+#include "port_mapping.h"
+
 namespace Network
 {
     using PeerId = uint32_t;
@@ -64,6 +66,7 @@ namespace Network
         std::string turnServers;
         std::string turnUser;
         std::string turnPassword;
+        bool enablePortMapping{ false };
     };
 
     struct Message
@@ -149,6 +152,13 @@ namespace Network
         // Reports the state of an auxiliary service (for example the
         // GameNetworkingSockets rendezvous signaling connection).
         virtual TransportServiceStatus serviceStatus() const
+        {
+            return {};
+        }
+
+        // Returns the result of an automatic router port mapping attempt for a
+        // listening host transport.
+        virtual PortMappingResult portMappingResult() const
         {
             return {};
         }

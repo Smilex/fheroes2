@@ -93,15 +93,20 @@ network turn password = change-me
 
 ## Direct connections
 
-Without `--network-room` (or when answering NO to the rendezvous prompt), the existing direct mode is used:
+Without `--network-room` (or when answering NO to the rendezvous prompt), the existing direct mode is used. When
+hosting directly, fheroes2 automatically attempts to create a UDP port mapping on the local router using UPnP IGD or
+NAT-PMP:
 
 ```shell
-# Host: requires UDP port 24567 (or --network-port) to be reachable
+# Host: automatically maps UDP port 24567 when UPnP/NAT-PMP is available
 ./fheroes2 --network-host 7_deserts.fh2m --network-port 24567
 
 # Client
 ./fheroes2 --network-join 203.0.113.10:24567
 ```
 
-If port forwarding is unavailable, use the rendezvous server above or a virtual LAN tool such as Tailscale or
-ZeroTier and connect through the VPN address.
+On success, the host lobby shows the port mapping method (`UPnP` or `NAT-PMP`), the mapped external port, and the
+public IP address when the router reports it. The mapping is removed when the host closes the game. If the router
+does not support UPnP/NAT-PMP or the port cannot be mapped (for example, behind CGNAT), the host lobby reports the
+mapping error; port forwarding or the rendezvous server mode above can still be used. Manual port forwarding or a
+virtual LAN tool such as Tailscale or ZeroTier also works.
