@@ -995,7 +995,7 @@ namespace Network
             auto nextSend = Clock::now();
             while ( Clock::now() < deadline ) {
                 if ( !sent || Clock::now() >= nextSend ) {
-                    const int size = static_cast<int>( ::send( socket, request.data(), static_cast<int>( request.size() ), 0 ) );
+                    const int size = static_cast<int>( ::send( socket, reinterpret_cast<const char *>( request.data() ), static_cast<int>( request.size() ), 0 ) );
                     if ( size < 0 && !socketWouldBlock() && !socketInterrupted() ) {
                         return false;
                     }
@@ -1010,7 +1010,7 @@ namespace Network
                     continue;
                 }
                 uint8_t buffer[64];
-                const int bytes = static_cast<int>( ::recv( socket, buffer, static_cast<int>( sizeof( buffer ) ), 0 ) );
+                const int bytes = static_cast<int>( ::recv( socket, reinterpret_cast<char *>( buffer ), static_cast<int>( sizeof( buffer ) ), 0 ) );
                 if ( bytes <= 0 ) {
                     if ( socketInterrupted() || socketWouldBlock() ) {
                         continue;
