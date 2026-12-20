@@ -2860,6 +2860,445 @@ namespace
         return !client.isConnectionFailed() && client.connectionFailureReason().empty();
     }
 
+    bool testNetworkReconnectResume( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "reconnect-map", humanColors, "HostReconnect" );
+        Network::ClientGameSession client( *clientTransport, "reconnect-map", "RemoteReconnect", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24710 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 16 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        const PlayerColor remoteColor = client.localColor();
+        if ( remoteColor != humanColors[1] || !host.broadcastLobbyStart() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isGameStarted(); ++i ) {
+            client.process();
+        }
+        if ( !client.isGameStarted() ) {
+            return false;
+        }
+
+        if ( !host.requestOrders() ) {
+            return false;
+        }
+        host.beginTurn();
+        for ( int i = 0; i < 8 && client.turnStarts() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.turnStarts() == 0 ) {
+            return false;
+        }
+
+        network.simulateNetworkDrop();
+        for ( int i = 0; i < 12 && ( !host.isPlayerReconnecting( remoteColor ) || !client.isConnectionFailed() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.isPlayerReconnecting( remoteColor ) || !host.allPlayersJoined() || !client.isConnectionFailed() || client.isJoined() ) {
+            return false;
+        }
+
+        const uint32_t updatesBeforeReconnect = client.worldStateUpdates();
+        if ( !client.reconnect() ) {
+            return false;
+        }
+        for ( int i = 0; i < 40 && ( host.isPlayerReconnecting( remoteColor ) || !client.isJoined() || !client.isGameStarted() || !client.isWorldSynced() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( host.isPlayerReconnecting( remoteColor ) || !client.isJoined() || !client.isGameStarted() || !client.isWorldSynced() || client.localColor() != remoteColor
+             || client.worldStateUpdates() <= updatesBeforeReconnect ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.hasResumedOrderRequest(); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !client.hasResumedOrderRequest() ) {
+            return false;
+        }
+        client.clearResumedOrderRequest();
+
+        Heroes * hostHero = findHeroForColor( humanColors[0] );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+        TurnOrders hostOrders;
+        hostOrders.color = humanColors[0];
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        if ( !collectHeroActionOrder( hostOrders, *hostHero, OrderType::ToggleSleep ) || !collectHeroActionOrder( remoteOrders, *remoteHero, OrderType::ToggleSleep )
+             || !host.submitLocalOrders( hostOrders ) || !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, true ) || results.size() != 2 ) {
+            return false;
+        }
+        const uint32_t updatesBeforeResolution = client.worldStateUpdates();
+        for ( int i = 0; i < 12 && client.worldStateUpdates() == updatesBeforeResolution; ++i ) {
+            client.process();
+        }
+        const bool resolvedStateDelivered = client.worldStateUpdates() > updatesBeforeResolution;
+
+        client.shutdown();
+        host.shutdown();
+        return resolvedStateDelivered;
+    }
+
+    bool testNetworkReconnectPendingDecision( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( true );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+        const int32_t remoteHeroId = remoteHero->GetID();
+        hostHero->GetPath().Reset();
+        hostHero->SetMove( false );
+        remoteHero->GetPath().Reset();
+        remoteHero->SetMove( false );
+        remoteHero->Move2Dest( runStart );
+        const int32_t targetTile = runStart + 1;
+        currentWorld.getTile( targetTile ).setMainObjectType( MP2::OBJ_HUT_OF_MAGI );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "reconnect-decision-map", humanColors, "HostDecision" );
+        Network::ClientGameSession client( *clientTransport, "reconnect-decision-map", "RemoteDecision", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24711 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor || !host.broadcastLobbyStart() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isGameStarted(); ++i ) {
+            client.process();
+        }
+
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        PlayerOrder actionOrder;
+        actionOrder.type = OrderType::DefaultHeroAction;
+        actionOrder.heroId = remoteHeroId;
+        actionOrder.tileIndex = targetTile;
+        remoteOrders.orders.push_back( actionOrder );
+        if ( !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        int phase = 0;
+        bool sawReconnecting = false;
+        bool receivedRequest = false;
+        bool sentResponse = false;
+        uint32_t requestId = 0;
+        uint32_t reconnectedWorldUpdates = 0;
+
+        host.setWaitUiCallback( [&]( const std::string & ) -> bool {
+            if ( phase == 0 ) {
+                network.simulateNetworkDrop();
+                client.process();
+                ++phase;
+                return true;
+            }
+            if ( phase == 1 ) {
+                for ( int i = 0; i < 12 && ( !host.isPlayerReconnecting( remoteColor ) || !client.isConnectionFailed() ); ++i ) {
+                    host.process();
+                    client.process();
+                }
+                sawReconnecting = host.isPlayerReconnecting( remoteColor ) && client.isConnectionFailed() && !client.isJoined();
+                if ( !sawReconnecting || !client.reconnect() ) {
+                    phase = 4;
+                    return true;
+                }
+                ++phase;
+                return true;
+            }
+            if ( phase == 2 ) {
+                client.process();
+                Network::PendingResolutionDecision request;
+                if ( client.takePendingResolutionDecision( request ) ) {
+                    receivedRequest = true;
+                    requestId = request.requestId;
+                    reconnectedWorldUpdates = client.worldStateUpdates();
+                    sentResponse = client.submitResolutionDecision( request.requestId, Dialog::OK );
+                    ++phase;
+                }
+                return true;
+            }
+            for ( int i = 0; i < 4 && !sentResponse; ++i ) {
+                client.process();
+                Network::PendingResolutionDecision request;
+                if ( client.takePendingResolutionDecision( request ) ) {
+                    receivedRequest = request.requestId == requestId;
+                    sentResponse = client.submitResolutionDecision( request.requestId, Dialog::OK );
+                    ++phase;
+                }
+            }
+            return true;
+        } );
+
+        std::vector<TurnResolutionResult> results;
+        const bool resolved = host.resolveTurn( results, false, false );
+        const bool ok = resolved && results.size() == 2 && sawReconnecting && client.isJoined() && client.localColor() == remoteColor && receivedRequest && sentResponse
+                        && reconnectedWorldUpdates > 0 && phase == 3;
+
+        client.shutdown();
+        host.shutdown();
+        return ok;
+    }
+
+    bool testNetworkReconnectInteractiveBattle( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( false );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+        hostHero->GetPath().Reset();
+        hostHero->SetMove( false );
+        remoteHero->GetPath().Reset();
+        remoteHero->SetMove( false );
+        hostHero->Move2Dest( runStart + 1 );
+        remoteHero->Move2Dest( runStart );
+        hostHero->GetArmy().Clean();
+        hostHero->GetArmy().JoinTroop( Monster( Monster::PEASANT ), 5, false );
+        remoteHero->GetArmy().Clean();
+        remoteHero->GetArmy().JoinTroop( Monster( Monster::ARCHER ), 5, false );
+        currentWorld.ClearFog( hostColor );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        if ( !collectHeroActionOrder( remoteOrders, *remoteHero, OrderType::DefaultHeroAction, hostHero->GetIndex() ) ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "reconnect-battle-map", humanColors, "HostBattle" );
+        Network::ClientGameSession client( *clientTransport, "reconnect-battle-map", "RemoteBattle", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24712 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() || !host.broadcastLobbyStart() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && ( client.worldStateUpdates() == 0 || !client.isGameStarted() ); ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() == 0 || client.localColor() != remoteColor || !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        int phase = 0;
+        bool sawReconnecting = false;
+        bool receivedResumeStart = false;
+        bool sentResponse = false;
+        uint32_t interactiveBattleId = 0;
+        uint32_t requestedTurnNumber = 0;
+        uint32_t requestedUnitUid = 0;
+
+        host.setWaitUiCallback( [&]( const std::string & ) -> bool {
+            if ( phase == 0 ) {
+                network.simulateNetworkDrop();
+                client.process();
+                ++phase;
+                return true;
+            }
+            if ( phase == 1 ) {
+                for ( int i = 0; i < 12 && ( !host.isPlayerReconnecting( remoteColor ) || !client.isConnectionFailed() ); ++i ) {
+                    host.process();
+                    client.process();
+                }
+                sawReconnecting = host.isPlayerReconnecting( remoteColor ) && client.isConnectionFailed() && !client.isJoined();
+                if ( !sawReconnecting || !client.reconnect() ) {
+                    phase = 4;
+                    return true;
+                }
+                ++phase;
+                return true;
+            }
+            if ( phase >= 2 && phase < 4 ) {
+                for ( int i = 0; i < 12 && !sentResponse; ++i ) {
+                    client.process();
+                    Network::PendingInteractiveBattle start;
+                    if ( !receivedResumeStart && client.takePendingInteractiveBattle( start ) ) {
+                        receivedResumeStart = true;
+                        interactiveBattleId = start.battleId;
+                    }
+                    Network::PendingInteractiveBattleTurn turn;
+                    if ( client.takePendingInteractiveBattleTurn( turn ) ) {
+                        requestedTurnNumber = turn.turnNumber;
+                        requestedUnitUid = turn.unitUid;
+                        Battle::CommandBatch batch;
+                        batch.turnNumber = turn.turnNumber;
+                        batch.unitUid = turn.unitUid;
+                        batch.commands.emplace_back( Battle::Command::RETREAT );
+                        sentResponse = client.submitBattleTurnResponse( turn.battleId, batch ) && turn.battleId == interactiveBattleId;
+                    }
+                }
+                if ( sentResponse ) {
+                    phase = 4;
+                }
+                else {
+                    ++phase;
+                }
+            }
+            return true;
+        } );
+
+        std::vector<TurnResolutionResult> results;
+        const bool resolved = host.resolveTurn( results, false, false );
+        bool retreatRecorded = false;
+        for ( const TurnResolutionResult & result : results ) {
+            for ( const ResolvedBattle & battle : result.battles ) {
+                if ( ( battle.result.attacker & Battle::RESULT_RETREAT ) != 0 ) {
+                    retreatRecorded = true;
+                }
+            }
+        }
+        const bool ok = resolved && results.size() == 2 && sawReconnecting && receivedResumeStart && sentResponse && interactiveBattleId != 0 && requestedTurnNumber >= 1
+                        && requestedUnitUid != 0 && retreatRecorded && client.isJoined() && client.localColor() == remoteColor;
+
+        client.shutdown();
+        host.shutdown();
+        return ok;
+    }
+
     bool testNetworkPortMappingProtocol( const std::string & mapPath )
     {
         (void)mapPath;
@@ -3163,10 +3602,15 @@ return false;
         hello.playerName = "Alice";
         hello.spectator = true;
         hello.autoResolveBattles = false;
+        hello.reconnectToken = 0x123456789ABCDEF0ULL;
         Network::HelloMessage helloOut;
-        if ( !Network::deserializeHello( Network::serializeHello( hello ), helloOut ) || helloOut.mapId != hello.mapId
-             || helloOut.playerName != hello.playerName || helloOut.spectator != hello.spectator
-             || helloOut.autoResolveBattles != hello.autoResolveBattles ) {
+        if ( !Network::deserializeHello( Network::serializeHello( hello ), helloOut ) || helloOut.mapId != hello.mapId || helloOut.playerName != hello.playerName
+             || helloOut.spectator != hello.spectator || helloOut.autoResolveBattles != hello.autoResolveBattles || helloOut.reconnectToken != hello.reconnectToken ) {
+            return false;
+        }
+        std::vector<uint8_t> truncatedHello = Network::serializeHello( hello );
+        truncatedHello.pop_back();
+        if ( Network::deserializeHello( truncatedHello, helloOut ) ) {
             return false;
         }
 
@@ -3174,9 +3618,15 @@ return false;
         welcome.mapId = "map-A";
         welcome.playerSlot = 3;
         welcome.spectator = true;
+        welcome.reconnectToken = 0x0FEDCBA987654321ULL;
         Network::WelcomeMessage welcomeOut;
         if ( !Network::deserializeWelcome( Network::serializeWelcome( welcome ), welcomeOut ) || welcomeOut.mapId != welcome.mapId
-             || welcomeOut.playerSlot != welcome.playerSlot || welcomeOut.spectator != welcome.spectator ) {
+             || welcomeOut.playerSlot != welcome.playerSlot || welcomeOut.spectator != welcome.spectator || welcomeOut.reconnectToken != welcome.reconnectToken ) {
+            return false;
+        }
+        std::vector<uint8_t> truncatedWelcome = Network::serializeWelcome( welcome );
+        truncatedWelcome.pop_back();
+        if ( Network::deserializeWelcome( truncatedWelcome, welcomeOut ) ) {
             return false;
         }
 
@@ -9008,6 +9458,9 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.network.connection_diagnostics", [&mapPath]() { return testNetworkConnectionDiagnostics( mapPath ); } },
         { "state.network.port_mapping_protocol", [&mapPath]() { return testNetworkPortMappingProtocol( mapPath ); } },
+        { "state.network.reconnect_resume", [&mapPath]() { return testNetworkReconnectResume( mapPath ); } },
+        { "state.network.reconnect_pending_decision", [&mapPath]() { return testNetworkReconnectPendingDecision( mapPath ); } },
+        { "state.network.reconnect_interactive_battle", [&mapPath]() { return testNetworkReconnectInteractiveBattle( mapPath ); } },
         { "state.network.connection_fields_persistence", [&mapPath]() { return testNetworkConnectionFieldsPersistence( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },

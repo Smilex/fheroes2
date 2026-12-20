@@ -20,7 +20,9 @@
 
 #include "session.h"
 
+#include <chrono>
 #include <cstdint>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -73,6 +75,7 @@ namespace Network
 
         _transport.shutdown();
         _peerStates.clear();
+        _reservedPeers.clear();
         _started = false;
     }
 
@@ -151,6 +154,51 @@ namespace Network
         _maxPlayers = maxPlayers;
     }
 
+    void HostSession::setReconnectEnabled( const bool enabled )
+    {
+        _reconnectEnabled = enabled;
+        if ( !enabled ) {
+            _reservedPeers.clear();
+        }
+    }
+
+    uint64_t HostSession::generateReconnectToken() const
+    {
+        std::random_device randomDevice;
+        const auto seed = static_cast<uint64_t>( std::chrono::steady_clock::now().time_since_epoch().count() );
+        for ( int attempt = 0; attempt < 64; ++attempt ) {
+            const uint64_t token
+                = ( ( static_cast<uint64_t>( randomDevice() ) << 32 ) ^ static_cast<uint64_t>( randomDevice() ) ) ^ ( seed + static_cast<uint64_t>( attempt ) );
+            if ( token == 0 || _reservedPeers.find( token ) != _reservedPeers.end() ) {
+                continue;
+            }
+            bool inUse = false;
+            for ( const auto & [peer, state] : _peerStates ) {
+                (void)peer;
+                if ( state.reconnectToken == token ) {
+                    inUse = true;
+                    break;
+                }
+            }
+            if ( !inUse ) {
+                return token;
+            }
+        }
+        return seed != 0 ? seed : 1;
+    }
+
+    void HostSession::reserveAndErasePeer( const PeerId peer )
+    {
+        const auto iter = _peerStates.find( peer );
+        if ( iter == _peerStates.end() ) {
+            return;
+        }
+        if ( _reconnectEnabled && iter->second.joined && iter->second.reconnectToken != 0 ) {
+            _reservedPeers[iter->second.reconnectToken] = iter->second;
+        }
+        _peerStates.erase( iter );
+    }
+
     void HostSession::rejectPeer( const PeerId peer, const std::string & reason )
     {
         sendEnvelope( peer, MessageType::Reject, makeRejectPayload( reason ), Channel::Control, SendMode::ReliableOrdered );
@@ -171,7 +219,7 @@ namespace Network
         if ( !deserializeProtocolMessage( transportMessage.payload, protocolMessage ) ) {
             const auto stateIter = _peerStates.find( peer );
             if ( stateIter != _peerStates.end() && stateIter->second.joined ) {
-                _peerStates.erase( stateIter );
+                reserveAndErasePeer( peer );
                 _transport.disconnect( peer );
                 SessionEvent event;
                 event.type = SessionEventType::Disconnected;
@@ -205,26 +253,74 @@ namespace Network
                 return;
             }
 
-            if ( !hello.spectator && _maxPlayers > 0 && _nextSlot >= _maxPlayers ) {
-                rejectPeer( peer, "lobby is full" );
-                return;
-            }
+            PeerState peerState;
+            peerState.joined = true;
+            peerState.playerName = hello.playerName;
+            peerState.spectator = hello.spectator;
+            bool reconnected = false;
 
-            stateIter->second.joined = true;
-            stateIter->second.playerName = hello.playerName;
-            stateIter->second.spectator = hello.spectator;
-            if ( hello.spectator ) {
-                stateIter->second.slot = 0;
+            if ( hello.reconnectToken != 0 ) {
+                const auto reservedIter = _reservedPeers.find( hello.reconnectToken );
+                if ( reservedIter != _reservedPeers.end() ) {
+                    if ( reservedIter->second.playerName != hello.playerName || reservedIter->second.spectator != hello.spectator ) {
+                        rejectPeer( peer, "invalid reconnect token" );
+                        return;
+                    }
+                    peerState = reservedIter->second;
+                    peerState.joined = true;
+                    peerState.playerName = hello.playerName;
+                    _reservedPeers.erase( reservedIter );
+                    reconnected = true;
+                }
+                else {
+                    PeerId oldPeer = INVALID_PEER_ID;
+                    for ( const auto & [existingPeer, existingState] : _peerStates ) {
+                        if ( existingPeer != peer && existingState.joined && existingState.reconnectToken == hello.reconnectToken ) {
+                            oldPeer = existingPeer;
+                            peerState = existingState;
+                            break;
+                        }
+                    }
+                    if ( oldPeer == INVALID_PEER_ID ) {
+                        rejectPeer( peer, "reconnect token expired" );
+                        return;
+                    }
+                    if ( peerState.playerName != hello.playerName || peerState.spectator != hello.spectator ) {
+                        rejectPeer( peer, "invalid reconnect token" );
+                        return;
+                    }
+                    _peerStates.erase( oldPeer );
+                    SessionEvent disconnectedEvent;
+                    disconnectedEvent.type = SessionEventType::Disconnected;
+                    disconnectedEvent.peer = oldPeer;
+                    disconnectedEvent.text = "replaced by reconnect";
+                    _events.push_back( std::move( disconnectedEvent ) );
+                    _transport.disconnect( oldPeer );
+                    peerState.joined = true;
+                    peerState.playerName = hello.playerName;
+                    reconnected = true;
+                }
             }
             else {
-                stateIter->second.slot = _nextSlot++;
+                if ( !hello.spectator && _maxPlayers > 0 && _nextSlot >= _maxPlayers ) {
+                    rejectPeer( peer, "lobby is full" );
+                    return;
+                }
+                peerState.reconnectToken = generateReconnectToken();
+                peerState.slot = hello.spectator ? 0 : _nextSlot++;
             }
+
+            _peerStates[peer] = peerState;
 
             WelcomeMessage welcome;
             welcome.mapId = _mapId;
-            welcome.playerSlot = stateIter->second.slot;
+            welcome.playerSlot = peerState.slot;
             welcome.spectator = hello.spectator;
+            welcome.reconnectToken = peerState.reconnectToken;
             if ( !sendEnvelope( peer, MessageType::Welcome, serializeWelcome( welcome ), Channel::Control, SendMode::ReliableOrdered ) ) {
+                if ( reconnected && peerState.reconnectToken != 0 ) {
+                    _reservedPeers[peerState.reconnectToken] = peerState;
+                }
                 _peerStates.erase( peer );
                 _transport.disconnect( peer );
                 return;
@@ -234,9 +330,10 @@ namespace Network
             event.type = SessionEventType::Joined;
             event.peer = peer;
             event.text = hello.playerName;
-            event.playerSlot = stateIter->second.slot;
+            event.playerSlot = peerState.slot;
             event.spectator = hello.spectator;
             event.autoResolveBattles = hello.autoResolveBattles;
+            event.reconnected = reconnected;
             _events.push_back( std::move( event ) );
             return;
         }
@@ -264,7 +361,7 @@ namespace Network
                 break;
             }
             case Event::Type::Disconnected: {
-                _peerStates.erase( event.peer );
+                reserveAndErasePeer( event.peer );
                 SessionEvent sessionEvent;
                 sessionEvent.type = SessionEventType::Disconnected;
                 sessionEvent.peer = event.peer;
@@ -306,7 +403,19 @@ namespace Network
             return false;
         }
 
+        _lastEndpoint = endpoint;
         _connecting = _transport.connect( endpoint );
+        return _connecting;
+    }
+
+    bool ClientSession::reconnect()
+    {
+        if ( _lastEndpoint.port == 0 || _connecting || _joined || _rejected ) {
+            return false;
+        }
+
+        _rejectionReason.clear();
+        _connecting = _transport.connect( _lastEndpoint );
         return _connecting;
     }
 
@@ -315,6 +424,8 @@ namespace Network
         _transport.shutdown();
         _hostPeer = INVALID_PEER_ID;
         _rejectionReason.clear();
+        _reconnectToken = 0;
+        _lastEndpoint = Endpoint();
         _joined = false;
         _rejected = false;
         _connecting = false;
@@ -442,6 +553,7 @@ namespace Network
                 hello.playerName = _playerName;
                 hello.spectator = _spectator;
                 hello.autoResolveBattles = Settings::Get().BattleAutoResolve();
+                hello.reconnectToken = _reconnectToken;
                 const std::vector<uint8_t> payload = serializeHello( hello );
                 if ( payload.empty() || !sendEnvelope( _hostPeer, MessageType::Hello, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
                     failHandshake( "failed to send hello" );
@@ -521,10 +633,14 @@ namespace Network
 
                         // A joining client may leave its requested map ID empty and
                         // accept the host's authoritative map ID from Welcome.
+                        const bool reconnected = ( _reconnectToken != 0 );
                         _mapId = welcome.mapId;
                         _joined = true;
                         _connecting = false;
                         _playerSlot = welcome.playerSlot;
+                        if ( welcome.reconnectToken != 0 ) {
+                            _reconnectToken = welcome.reconnectToken;
+                        }
 
                         SessionEvent joinedEvent;
                         joinedEvent.type = SessionEventType::Joined;
@@ -532,6 +648,7 @@ namespace Network
                         joinedEvent.text = _mapId;
                         joinedEvent.playerSlot = _playerSlot;
                         joinedEvent.spectator = welcome.spectator;
+                        joinedEvent.reconnected = reconnected;
                         _events.push_back( std::move( joinedEvent ) );
                     }
                     else {

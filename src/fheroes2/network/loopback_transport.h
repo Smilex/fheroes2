@@ -40,6 +40,9 @@ namespace Network
         LoopbackNetwork & operator=( const LoopbackNetwork & ) = delete;
 
         std::unique_ptr<Transport> createTransport();
+        // Drops all active loopback connections and queues Disconnected
+        // events on both endpoints. Used by headless reconnect tests.
+        void simulateNetworkDrop();
 
     private:
         struct Impl;

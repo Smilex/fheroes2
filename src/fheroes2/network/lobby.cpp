@@ -635,6 +635,11 @@ namespace Network
         return _transport != nullptr && _session.connect( endpoint );
     }
 
+    bool ClientLobby::reconnect()
+    {
+        return _transport != nullptr && _session.reconnect();
+    }
+
     void ClientLobby::shutdown()
     {
         _session.shutdown();

@@ -141,6 +141,7 @@ namespace Network
         ClientLobby & operator=( const ClientLobby & ) = delete;
 
         bool connect( const Endpoint & endpoint );
+        bool reconnect();
         void shutdown();
         void process();
 

@@ -101,6 +101,16 @@ network turn username = fheroes
 network turn password = change-me
 ```
 
+## Reconnecting to an in-progress game
+
+If a client loses its connection during a network game, it automatically tries to reconnect and resumes the same
+player slot and color. The host keeps the disconnected player's assignment reserved and resends the current
+authoritative world snapshot, turn status, pending resolution dialogs, and manual-battle trace/turn state. The host
+waits for the disconnected player to return instead of treating the game as ended.
+
+Reconnect tokens are kept in memory by the running client; restarting the game process starts a new connection
+instead.
+
 ## Direct connections
 
 Without `--network-room` (or when answering NO to the rendezvous prompt), the existing direct mode is used. When

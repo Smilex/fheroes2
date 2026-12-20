@@ -50,6 +50,7 @@ namespace Network
         uint32_t playerSlot{ 0 };
         bool spectator{ false };
         bool autoResolveBattles{ true };
+        bool reconnected{ false };
         int reason{ 0 };
     };
 
@@ -80,6 +81,9 @@ namespace Network
         // A value of 0 means no explicit limit. Non-spectator joins are rejected
         // once all slots are assigned.
         void setMaxPlayers( uint32_t maxPlayers );
+        // When enabled, disconnected player slots are reserved and can be
+        // reclaimed by reconnecting with their reconnect token.
+        void setReconnectEnabled( bool enabled );
 
     private:
         struct PeerState
@@ -88,20 +92,25 @@ namespace Network
             bool spectator{ false };
             std::string playerName;
             uint32_t slot{ 0 };
+            uint64_t reconnectToken{ 0 };
         };
 
         bool sendEnvelope( PeerId peer, MessageType type, const std::vector<uint8_t> & payload, Channel channel, SendMode mode );
         void rejectPeer( PeerId peer, const std::string & reason );
+        void reserveAndErasePeer( PeerId peer );
+        uint64_t generateReconnectToken() const;
         void handlePeerMessage( PeerId peer, const Message & message );
 
         Transport & _transport;
         std::string _mapId;
         std::map<PeerId, PeerState> _peerStates;
+        std::map<uint64_t, PeerState> _reservedPeers;
         std::vector<SessionEvent> _events;
         uint32_t _nextSequence{ 1 };
         uint32_t _nextSlot{ 0 };
         uint32_t _maxPlayers{ 0 };
         bool _started{ false };
+        bool _reconnectEnabled{ false };
     };
 
     class ClientSession final
@@ -114,6 +123,7 @@ namespace Network
         ClientSession & operator=( const ClientSession & ) = delete;
 
         bool connect( const Endpoint & endpoint );
+        bool reconnect();
         void shutdown();
         void process();
 
@@ -143,6 +153,8 @@ namespace Network
         std::string _rejectionReason;
         uint32_t _nextSequence{ 1 };
         uint32_t _playerSlot{ 0 };
+        uint64_t _reconnectToken{ 0 };
+        Endpoint _lastEndpoint;
         bool _spectator{ false };
         bool _joined{ false };
         bool _rejected{ false };

@@ -67,6 +67,23 @@ namespace Network
             return true;
         }
 
+        void writeU64( std::vector<uint8_t> & out, const uint64_t value )
+        {
+            writeU32( out, static_cast<uint32_t>( value >> 32 ) );
+            writeU32( out, static_cast<uint32_t>( value & 0xFFFFFFFFULL ) );
+        }
+
+        bool readU64( const std::vector<uint8_t> & data, const size_t offset, uint64_t & value )
+        {
+            uint32_t high = 0;
+            uint32_t low = 0;
+            if ( !readU32( data, offset, high ) || !readU32( data, offset + 4, low ) ) {
+                return false;
+            }
+            value = ( static_cast<uint64_t>( high ) << 32 ) | static_cast<uint64_t>( low );
+            return true;
+        }
+
         bool writeString( std::vector<uint8_t> & out, const std::string & value )
         {
             if ( value.size() > maxProtocolStringSize ) {
@@ -93,7 +110,7 @@ namespace Network
 
         bool isValidMessageType( const uint8_t type )
         {
-            return type <= static_cast<uint8_t>( MessageType::BattleTurnResponse );
+            return type <= static_cast<uint8_t>( MessageType::GameResume );
         }
 
         bool isValidLobbyColor( const uint8_t color )
@@ -168,6 +185,7 @@ namespace Network
         }
         out.push_back( message.spectator ? 1 : 0 );
         out.push_back( message.autoResolveBattles ? 1 : 0 );
+        writeU64( out, message.reconnectToken );
         return out;
     }
 
@@ -175,13 +193,17 @@ namespace Network
     {
         size_t offset = 0;
         HelloMessage decoded;
-        if ( !readString( data, offset, decoded.mapId ) || !readString( data, offset, decoded.playerName ) || offset + 1 >= data.size()
-             || data[offset] > 1 || data[offset + 1] > 1 ) {
+        if ( !readString( data, offset, decoded.mapId ) || !readString( data, offset, decoded.playerName ) || offset + 2 > data.size() || data[offset] > 1
+             || data[offset + 1] > 1 ) {
             return false;
         }
         decoded.spectator = ( data[offset] != 0 );
         decoded.autoResolveBattles = ( data[offset + 1] != 0 );
         offset += 2;
+        if ( !readU64( data, offset, decoded.reconnectToken ) ) {
+            return false;
+        }
+        offset += 8;
         if ( offset != data.size() ) {
             return false;
         }
@@ -197,6 +219,7 @@ namespace Network
         }
         writeU32( out, message.playerSlot );
         out.push_back( message.spectator ? 1 : 0 );
+        writeU64( out, message.reconnectToken );
         return out;
     }
 
@@ -213,6 +236,10 @@ namespace Network
         }
         decoded.spectator = ( data[offset] != 0 );
         ++offset;
+        if ( !readU64( data, offset, decoded.reconnectToken ) ) {
+            return false;
+        }
+        offset += 8;
         if ( offset != data.size() ) {
             return false;
         }

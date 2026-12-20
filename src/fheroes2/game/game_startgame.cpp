@@ -25,12 +25,14 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <ostream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -82,8 +84,8 @@
 #include "mus.h"
 #include "players.h"
 #include "resource.h"
-#include "screen.h"
 #include "save_format_version.h"
+#include "screen.h"
 #include "serialize.h"
 #include "settings.h"
 #include "skill.h"
@@ -298,6 +300,82 @@ namespace
         return true;
     }
 
+    enum class NetworkReconnectResult : uint8_t
+    {
+        Resumed,
+        HostShutdown,
+        Rejected,
+        Quit
+    };
+
+    NetworkReconnectResult waitForNetworkClientReconnect( Network::ClientGameSession & session )
+    {
+        if ( session.isHostShutdown() ) {
+            showHostShutdownMessageIfNeeded( session );
+            return NetworkReconnectResult::HostShutdown;
+        }
+        if ( session.isRejected() ) {
+            if ( !Game::isHeadlessMode() ) {
+                fheroes2::showStandardTextMessage( _( "Connection Rejected" ), session.rejectionReason(), Dialog::OK );
+            }
+            return NetworkReconnectResult::Rejected;
+        }
+
+        Interface::AdventureMap & interface = Interface::AdventureMap::Get();
+        const auto clockNow = []() { return std::chrono::steady_clock::now(); };
+        auto nextAttempt = clockNow();
+        std::string lastMessage;
+        while ( true ) {
+            if ( session.isHostShutdown() ) {
+                showHostShutdownMessageIfNeeded( session );
+                return NetworkReconnectResult::HostShutdown;
+            }
+            if ( session.isRejected() ) {
+                if ( !Game::isHeadlessMode() ) {
+                    fheroes2::showStandardTextMessage( _( "Connection Rejected" ), session.rejectionReason(), Dialog::OK );
+                }
+                return NetworkReconnectResult::Rejected;
+            }
+            if ( session.isJoined() && session.isGameStarted() && session.isWorldSynced() ) {
+                return NetworkReconnectResult::Resumed;
+            }
+
+            const auto now = clockNow();
+            if ( !session.isJoined() && now >= nextAttempt ) {
+                session.reconnect();
+                nextAttempt = now + std::chrono::seconds( 1 );
+            }
+
+            session.process();
+
+            if ( session.isHostShutdown() ) {
+                showHostShutdownMessageIfNeeded( session );
+                return NetworkReconnectResult::HostShutdown;
+            }
+            if ( session.isRejected() ) {
+                if ( !Game::isHeadlessMode() ) {
+                    fheroes2::showStandardTextMessage( _( "Connection Rejected" ), session.rejectionReason(), Dialog::OK );
+                }
+                return NetworkReconnectResult::Rejected;
+            }
+            if ( session.isJoined() && session.isGameStarted() && session.isWorldSynced() ) {
+                return NetworkReconnectResult::Resumed;
+            }
+
+            std::string message = _( "Connection lost. Reconnecting..." );
+            if ( !session.isJoined() && session.isConnectionFailed() && !session.connectionFailureReason().empty() ) {
+                message = std::string( _( "Reconnecting: " ) ) + session.connectionFailureReason();
+            }
+            if ( !processNetworkWaitTick( interface, message, lastMessage ) ) {
+                if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
+                    return NetworkReconnectResult::Quit;
+                }
+            }
+
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+    }
+
     std::string lobbyColorName( const Network::ClientGameSession & session, const PlayerColor color )
     {
         if ( color == PlayerColor::NONE ) {
@@ -374,6 +452,9 @@ namespace
             std::string name = session.playerNameForColor( color );
             if ( name.empty() ) {
                 name = Color::String( color );
+            }
+            if ( session.isPlayerReconnecting( color ) ) {
+                name += " (" + std::string( _( "reconnecting" ) ) + ")";
             }
             if ( !names.empty() ) {
                 names += ", ";
@@ -1894,13 +1975,19 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
     uint32_t processedTurnStarts = 0;
     std::string lastClientWaitText;
     while ( true ) {
-        while ( session->turnStarts() <= processedTurnStarts ) {
+        while ( session->turnStarts() <= processedTurnStarts && !session->hasResumedOrderRequest() ) {
             const uint32_t updatesBefore = session->worldStateUpdates();
             const PlayerColor aiTurnBefore = session->activeAITurnColor();
             session->process();
             if ( !session->isJoined() ) {
-                showHostShutdownMessageIfNeeded( *session );
-                return fheroes2::GameMode::MAIN_MENU;
+                const NetworkReconnectResult reconnectResult = waitForNetworkClientReconnect( *session );
+                if ( reconnectResult == NetworkReconnectResult::Quit ) {
+                    return fheroes2::GameMode::QUIT_GAME;
+                }
+                if ( reconnectResult != NetworkReconnectResult::Resumed ) {
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
+                lastClientWaitText.clear();
             }
             const bool allyBattleClosed = session->closeFinishedAllyBattle();
             if ( session->isWatchingAllyBattle() ) {
@@ -1973,6 +2060,14 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                 if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                     return fheroes2::GameMode::QUIT_GAME;
                 }
+            }
+        }
+        if ( session->hasResumedOrderRequest() ) {
+            if ( session->turnStarts() <= processedTurnStarts ) {
+                session->promoteResumedOrderRequest();
+            }
+            else {
+                session->clearResumedOrderRequest();
             }
         }
         ++processedTurnStarts;
@@ -2183,24 +2278,59 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
         if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
             if ( Game::isNetworkClient() ) {
                 Network::ClientGameSession * networkSession = Game::activeNetworkClientSession();
-                if ( networkSession == nullptr || !networkSession->isJoined() ) {
-                    if ( networkSession != nullptr ) {
-                        showHostShutdownMessageIfNeeded( *networkSession );
-                    }
+                if ( networkSession == nullptr ) {
                     _activeOrders = nullptr;
                     _ordersAreDeferred = false;
                     setActiveOrderCollection( nullptr );
                     return fheroes2::GameMode::MAIN_MENU;
                 }
 
+                const auto reconnectInHumanTurn = [&]() -> fheroes2::GameMode {
+                    const NetworkReconnectResult reconnectResult = waitForNetworkClientReconnect( *networkSession );
+                    if ( reconnectResult == NetworkReconnectResult::Quit ) {
+                        return fheroes2::GameMode::QUIT_GAME;
+                    }
+                    if ( reconnectResult != NetworkReconnectResult::Resumed ) {
+                        return fheroes2::GameMode::MAIN_MENU;
+                    }
+                    if ( !networkSession->restoreLastAuthoritativeWorldState() ) {
+                        return fheroes2::GameMode::MAIN_MENU;
+                    }
+                    orders.color = networkSession->localColor();
+                    orders.orders.clear();
+                    Settings::Get().SetCurrentColor( networkSession->localColor() );
+                    Interface::GameArea::updateMapFogDirections();
+                    reset();
+                    _activeOrders = &orders;
+                    _ordersAreDeferred = isOrderCollectionOnly;
+                    setActiveOrderCollection( isOrderCollectionOnly ? &orders : nullptr );
+                    ResetFocusKeepingCamera( GameFocus::HEROES, false );
+                    _radar.SetHide( false );
+                    _statusPanel.Reset();
+                    _gameArea.SetUpdateCursor();
+                    redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                    validateFadeInAndRender();
+                    lastNetworkWaitOverlay.clear();
+                    networkSession->clearResumedOrderRequest();
+                    return fheroes2::GameMode::CANCEL;
+                };
+
+                if ( !networkSession->isJoined() ) {
+                    const fheroes2::GameMode reconnectMode = reconnectInHumanTurn();
+                    if ( reconnectMode != fheroes2::GameMode::CANCEL ) {
+                        res = reconnectMode;
+                        break;
+                    }
+                }
+
                 const uint32_t updatesBefore = networkSession->worldStateUpdates();
                 networkSession->process();
                 if ( !networkSession->isJoined() ) {
-                    showHostShutdownMessageIfNeeded( *networkSession );
-                    _activeOrders = nullptr;
-                    _ordersAreDeferred = false;
-                    setActiveOrderCollection( nullptr );
-                    return fheroes2::GameMode::MAIN_MENU;
+                    const fheroes2::GameMode reconnectMode = reconnectInHumanTurn();
+                    if ( reconnectMode != fheroes2::GameMode::CANCEL ) {
+                        res = reconnectMode;
+                        break;
+                    }
                 }
                 bool animateUpdate = false;
                 TurnOrders liveMove;

@@ -2092,3 +2092,45 @@ no source edits before Step 0 map; no commits on master.
     reliable messages against a server started with `--disable-relay`.
   - default Make build 93 passed, 0 failed; GNS ICE-enabled CMake build 96
     passed, 0 failed.
+
+## Reconnect and resume in-progress network games
+
+- Extended the network handshake with per-slot reconnect tokens:
+  - Protocol version 17; `Hello`/`Welcome` carry a 64-bit reconnect token.
+  - `HostSession` reserves a disconnected player's slot/color once the game
+    is active and restores it when a client returns with the matching token.
+  - `ClientSession` stores its endpoint and token and can reconnect using the
+    same transport/session.
+  - Game resume messages (`GameResume`) restore the client's game-started and
+    order-request state without double-counting turn starts.
+- Host game session keeps disconnected player state:
+  - Tracks reserved disconnected players and preserves submitted orders.
+  - `allPlayersJoined()` treats reserved players as accounted for so the host
+    waits for reconnection instead of aborting the game.
+  - On reconnect, sends `LobbyStart`, `GameResume`, an authoritative world
+    snapshot, current turn status, and resumes pending interactive battle
+    setup/trace entries.
+  - Pending resolution-dialog requests and battle-turn requests are resent to
+    the reconnected peer instead of falling back to AI or failing.
+  - Preserves manual-battle settings and player names for disconnected players.
+- Client automatically reconnects during gameplay:
+  - Waiting/turn loops detect connection loss, show a reconnecting overlay, and
+    retry the stored host/relay endpoint.
+  - Resumed world state is restored, local preview orders are cleared, and
+    pending order collection/battle/decision flows continue from authoritative
+    state.
+- Added headless tests:
+  - `state.network.reconnect_resume`: disconnect/reconnect during order
+    collection, resync world state and order request, submit orders, resolve
+    turn.
+  - `state.network.reconnect_pending_decision`: disconnect while a remote
+    resolution dialog is pending; resend and apply the response after resume.
+  - `state.network.reconnect_interactive_battle`: disconnect during a manual
+    PvP battle turn request; resend battle setup/trace/turn request, receive
+    retreat batch, and finish the battle.
+  - Extended `state.network.protocol_session` with reconnect token codec checks
+    and truncated payload rejection.
+  - Added `LoopbackNetwork::simulateNetworkDrop()` for bidirectional headless
+    disconnect simulation.
+- Verification: default Make build 96 passed, 0 failed; GNS ICE-enabled CMake
+  build 99 passed, 0 failed.

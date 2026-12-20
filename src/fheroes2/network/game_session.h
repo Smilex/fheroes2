@@ -113,6 +113,7 @@ namespace Network
         std::vector<JoinedPlayerInfo> joinedPlayerInfo() const;
         bool allPlayersJoined() const;
         bool allClientsReady() const;
+        bool isPlayerReconnecting( PlayerColor color ) const;
 
         bool syncWorldState();
         bool syncWorldStateIfChanged();
@@ -157,6 +158,9 @@ namespace Network
         const Battle::TraceObserver & battleObserver() const;
 
     private:
+        PeerId peerForColor( PlayerColor color ) const;
+        bool sendTurnStatusToPeer( PeerId peer, TurnStatusState state, const std::vector<PlayerColor> & colors = {} );
+        void sendReconnectResume( PeerId peer, PlayerColor color );
         bool broadcastWorldState();
         bool broadcastLiveMoveStart( PlayerColor color, const PlayerOrder & order );
         bool broadcastBattleEvent( const Battle::TraceEvent & event, PeerId exceptPeer = INVALID_PEER_ID );
@@ -207,7 +211,11 @@ namespace Network
         bool _pendingBattleTurnReady{ false };
         bool _pendingBattleTurnValid{ false };
         bool _battleInProgress{ false };
+        bool _gameStarted{ false };
         bool _orderingPhase{ false };
+        std::map<PlayerColor, JoinedPlayerInfo> _disconnectedPlayers;
+        Battle::Setup _activeBattleSetup;
+        std::vector<Battle::TraceEntry> _activeBattleEntries;
         bool _hostUiEnabled{ false };
         bool _waitingForDecision{ false };
         bool _waitingForBattleTurn{ false };
@@ -236,6 +244,7 @@ namespace Network
         ClientGameSession & operator=( const ClientGameSession & ) = delete;
 
         bool connect( const Endpoint & endpoint );
+        bool reconnect();
         void shutdown();
         void process();
 
@@ -268,6 +277,10 @@ namespace Network
         uint32_t turnStarts() const;
         PlayerColor localColor() const;
         uint32_t playerSlot() const;
+
+        bool hasResumedOrderRequest() const;
+        void clearResumedOrderRequest();
+        void promoteResumedOrderRequest();
 
         bool submitOrders( const TurnOrders & orders );
         bool submitLiveMove( const TurnOrders & orders );
@@ -317,6 +330,7 @@ namespace Network
         bool _worldSynced{ false };
         bool _gameStarted{ false };
         bool _localReady{ false };
+        bool _resumedOrderRequest{ false };
         TurnStatusMessage _turnStatus;
         int32_t _lastChangedAIHeroId{ -1 };
         uint32_t _worldStateUpdates{ 0 };

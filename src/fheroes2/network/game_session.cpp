@@ -176,6 +176,9 @@ namespace Network
 
         _battleObserver.onSetup = [this]( const uint64_t seed, const Battle::Setup & setup ) { handleBattleSetup( seed, setup ); };
         _battleObserver.onEntry = [this]( const Battle::TraceEntry & entry ) {
+            if ( _battleInProgress && _activeInteractiveBattleId != 0 ) {
+                _activeBattleEntries.push_back( entry );
+            }
             Battle::TraceEvent event;
             event.type = Battle::TraceEventType::Entry;
             event.battleSeed = _battleSeed;
@@ -330,6 +333,7 @@ namespace Network
         assignedColors.insert( _localColor );
 
         for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            (void)peer;
             if ( info.spectator ) {
                 continue;
             }
@@ -338,7 +342,34 @@ namespace Network
             }
         }
 
+        for ( const auto & [color, info] : _disconnectedPlayers ) {
+            if ( info.spectator || color == PlayerColor::NONE ) {
+                continue;
+            }
+            if ( std::find( _humanColors.begin(), _humanColors.end(), color ) == _humanColors.end() || !assignedColors.insert( color ).second ) {
+                return false;
+            }
+        }
+
         return assignedColors.size() == _humanColors.size();
+    }
+
+    bool HostGameSession::isPlayerReconnecting( const PlayerColor color ) const
+    {
+        return color != PlayerColor::NONE && _disconnectedPlayers.find( color ) != _disconnectedPlayers.end();
+    }
+
+    PeerId HostGameSession::peerForColor( const PlayerColor color ) const
+    {
+        if ( color == PlayerColor::NONE || color == _localColor ) {
+            return INVALID_PEER_ID;
+        }
+        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            if ( !info.spectator && info.color == color ) {
+                return peer;
+            }
+        }
+        return INVALID_PEER_ID;
     }
 
     bool HostGameSession::allClientsReady() const
@@ -452,12 +483,83 @@ namespace Network
 
     bool HostGameSession::requestOrders()
     {
+        process();
         return _session.broadcast( MessageType::TurnStart, {}, Channel::Orders, SendMode::ReliableOrdered );
     }
 
     bool HostGameSession::broadcastLobbyStart()
     {
+        _gameStarted = true;
+        _session.setReconnectEnabled( true );
         return _session.broadcast( MessageType::LobbyStart, {}, Channel::Control, SendMode::ReliableOrdered );
+    }
+
+    bool HostGameSession::sendTurnStatusToPeer( const PeerId peer, const TurnStatusState state, const std::vector<PlayerColor> & colors )
+    {
+        if ( peer == INVALID_PEER_ID ) {
+            return false;
+        }
+        TurnStatusMessage message;
+        message.state = state;
+        message.colors.reserve( colors.size() );
+        for ( const PlayerColor color : colors ) {
+            if ( color != PlayerColor::NONE ) {
+                message.colors.push_back( static_cast<uint8_t>( color ) );
+            }
+        }
+
+        const std::vector<uint8_t> payload = serializeTurnStatus( message );
+        if ( payload.empty() ) {
+            return false;
+        }
+        return _session.send( peer, MessageType::TurnStatus, payload, Channel::Control, SendMode::ReliableOrdered );
+    }
+
+    void HostGameSession::sendReconnectResume( const PeerId peer, const PlayerColor color )
+    {
+        if ( peer == INVALID_PEER_ID || !_gameStarted ) {
+            return;
+        }
+
+        _session.send( peer, MessageType::LobbyStart, {}, Channel::Control, SendMode::ReliableOrdered );
+        const bool orderRequested = _orderingPhase && color != PlayerColor::NONE && color != _localColor && _remoteOrders.find( color ) == _remoteOrders.end();
+        _session.send( peer, MessageType::GameResume, { static_cast<uint8_t>( orderRequested ? 1 : 0 ) }, Channel::Control, SendMode::ReliableOrdered );
+
+        const std::vector<uint8_t> state = !_turnStartState.empty() ? _turnStartState : Game::SerializeWorldState();
+        if ( !state.empty() ) {
+            _session.send( peer, MessageType::WorldState, state, Channel::Control, SendMode::ReliableOrdered );
+        }
+
+        if ( _orderingPhase ) {
+            const std::vector<PlayerColor> missing = missingOrderColors();
+            if ( !missing.empty() ) {
+                sendTurnStatusToPeer( peer, TurnStatusState::WaitingOrders, missing );
+            }
+        }
+        else if ( _battleInProgress && _activeResolutionColor != PlayerColor::NONE ) {
+            sendTurnStatusToPeer( peer, TurnStatusState::Battle, { _activeResolutionColor } );
+        }
+        else if ( _activeResolutionColor != PlayerColor::NONE ) {
+            sendTurnStatusToPeer( peer, TurnStatusState::Resolving, { _activeResolutionColor } );
+        }
+
+        if ( _battleInProgress && _activeInteractiveBattleId != 0 && color != PlayerColor::NONE
+             && _interactiveBattleManualColors.find( color ) != _interactiveBattleManualColors.end() ) {
+            const std::vector<uint8_t> startPayload = serializeInteractiveBattleStart( _activeInteractiveBattleId, _battleSeed, _activeBattleSetup );
+            if ( !startPayload.empty() ) {
+                _session.send( peer, MessageType::BattleInteractiveStart, startPayload, Channel::Spectator, SendMode::ReliableOrdered );
+            }
+            for ( const Battle::TraceEntry & entry : _activeBattleEntries ) {
+                Battle::TraceEvent event;
+                event.type = Battle::TraceEventType::Entry;
+                event.battleSeed = _battleSeed;
+                event.entry = entry;
+                const std::vector<uint8_t> payload = serializeBattleEventPayload( event );
+                if ( !payload.empty() ) {
+                    _session.send( peer, MessageType::BattleEvent, payload, Channel::Spectator, SendMode::ReliableOrdered );
+                }
+            }
+        }
     }
 
     bool HostGameSession::broadcastTurnStatus( const TurnStatusState state, const std::vector<PlayerColor> & colors )
@@ -512,9 +614,14 @@ namespace Network
             return _playerName.empty() ? std::string( "Host" ) : _playerName;
         }
         for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            (void)peer;
             if ( !info.spectator && info.color == color ) {
                 return info.name;
             }
+        }
+        const auto disconnectedIter = _disconnectedPlayers.find( color );
+        if ( disconnectedIter != _disconnectedPlayers.end() ) {
+            return disconnectedIter->second.name;
         }
         return {};
     }
@@ -546,17 +653,6 @@ namespace Network
 
     std::optional<std::vector<DecisionOrder>> HostGameSession::requestRemoteResolutionPrompt( const PlayerColor color, const ResolutionPrompt & prompt )
     {
-        PeerId ownerPeer = INVALID_PEER_ID;
-        for ( const auto & [peer, info] : _joinedPlayerInfo ) {
-            if ( !info.spectator && info.color == color ) {
-                ownerPeer = peer;
-                break;
-            }
-        }
-        if ( ownerPeer == INVALID_PEER_ID ) {
-            return std::nullopt;
-        }
-
         ResolutionDecisionRequest request;
         request.requestId = ++_nextDecisionRequestId;
         request.prompt = prompt;
@@ -568,12 +664,12 @@ namespace Network
             return std::nullopt;
         }
         const std::vector<uint8_t> payload = serializeResolutionDecisionRequest( request );
-        if ( payload.empty() || !_session.send( ownerPeer, MessageType::DecisionRequest, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
+        if ( payload.empty() ) {
             return std::nullopt;
         }
 
         _pendingDecisionRequestId = request.requestId;
-        _pendingDecisionPeer = ownerPeer;
+        _pendingDecisionPeer = INVALID_PEER_ID;
         _pendingDecisionDecisions.clear();
         _pendingDecisionResponseValid = false;
         _pendingDecisionReady = false;
@@ -586,6 +682,13 @@ namespace Network
             const std::vector<SessionEvent> events = _session.takeEvents();
             for ( const SessionEvent & sessionEvent : events ) {
                 handleSessionEvent( sessionEvent );
+            }
+
+            const PeerId ownerPeer = peerForColor( color );
+            if ( ownerPeer != INVALID_PEER_ID && ownerPeer != _pendingDecisionPeer ) {
+                if ( _session.send( ownerPeer, MessageType::DecisionRequest, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
+                    _pendingDecisionPeer = ownerPeer;
+                }
             }
 
             if ( _waitUiCallback ) {
@@ -660,39 +763,107 @@ namespace Network
                 if ( std::find( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ) == _spectatorPeers.end() ) {
                     _spectatorPeers.push_back( event.peer );
                 }
-            }
-            else {
-                info.color = colorForSlot( _humanColors, event.playerSlot );
-                if ( info.color != PlayerColor::NONE ) {
-                    _peerColors[event.peer] = info.color;
+                _joinedPlayerInfo[event.peer] = info;
+                if ( event.reconnected ) {
+                    sendReconnectResume( event.peer, PlayerColor::NONE );
                 }
+                break;
             }
 
-            _joinedPlayerInfo[event.peer] = std::move( info );
+            info.color = colorForSlot( _humanColors, event.playerSlot );
+            if ( info.color == PlayerColor::NONE ) {
+                _joinedPlayerInfo[event.peer] = std::move( info );
+                break;
+            }
+
+            const auto disconnectedIter = _disconnectedPlayers.find( info.color );
+            const bool reconnected = event.reconnected || disconnectedIter != _disconnectedPlayers.end();
+            if ( !reconnected ) {
+                _peerColors[event.peer] = info.color;
+                _joinedPlayerInfo[event.peer] = std::move( info );
+                break;
+            }
+
+            if ( disconnectedIter != _disconnectedPlayers.end() ) {
+                info = disconnectedIter->second;
+                _disconnectedPlayers.erase( disconnectedIter );
+            }
+            for ( auto iter = _joinedPlayerInfo.begin(); iter != _joinedPlayerInfo.end(); ) {
+                if ( iter->first != event.peer && !iter->second.spectator && iter->second.color == info.color ) {
+                    _peerColors.erase( iter->first );
+                    iter = _joinedPlayerInfo.erase( iter );
+                }
+                else {
+                    ++iter;
+                }
+            }
+            info.peer = event.peer;
+            info.name = event.text;
+            info.slot = event.playerSlot;
+            info.spectator = false;
+            info.color = colorForSlot( _humanColors, event.playerSlot );
+            info.autoResolveBattles = event.autoResolveBattles;
+            _peerColors[event.peer] = info.color;
+            _joinedPlayerInfo[event.peer] = info;
+            if ( _interactiveBattlePeers.find( info.color ) != _interactiveBattlePeers.end() ) {
+                _interactiveBattlePeers[info.color] = event.peer;
+            }
+            sendReconnectResume( event.peer, info.color );
             break;
         }
         case SessionEventType::Disconnected: {
+            const auto infoIter = _joinedPlayerInfo.find( event.peer );
+            PlayerColor disconnectedColor = PlayerColor::NONE;
+            bool reservedReconnect = false;
+            if ( infoIter != _joinedPlayerInfo.end() ) {
+                if ( !infoIter->second.spectator ) {
+                    disconnectedColor = infoIter->second.color;
+                }
+                if ( !infoIter->second.spectator && _gameStarted && disconnectedColor != PlayerColor::NONE ) {
+                    JoinedPlayerInfo reserved = infoIter->second;
+                    reserved.peer = INVALID_PEER_ID;
+                    _disconnectedPlayers[disconnectedColor] = std::move( reserved );
+                    reservedReconnect = true;
+                }
+            }
+
             if ( event.peer == _pendingBattleTurnPeer ) {
-                _pendingBattleTurnValid = false;
-                _pendingBattleTurnReady = true;
+                _pendingBattleTurnPeer = INVALID_PEER_ID;
+                if ( !reservedReconnect ) {
+                    _pendingBattleTurnValid = false;
+                    _pendingBattleTurnReady = true;
+                }
             }
             for ( auto iter = _interactiveBattlePeers.begin(); iter != _interactiveBattlePeers.end(); ) {
                 if ( iter->second == event.peer ) {
-                    iter = _interactiveBattlePeers.erase( iter );
+                    if ( reservedReconnect ) {
+                        iter->second = INVALID_PEER_ID;
+                        ++iter;
+                    }
+                    else {
+                        iter = _interactiveBattlePeers.erase( iter );
+                    }
                 }
                 else {
                     ++iter;
                 }
             }
             if ( event.peer == _pendingDecisionPeer ) {
-                _pendingDecisionResponseValid = false;
-                _pendingDecisionReady = true;
+                _pendingDecisionPeer = INVALID_PEER_ID;
+                if ( !reservedReconnect ) {
+                    _pendingDecisionResponseValid = false;
+                    _pendingDecisionReady = true;
+                }
             }
             _spectatorPeers.erase( std::remove( _spectatorPeers.begin(), _spectatorPeers.end(), event.peer ), _spectatorPeers.end() );
-            _joinedPlayerInfo.erase( event.peer );
+            if ( infoIter != _joinedPlayerInfo.end() ) {
+                _joinedPlayerInfo.erase( infoIter );
+            }
             const auto iter = _peerColors.find( event.peer );
             if ( iter != _peerColors.end() ) {
-                _remoteOrders.erase( iter->second );
+                if ( !reservedReconnect ) {
+                    _remoteOrders.erase( iter->second );
+                }
                 _peerColors.erase( iter );
             }
             break;
@@ -789,9 +960,14 @@ namespace Network
             return _localManualBattle;
         }
         for ( const auto & [peer, info] : _joinedPlayerInfo ) {
+            (void)peer;
             if ( !info.spectator && info.color == color ) {
                 return !info.autoResolveBattles;
             }
+        }
+        const auto disconnectedIter = _disconnectedPlayers.find( color );
+        if ( disconnectedIter != _disconnectedPlayers.end() ) {
+            return !disconnectedIter->second.autoResolveBattles;
         }
         return false;
     }
@@ -799,6 +975,8 @@ namespace Network
     void HostGameSession::handleBattleSetup( const uint64_t battleSeed, const Battle::Setup & setup )
     {
         _battleSeed = battleSeed;
+        _activeBattleSetup = setup;
+        _activeBattleEntries.clear();
         _battleInProgress = true;
         _waitingForBattleTurn = false;
 
@@ -858,13 +1036,8 @@ namespace Network
                     continue;
                 }
 
-                PeerId ownerPeer = INVALID_PEER_ID;
-                for ( const auto & [peer, info] : _joinedPlayerInfo ) {
-                    if ( !info.spectator && info.color == color ) {
-                        ownerPeer = peer;
-                        break;
-                    }
-                }
+                const PeerId ownerPeer = peerForColor( color );
+                _interactiveBattlePeers[color] = ownerPeer;
                 if ( ownerPeer == INVALID_PEER_ID ) {
                     continue;
                 }
@@ -873,7 +1046,6 @@ namespace Network
                 if ( payload.empty() || !_session.send( ownerPeer, MessageType::BattleInteractiveStart, payload, Channel::Spectator, SendMode::ReliableOrdered ) ) {
                     continue;
                 }
-                _interactiveBattlePeers[color] = ownerPeer;
             }
 
             if ( _activeResolutionColor != PlayerColor::NONE ) {
@@ -902,7 +1074,7 @@ namespace Network
             return false;
         }
 
-        if ( _interactiveBattlePeers.find( color ) != _interactiveBattlePeers.end() ) {
+        if ( _interactiveBattleManualColors.find( color ) != _interactiveBattleManualColors.end() ) {
             if ( arena.isQuickCombatResolved() ) {
                 return false;
             }
@@ -924,23 +1096,17 @@ namespace Network
 
     bool HostGameSession::requestRemoteBattleTurn( const PlayerColor color, const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions )
     {
-        const auto peerIter = _interactiveBattlePeers.find( color );
-        if ( peerIter == _interactiveBattlePeers.end() ) {
-            return false;
-        }
-        const PeerId ownerPeer = peerIter->second;
-
         BattleTurnRequest request;
         request.battleId = _activeInteractiveBattleId;
         request.turnNumber = arena.GetTurnNumber();
         request.unitUid = unit.GetUID();
         request.lastActiveUnitArmyColor = arena.getLastActiveUnitArmyColor();
         const std::vector<uint8_t> payload = serializeBattleTurnRequest( request );
-        if ( payload.empty() || !_session.send( ownerPeer, MessageType::BattleTurnRequest, payload, Channel::Spectator, SendMode::ReliableOrdered ) ) {
+        if ( payload.empty() ) {
             return false;
         }
 
-        _pendingBattleTurnPeer = ownerPeer;
+        _pendingBattleTurnPeer = INVALID_PEER_ID;
         _pendingBattleTurnBattleId = request.battleId;
         _pendingBattleTurnNumber = request.turnNumber;
         _pendingBattleTurnUnitUid = request.unitUid;
@@ -956,6 +1122,13 @@ namespace Network
             const std::vector<SessionEvent> events = _session.takeEvents();
             for ( const SessionEvent & sessionEvent : events ) {
                 handleSessionEvent( sessionEvent );
+            }
+
+            const PeerId ownerPeer = peerForColor( color );
+            if ( ownerPeer != INVALID_PEER_ID && ownerPeer != _pendingBattleTurnPeer ) {
+                if ( _session.send( ownerPeer, MessageType::BattleTurnRequest, payload, Channel::Spectator, SendMode::ReliableOrdered ) ) {
+                    _pendingBattleTurnPeer = ownerPeer;
+                }
             }
 
             if ( _waitUiCallback ) {
@@ -989,6 +1162,8 @@ namespace Network
 
     void HostGameSession::beginTurn()
     {
+        _gameStarted = true;
+        _session.setReconnectEnabled( true );
         _turnStartState = Game::SerializeWorldState();
         _localOrders.clear();
         _hasLocalOrders = false;
@@ -1215,6 +1390,8 @@ namespace Network
 
     bool HostGameSession::resolveTurn( std::vector<TurnResolutionResult> & results, const bool interactive, const bool broadcastFinalState )
     {
+        _gameStarted = true;
+        _session.setReconnectEnabled( true );
         if ( !allOrdersReady() ) {
             return false;
         }
@@ -1368,7 +1545,18 @@ namespace Network
     {
         _connectionFailed = false;
         _connectionFailureReason.clear();
+        _resumedOrderRequest = false;
         return _session.connect( endpoint );
+    }
+
+    bool ClientGameSession::reconnect()
+    {
+        const bool reconnecting = _session.reconnect();
+        if ( reconnecting ) {
+            _connectionFailed = false;
+            _connectionFailureReason.clear();
+        }
+        return reconnecting;
     }
 
     void ClientGameSession::shutdown()
@@ -1378,6 +1566,7 @@ namespace Network
         _hostShutdown = false;
         _connectionFailed = false;
         _connectionFailureReason.clear();
+        _resumedOrderRequest = false;
         _playerSleeping = false;
         _cameraMovedAfterSleep = false;
         _worldSynced = false;
@@ -1563,6 +1752,24 @@ namespace Network
         return _session.send( MessageType::BattleSettings, settingsPayload, Channel::Orders, SendMode::ReliableOrdered );
     }
 
+    bool ClientGameSession::hasResumedOrderRequest() const
+    {
+        return _resumedOrderRequest;
+    }
+
+    void ClientGameSession::clearResumedOrderRequest()
+    {
+        _resumedOrderRequest = false;
+    }
+
+    void ClientGameSession::promoteResumedOrderRequest()
+    {
+        if ( _resumedOrderRequest ) {
+            _resumedOrderRequest = false;
+            ++_turnStarts;
+        }
+    }
+
     bool ClientGameSession::submitOrders( const TurnOrders & orders )
     {
         if ( !_joined || _spectator || _localColor == PlayerColor::NONE || orders.color != _localColor ) {
@@ -1577,6 +1784,7 @@ namespace Network
         if ( !submitBattleSettings() ) {
             return false;
         }
+        _resumedOrderRequest = false;
         return _session.send( MessageType::TurnOrders, payload, Channel::Orders, SendMode::ReliableOrdered );
     }
 
@@ -1945,9 +2153,19 @@ namespace Network
             _hostShutdown = false;
             _connectionFailed = false;
             _connectionFailureReason.clear();
+            _resumedOrderRequest = false;
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
+            _worldSynced = false;
+            _turnStatus = TurnStatusMessage{};
+            _activeAITurnColor = PlayerColor::NONE;
+            _lastChangedAIHeroId = -1;
             _lastAppliedWorldState.clear();
+            _pendingLiveMoves.clear();
+            _deferredWorldStates.clear();
+            _latestWorldStatePayload.clear();
+            _hasLatestWorldState = false;
+            _pendingDecisionRequests.clear();
             if ( _spectator ) {
                 _localColor = PlayerColor::NONE;
                 _joined = true;
@@ -1968,10 +2186,19 @@ namespace Network
             _joined = false;
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
+            _resumedOrderRequest = false;
             _lastAppliedWorldState.clear();
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
+            _turnStatus = TurnStatusMessage{};
+            _activeAITurnColor = PlayerColor::NONE;
+            _lastChangedAIHeroId = -1;
+            _pendingLiveMoves.clear();
+            _deferredWorldStates.clear();
+            _latestWorldStatePayload.clear();
+            _hasLatestWorldState = false;
+            _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
             _interactiveBattleSession.reset();
             _pendingInteractiveBattles.clear();
@@ -1991,10 +2218,19 @@ namespace Network
             _connectionFailureReason = event.text.empty() ? "Connection failed." : event.text;
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
+            _resumedOrderRequest = false;
             _lastAppliedWorldState.clear();
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
+            _turnStatus = TurnStatusMessage{};
+            _activeAITurnColor = PlayerColor::NONE;
+            _lastChangedAIHeroId = -1;
+            _pendingLiveMoves.clear();
+            _deferredWorldStates.clear();
+            _latestWorldStatePayload.clear();
+            _hasLatestWorldState = false;
+            _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
             _interactiveBattleSession.reset();
             _pendingInteractiveBattles.clear();
@@ -2008,6 +2244,7 @@ namespace Network
             _hostShutdown = true;
             _connectionFailed = false;
             _connectionFailureReason.clear();
+            _resumedOrderRequest = false;
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
             _lastAppliedWorldState.clear();
@@ -2063,7 +2300,14 @@ namespace Network
             }
             else if ( event.message.type == MessageType::LobbyStart ) {
                 _gameStarted = true;
+                _resumedOrderRequest = false;
                 submitBattleSettings();
+            }
+            else if ( event.message.type == MessageType::GameResume ) {
+                if ( event.message.payload.size() == 1 && event.message.payload.front() <= 1 ) {
+                    _gameStarted = true;
+                    _resumedOrderRequest = ( event.message.payload.front() != 0 );
+                }
             }
             else if ( event.message.type == MessageType::DecisionRequest ) {
                 ResolutionDecisionRequest decoded;
@@ -2121,6 +2365,7 @@ namespace Network
                 _lastChangedAIHeroId = -1;
                 _playerSleeping = false;
                 _cameraMovedAfterSleep = false;
+                _resumedOrderRequest = false;
                 ++_turnStarts;
                 submitBattleSettings();
             }

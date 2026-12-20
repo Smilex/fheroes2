@@ -239,6 +239,8 @@ namespace Network
         }
 
     private:
+        friend void LoopbackNetwork::simulateNetworkDrop();
+
         PeerId allocatePeerId()
         {
             const PeerId peerId = _nextPeerId;
@@ -301,5 +303,21 @@ namespace Network
     std::unique_ptr<Transport> LoopbackNetwork::createTransport()
     {
         return std::make_unique<LoopbackTransport>( *this );
+    }
+
+    void LoopbackNetwork::simulateNetworkDrop()
+    {
+        for ( auto & [id, connection] : _impl->connections ) {
+            (void)id;
+            if ( connection->first != nullptr ) {
+                connection->first->_peers.erase( connection->firstPeerId );
+                connection->first->_events.push_back( Event{ Event::Type::Disconnected, connection->firstPeerId, Message{}, 0, "network drop" } );
+            }
+            if ( connection->second != nullptr ) {
+                connection->second->_peers.erase( connection->secondPeerId );
+                connection->second->_events.push_back( Event{ Event::Type::Disconnected, connection->secondPeerId, Message{}, 0, "network drop" } );
+            }
+        }
+        _impl->connections.clear();
     }
 }
