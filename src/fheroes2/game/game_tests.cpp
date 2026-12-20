@@ -2978,6 +2978,110 @@ namespace
         return resolvedStateDelivered;
     }
 
+    bool testNetworkDisconnectSave( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousPriceOfLoyaltySupport = conf.isPriceOfLoyaltySupported();
+        conf.EnablePriceOfLoyaltySupport( true );
+        struct PriceOfLoyaltySupportRestorer
+        {
+            bool previous;
+
+            ~PriceOfLoyaltySupportRestorer()
+            {
+                Settings::Get().EnablePriceOfLoyaltySupport( previous );
+            }
+        };
+        const PriceOfLoyaltySupportRestorer priceOfLoyaltySupportRestorer{ previousPriceOfLoyaltySupport };
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "disconnect-save-map", humanColors, "HostSave" );
+        Network::ClientGameSession client( *clientTransport, "disconnect-save-map", "RemoteSave", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24713 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 16 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        const PlayerColor remoteColor = client.localColor();
+        if ( remoteColor != humanColors[1] || !host.broadcastLobbyStart() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isGameStarted(); ++i ) {
+            client.process();
+        }
+        if ( !client.isGameStarted() || !host.requestOrders() ) {
+            return false;
+        }
+        host.beginTurn();
+        for ( int i = 0; i < 8 && client.turnStarts() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.turnStarts() == 0 ) {
+            return false;
+        }
+
+        network.simulateNetworkDrop();
+        for ( int i = 0; i < 12 && ( !host.isPlayerReconnecting( remoteColor ) || !client.isConnectionFailed() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.isPlayerReconnecting( remoteColor ) || !host.canSaveGameState() || !host.consumePlayerDisconnectedFlag() || host.consumePlayerDisconnectedFlag() ) {
+            return false;
+        }
+
+        const int32_t savedGold = World::Get().GetKingdom( humanColors[0] ).GetFunds().gold;
+        const uint32_t savedDay = World::Get().GetDay();
+        const std::string savePath = "/tmp/fh2_network_disconnect_save_test.savm";
+        std::remove( savePath.c_str() );
+        const bool saved = Game::Save( savePath );
+        client.shutdown();
+        host.shutdown();
+        if ( !saved ) {
+            std::remove( savePath.c_str() );
+            return false;
+        }
+
+        // Mutate the live world so loading must restore the saved disconnect-time state.
+        Funds extraGold;
+        extraGold.gold = 123;
+        World::Get().GetKingdom( humanColors[0] ).AddFundsResource( extraGold );
+
+        const fheroes2::GameMode loadMode = Game::LoadNetworkSave( savePath );
+        std::remove( savePath.c_str() );
+        if ( loadMode != fheroes2::GameMode::START_GAME || !conf.LoadedGameVersion() || !conf.IsGameType( Game::TYPE_NETWORK )
+             || Game::GetSaveFileExtension( Game::TYPE_NETWORK ) != ".savm" ) {
+            return false;
+        }
+        if ( World::Get().GetKingdom( humanColors[0] ).GetFunds().gold != savedGold || World::Get().GetDay() != savedDay ) {
+            return false;
+        }
+
+        std::vector<PlayerColor> expectedHumanColors{ humanColors[0], remoteColor };
+        std::sort( expectedHumanColors.begin(), expectedHumanColors.end() );
+        const std::vector<PlayerColor> loadedHumanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN, true ) );
+        return loadedHumanColors == expectedHumanColors && Players::Get( remoteColor ) != nullptr && Players::Get( remoteColor )->GetControl() == CONTROL_HUMAN;
+    }
+
     bool testNetworkReconnectPendingDecision( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -9461,6 +9565,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.reconnect_resume", [&mapPath]() { return testNetworkReconnectResume( mapPath ); } },
         { "state.network.reconnect_pending_decision", [&mapPath]() { return testNetworkReconnectPendingDecision( mapPath ); } },
         { "state.network.reconnect_interactive_battle", [&mapPath]() { return testNetworkReconnectInteractiveBattle( mapPath ); } },
+        { "state.network.disconnect_save", [&mapPath]() { return testNetworkDisconnectSave( mapPath ); } },
         { "state.network.connection_fields_persistence", [&mapPath]() { return testNetworkConnectionFieldsPersistence( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },

@@ -2134,3 +2134,20 @@ no source edits before Step 0 map; no commits on master.
     disconnect simulation.
 - Verification: default Make build 96 passed, 0 failed; GNS ICE-enabled CMake
   build 99 passed, 0 failed.
+
+## Save and autosave when a network player disconnects
+
+- Host network waiting screens now accept Save Game and Quick Save hotkeys
+  while no resolution, dialog decision or battle turn is in progress.
+- `HostGameSession` reports save-safe state (`canSaveGameState()`) and records
+  when an active-game player disconnects (`consumePlayerDisconnectedFlag()`).
+- The host automatically calls `Game::AutoSave()` when a player disconnects
+  during order collection or after turn resolution. If a disconnect happens
+  during resolution or an interactive battle, the flag remains pending until
+  the host returns to a consistent state and then triggers the autosave.
+- Added `state.network.disconnect_save` headless test: disconnecting an active
+  client marks the host state as save-safe, consumes the disconnect flag once,
+  saves a network `.savm` file, restores it through `LoadNetworkSave()`, and
+  verifies that world state and both human player slots are preserved.
+- Verification: default Make build 97 passed, 0 failed; GNS ICE-enabled CMake
+  build 100 passed, 0 failed.

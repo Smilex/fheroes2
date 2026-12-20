@@ -280,6 +280,21 @@ namespace
             return false;
         }
 
+        if ( Game::isNetworkHost() ) {
+            if ( Network::HostGameSession * hostSession = Game::activeNetworkHostSession() ) {
+                if ( hostSession->canSaveGameState() ) {
+                    if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_QUICK_SAVE ) ) {
+                        if ( !Game::QuickSave() ) {
+                            fheroes2::showStandardTextMessage( "", _( "There was an issue during saving." ), Dialog::OK );
+                        }
+                    }
+                    else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_SAVE_GAME ) ) {
+                        interface.EventSaveGame();
+                    }
+                }
+            }
+        }
+
         bool shouldRender = ( message != lastRenderedMessage );
         if ( interface.getGameArea().processCameraMovementEvents() ) {
             interface.markNetworkSleepCameraMoved();
@@ -1449,6 +1464,9 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 std::string lastHostWaitOrdersText;
                 while ( !networkHostSession->allOrdersReady() ) {
                     networkHostSession->process();
+                    if ( networkHostSession->consumePlayerDisconnectedFlag() ) {
+                        Game::AutoSave();
+                    }
                     if ( networkHostSession->processPendingLiveMove( networkAnimator ) ) {
                         Settings::Get().SetCurrentColor( networkHostSession->localColor() );
                         Interface::GameArea::updateMapFogDirections();
@@ -1503,6 +1521,9 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     res = fheroes2::GameMode::MAIN_MENU;
                     conf.SetCurrentColor( PlayerColor::NONE );
                     break;
+                }
+                if ( networkHostSession->consumePlayerDisconnectedFlag() ) {
+                    Game::AutoSave();
                 }
 
                 sortedPlayers = conf.GetPlayers().getVector();
@@ -2403,6 +2424,9 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 }
 
                 networkSession->process();
+                if ( networkSession->consumePlayerDisconnectedFlag() ) {
+                    Game::AutoSave();
+                }
                 const Network::HostGameSession::LiveMoveAnimator animator = [this, networkSession]( const PlayerColor color, const PlayerOrder & order ) {
                     animateNetworkLiveMove( color, order, networkSession->localColor() );
                 };

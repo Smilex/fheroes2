@@ -114,6 +114,8 @@ namespace Network
         bool allPlayersJoined() const;
         bool allClientsReady() const;
         bool isPlayerReconnecting( PlayerColor color ) const;
+        bool canSaveGameState() const;
+        bool consumePlayerDisconnectedFlag();
 
         bool syncWorldState();
         bool syncWorldStateIfChanged();
@@ -213,6 +215,7 @@ namespace Network
         bool _battleInProgress{ false };
         bool _gameStarted{ false };
         bool _orderingPhase{ false };
+        bool _playerDisconnectedFlag{ false };
         std::map<PlayerColor, JoinedPlayerInfo> _disconnectedPlayers;
         Battle::Setup _activeBattleSetup;
         std::vector<Battle::TraceEntry> _activeBattleEntries;

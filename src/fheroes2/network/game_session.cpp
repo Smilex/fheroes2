@@ -359,6 +359,18 @@ namespace Network
         return color != PlayerColor::NONE && _disconnectedPlayers.find( color ) != _disconnectedPlayers.end();
     }
 
+    bool HostGameSession::canSaveGameState() const
+    {
+        return _activeResolutionColor == PlayerColor::NONE && !_battleInProgress && !_waitingForDecision && !_waitingForBattleTurn;
+    }
+
+    bool HostGameSession::consumePlayerDisconnectedFlag()
+    {
+        const bool disconnected = _playerDisconnectedFlag;
+        _playerDisconnectedFlag = false;
+        return disconnected;
+    }
+
     PeerId HostGameSession::peerForColor( const PlayerColor color ) const
     {
         if ( color == PlayerColor::NONE || color == _localColor ) {
@@ -824,6 +836,7 @@ namespace Network
                     reserved.peer = INVALID_PEER_ID;
                     _disconnectedPlayers[disconnectedColor] = std::move( reserved );
                     reservedReconnect = true;
+                    _playerDisconnectedFlag = true;
                 }
             }
 

@@ -111,6 +111,11 @@ waits for the disconnected player to return instead of treating the game as ende
 Reconnect tokens are kept in memory by the running client; restarting the game process starts a new connection
 instead.
 
+While a player is disconnected, the host can continue saving or quick-saving the game from the network waiting
+screens whenever no resolution or battle is in progress. The host also automatically saves the game when a joined
+player disconnects during an active game; if the disconnect happens mid-resolution or mid-battle, the autosave is
+deferred until that resolution or battle finishes so the saved state is consistent.
+
 ## Direct connections
 
 Without `--network-room` (or when answering NO to the rendezvous prompt), the existing direct mode is used. When
