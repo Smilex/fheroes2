@@ -33,7 +33,9 @@
 
 #if defined( _WIN32 )
 #define WIN32_LEAN_AND_MEAN
+// Winsock headers must be included before iphlpapi.h on Windows.
 #include <iphlpapi.h>
+#include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
