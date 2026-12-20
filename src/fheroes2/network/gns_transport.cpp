@@ -916,6 +916,7 @@ namespace Network
                 connections.assign( _connectedPeers.begin(), _connectedPeers.end() );
                 _connectedPeers.clear();
                 _pendingConnections.clear();
+                _deferredPeerEvents.clear();
                 _fragments.clear();
             }
 
@@ -1007,6 +1008,11 @@ namespace Network
             if ( _signaling ) {
                 dispatchSignalingSignals();
             }
+            // Accepting an incoming connection can enqueue its Connected
+            // callback for the next pump. Process callbacks again before
+            // draining messages so a peer is never seen sending application
+            // data before its Connected event.
+            _interface->RunCallbacks();
             _interface->RunCallbacks();
 
             if ( _pollGroup == k_HSteamNetPollGroup_Invalid ) {
@@ -1021,6 +1027,14 @@ namespace Network
                 }
 
                 std::lock_guard<std::mutex> lock( _mutex );
+                const auto queueMessageEvent = [this]( const PeerId peer, Event event ) {
+                    if ( _connectedPeers.find( peer ) == _connectedPeers.end() ) {
+                        _deferredPeerEvents[peer].push_back( std::move( event ) );
+                    }
+                    else {
+                        _events.push_back( std::move( event ) );
+                    }
+                };
                 for ( int i = 0; i < count; ++i ) {
                     SteamNetworkingMessage_t * message = messages[i];
                     if ( message == nullptr ) {
@@ -1085,7 +1099,7 @@ namespace Network
                                                 event.message.channel = assembly.channel;
                                                 event.message.mode = assembly.mode;
                                                 event.message.payload = std::move( payload );
-                                                _events.push_back( std::move( event ) );
+                                                queueMessageEvent( peer, std::move( event ) );
                                             }
 
                                             _fragments.erase( assemblyIter );
@@ -1102,7 +1116,7 @@ namespace Network
                             event.message.channel = static_cast<Channel>( channelByte );
                             event.message.mode = static_cast<SendMode>( modeByte );
                             event.message.payload.assign( data + gnsSingleHeaderSize, data + message->m_cbSize );
-                            _events.push_back( std::move( event ) );
+                            queueMessageEvent( peer, std::move( event ) );
                         }
                     }
 
@@ -1209,6 +1223,7 @@ namespace Network
                 std::lock_guard<std::mutex> lock( _mutex );
                 _connectedPeers.erase( peer );
                 _pendingConnections.erase( peer );
+                _deferredPeerEvents.erase( peer );
                 for ( auto iter = _fragments.begin(); iter != _fragments.end(); ) {
                     if ( iter->first.first == peer ) {
                         iter = _fragments.erase( iter );
@@ -1317,6 +1332,13 @@ namespace Network
                     event.type = Event::Type::Connected;
                     event.peer = peer;
                     _events.push_back( std::move( event ) );
+                    const auto deferredIter = _deferredPeerEvents.find( peer );
+                    if ( deferredIter != _deferredPeerEvents.end() ) {
+                        for ( Event & deferredEvent : deferredIter->second ) {
+                            _events.push_back( std::move( deferredEvent ) );
+                        }
+                        _deferredPeerEvents.erase( deferredIter );
+                    }
                 }
                 break;
             }
@@ -1335,6 +1357,7 @@ namespace Network
                     std::lock_guard<std::mutex> lock( _mutex );
                     wasConnected = _connectedPeers.erase( peer ) > 0;
                     wasPending = _pendingConnections.erase( peer ) > 0;
+                    _deferredPeerEvents.erase( peer );
                     for ( auto iter = _fragments.begin(); iter != _fragments.end(); ) {
                         if ( iter->first.first == peer ) {
                             iter = _fragments.erase( iter );
@@ -1460,6 +1483,7 @@ namespace Network
         std::set<PeerId> _connectedPeers;
         std::set<PeerId> _pendingConnections;
         std::set<HSteamNetConnection> _pendingCloseConnections;
+        std::map<PeerId, std::vector<Event>> _deferredPeerEvents;
         std::map<std::pair<PeerId, uint32_t>, FragmentAssembly> _fragments;
         uint32_t _nextFragmentId{ 1 };
         std::vector<Event> _events;

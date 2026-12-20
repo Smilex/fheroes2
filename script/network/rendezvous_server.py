@@ -77,6 +77,7 @@ turn_nonce = os.urandom(16).hex()
 turn_hmac_key = None
 turn_username = ""
 external_address = None
+relay_mode_disabled = False
 
 
 def log(message):
@@ -403,6 +404,9 @@ def handle_binding_request(sock, data, addr):
 
 def handle_allocate_request(sock, data, addr):
     transaction_id = data[8:20]
+    if relay_mode_disabled:
+        sock.sendto(build_response(MSG_ALLOCATE_ERROR, transaction_id, build_error_attr(403, b"Relay mode disabled")), addr)
+        return
     attrs = parse_attrs(data)
     if not check_turn_auth(sock, data, attrs, transaction_id, addr, MSG_ALLOCATE_ERROR):
         return
@@ -577,11 +581,18 @@ def parse_args():
     parser.add_argument("--password", help="TURN password (requires --username)")
     parser.add_argument("--realm", default="fheroes2", help="TURN authentication realm")
     parser.add_argument("--external-address", help="Public address to advertise for TURN relay allocations (for 1:1 NAT hosts)")
+    parser.add_argument(
+        "--disable-relay",
+        "--no-relay",
+        dest="disable_relay",
+        action="store_true",
+        help="Deny TURN relay allocations and allow only direct peer-to-peer ICE connections",
+    )
     return parser.parse_args()
 
 
 def main():
-    global turn_hmac_key, turn_realm, turn_username, external_address
+    global turn_hmac_key, turn_realm, turn_username, external_address, relay_mode_disabled
     args = parse_args()
     if (args.username is None) != (args.password is None):
         raise SystemExit("--username and --password must be provided together")
@@ -589,6 +600,9 @@ def main():
     turn_realm = args.realm
     turn_username = args.username or ""
     external_address = args.external_address
+    relay_mode_disabled = args.disable_relay
+    if relay_mode_disabled:
+        log("TURN relay mode disabled; only direct peer-to-peer ICE connections are allowed")
     if args.username is not None:
         turn_hmac_key = hashlib.md5(("%s:%s:%s" % (args.username, args.realm, args.password)).encode("utf-8")).digest()
         log("TURN authentication enabled for user '%s'" % args.username)

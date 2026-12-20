@@ -35,6 +35,16 @@ The server must be reachable by both players. On a public VPS or other internet-
 `24568` and UDP port `3478` in the firewall. A home router behind NAT cannot act as the public rendezvous point unless
 its ports are forwarded or it has a public address.
 
+To deny relayed connections and allow only direct peer-to-peer ICE connections, start the server with
+`--disable-relay` (alias `--no-relay`):
+
+```shell
+python3 script/network/rendezvous_server.py --bind 0.0.0.0 --signaling-port 24568 --udp-port 3478 --disable-relay
+```
+
+The server still provides room signaling and STUN, but rejects TURN allocation requests with a `403 Forbidden` error.
+Players whose NAT does not allow direct hole punching will then fail to connect instead of falling back to a relay.
+
 For a public server, it is recommended to require TURN credentials:
 
 ```shell

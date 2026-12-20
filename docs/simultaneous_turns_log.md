@@ -2069,3 +2069,26 @@ no source edits before Step 0 map; no commits on master.
   deletion on cleanup.
 - Verification: default Make build 93 passed, 0 failed; GNS ICE-enabled CMake
   build 96 passed, 0 failed.
+
+## Rendezvous server option to deny TURN relay mode
+
+- Added `--disable-relay` (alias `--no-relay`) to
+  `script/network/rendezvous_server.py`:
+  - STUN binding and TCP room signaling remain available.
+  - TURN `Allocate` requests are rejected with `403 Forbidden` and a
+    `Relay mode disabled` error text; no relay allocations or relay sockets are
+    created.
+  - The server logs that only direct peer-to-peer ICE connections are allowed.
+- Documented the flag and its effect in `docs/NETWORKING.md`.
+- Fixed GNS transport message ordering when an incoming connection receives
+  application data before its `Connected` callback is delivered: messages are
+  buffered per peer and emitted immediately after the `Connected` event.
+  This also keeps direct P2P connections working when TURN allocations are
+  explicitly denied.
+- Verification:
+  - STUN binding succeeded and TURN `Allocate` returned error code `403` with
+    `Relay mode disabled`.
+  - Separate host/client GNS probes still connected directly and exchanged
+    reliable messages against a server started with `--disable-relay`.
+  - default Make build 93 passed, 0 failed; GNS ICE-enabled CMake build 96
+    passed, 0 failed.
