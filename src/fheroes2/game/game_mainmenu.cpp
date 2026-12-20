@@ -137,6 +137,30 @@ void Game::runMainGameLoop()
 
     fheroes2::GameMode result = hasNetworkLaunch ? fheroes2::GameMode::NETWORK_MENU : fheroes2::GameMode::MAIN_MENU;
 
+    if ( !hasNetworkLaunch && Game::hasStoredNetworkReconnectSession() ) {
+        const Settings & conf = Settings::Get();
+        std::string details = conf.getNetworkReconnectPlayerName();
+        if ( details.empty() ) {
+            details = "Player";
+        }
+        details += " (";
+        if ( !conf.getNetworkReconnectRoom().empty() ) {
+            details += std::string( _( "room " ) ) + conf.getNetworkReconnectRoom() + " @ " + conf.getNetworkReconnectAddress();
+        }
+        else {
+            details += conf.getNetworkReconnectAddress() + ":" + std::to_string( conf.getNetworkReconnectPort() );
+        }
+        details += ")";
+
+        const std::string prompt = std::string( _( "Resume the last network game as " ) ) + details + "?";
+        if ( fheroes2::showStandardTextMessage( _( "Network Game" ), prompt, Dialog::YES | Dialog::NO ) == Dialog::YES && Game::configureNetworkRejoinFromSession() ) {
+            result = fheroes2::GameMode::NETWORK_MENU;
+        }
+        else {
+            Game::clearStoredNetworkReconnectSession();
+        }
+    }
+
     bool exit = false;
 
     bool isFirstGameRun{ Settings::Get().isFirstGameRun() };

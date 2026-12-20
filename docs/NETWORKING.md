@@ -142,9 +142,11 @@ player slot and color. The host keeps the disconnected player's assignment reser
 authoritative world snapshot, turn status, pending resolution dialogs, and manual-battle trace/turn state. The host
 waits for the disconnected player to return instead of treating the game as ended.
 
-The client stores its reconnect token and endpoint details in `fheroes2.cfg`. If the game process exits
-unexpectedly, joining again with the same rendezvous server/room (or direct host address), player name and port
-reclaims the reserved slot automatically. Stale tokens from an ended game are discarded, and a rejected expired
+The client stores its reconnect token and endpoint details in `fheroes2.cfg`, including STUN/TURN settings and
+whether the player was a spectator. If the game process exits unexpectedly, the next launch shows a `Resume the
+last network game as ...?` prompt. Choosing YES reconnects to the saved endpoint/room with the saved player name
+and slot; choosing NO clears the stored reconnect session. Joining manually with the same endpoint, room, player
+name and port also reclaims the reserved slot. Stale tokens from an ended game are discarded, and a rejected expired
 token falls back to a fresh join. Spectators reconnect through the same token flow; when they return during an
 interactive battle, the host resends the battle view, setup, and recorded trace entries so playback resumes.
 

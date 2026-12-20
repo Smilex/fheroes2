@@ -1713,7 +1713,8 @@ namespace Network
 
         const Settings & conf = Settings::Get();
         if ( conf.getNetworkReconnectToken() != 0 && conf.getNetworkReconnectAddress() == endpoint.address && conf.getNetworkReconnectPort() == endpoint.port
-             && conf.getNetworkReconnectRoom() == endpoint.room && conf.getNetworkReconnectPlayerName() == _session.playerName() ) {
+             && conf.getNetworkReconnectRoom() == endpoint.room && conf.getNetworkReconnectPlayerName() == _session.playerName()
+             && conf.isNetworkReconnectSpectator() == _spectator ) {
             _session.setReconnectToken( conf.getNetworkReconnectToken() );
         }
     }
@@ -1732,7 +1733,10 @@ namespace Network
         const Endpoint & endpoint = _session.lastEndpoint();
         Settings & conf = Settings::Get();
         if ( conf.getNetworkReconnectToken() == token && conf.getNetworkReconnectAddress() == endpoint.address && conf.getNetworkReconnectPort() == endpoint.port
-             && conf.getNetworkReconnectRoom() == endpoint.room && conf.getNetworkReconnectPlayerName() == _session.playerName() ) {
+             && conf.getNetworkReconnectRoom() == endpoint.room && conf.getNetworkReconnectPlayerName() == _session.playerName()
+             && conf.isNetworkReconnectSpectator() == _spectator && conf.getNetworkReconnectStunServers() == endpoint.stunServers
+             && conf.getNetworkReconnectTurnServer() == endpoint.turnServers && conf.getNetworkReconnectTurnUser() == endpoint.turnUser
+             && conf.getNetworkReconnectTurnPassword() == endpoint.turnPassword ) {
             return;
         }
 
@@ -1741,6 +1745,11 @@ namespace Network
         conf.setNetworkReconnectPort( endpoint.port );
         conf.setNetworkReconnectRoom( endpoint.room );
         conf.setNetworkReconnectPlayerName( _session.playerName() );
+        conf.setNetworkReconnectStunServers( endpoint.stunServers );
+        conf.setNetworkReconnectTurnServer( endpoint.turnServers );
+        conf.setNetworkReconnectTurnUser( endpoint.turnUser );
+        conf.setNetworkReconnectTurnPassword( endpoint.turnPassword );
+        conf.setNetworkReconnectSpectator( _spectator );
         conf.Save( Settings::configFileName );
     }
 
@@ -1752,15 +1761,13 @@ namespace Network
 
         Settings & conf = Settings::Get();
         if ( conf.getNetworkReconnectToken() == 0 && conf.getNetworkReconnectAddress().empty() && conf.getNetworkReconnectPort() == 0
-             && conf.getNetworkReconnectRoom().empty() && conf.getNetworkReconnectPlayerName().empty() ) {
+             && conf.getNetworkReconnectRoom().empty() && conf.getNetworkReconnectPlayerName().empty() && conf.getNetworkReconnectStunServers().empty()
+             && conf.getNetworkReconnectTurnServer().empty() && conf.getNetworkReconnectTurnUser().empty() && conf.getNetworkReconnectTurnPassword().empty()
+             && !conf.isNetworkReconnectSpectator() ) {
             return;
         }
 
-        conf.setNetworkReconnectToken( 0 );
-        conf.setNetworkReconnectAddress( std::string() );
-        conf.setNetworkReconnectPort( 0 );
-        conf.setNetworkReconnectRoom( std::string() );
-        conf.setNetworkReconnectPlayerName( std::string() );
+        conf.clearNetworkReconnectSession();
         conf.Save( Settings::configFileName );
     }
 
@@ -2427,7 +2434,6 @@ namespace Network
                 _localColor = colorForSlot( _humanColors, _playerSlot );
                 _joined = ( _localColor != PlayerColor::NONE );
             }
-            persistReconnectSession();
             break;
         }
         case SessionEventType::Disconnected:
@@ -2556,12 +2562,14 @@ namespace Network
             else if ( event.message.type == MessageType::LobbyStart ) {
                 _gameStarted = true;
                 _resumedOrderRequest = false;
+                persistReconnectSession();
                 submitBattleSettings();
             }
             else if ( event.message.type == MessageType::GameResume ) {
                 if ( event.message.payload.size() == 1 && event.message.payload.front() <= 1 ) {
                     _gameStarted = true;
                     _resumedOrderRequest = ( event.message.payload.front() != 0 );
+                    persistReconnectSession();
                 }
             }
             else if ( event.message.type == MessageType::DecisionRequest ) {

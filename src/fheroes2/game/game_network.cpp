@@ -755,9 +755,11 @@ namespace
             }
 
             if ( lobby.isRejected() ) {
-                const std::string reason = lobby.rejectionReason();
+                const std::string reason = lobby.rejectionReason().empty() ? _( "The host rejected the connection." ) : lobby.rejectionReason();
                 lobby.shutdown();
-                fheroes2::showStandardTextMessage( _( "Connection Rejected" ), reason, Dialog::OK );
+                if ( !Game::isHeadlessMode() ) {
+                    fheroes2::showStandardTextMessage( _( "Connection Rejected" ), reason, Dialog::OK );
+                }
                 return fheroes2::GameMode::MAIN_MENU;
             }
 
@@ -1202,6 +1204,48 @@ fheroes2::GameMode Game::NetworkMenu()
         networkSessionHolder().clientLobby = std::move( lobby );
     }
     return result;
+}
+
+bool Game::hasStoredNetworkReconnectSession()
+{
+    const Settings & conf = Settings::Get();
+    return conf.getNetworkReconnectToken() != 0 && !conf.getNetworkReconnectAddress().empty() && conf.getNetworkReconnectPort() != 0;
+}
+
+bool Game::configureNetworkRejoinFromSession()
+{
+    const Settings & conf = Settings::Get();
+    if ( !hasStoredNetworkReconnectSession() ) {
+        return false;
+    }
+
+    NetworkLaunchOptions options;
+    options.mode = NetworkLaunchOptions::Mode::Join;
+    options.address = conf.getNetworkReconnectAddress();
+    options.port = conf.getNetworkReconnectPort();
+    options.playerName = conf.getNetworkReconnectPlayerName().empty() ? std::string( "Player" ) : conf.getNetworkReconnectPlayerName();
+    options.spectator = conf.isNetworkReconnectSpectator();
+    if ( !conf.getNetworkReconnectRoom().empty() ) {
+        options.relayServer = formatNetworkAddress( options.address, options.port );
+        options.room = conf.getNetworkReconnectRoom();
+        options.stunServers = conf.getNetworkReconnectStunServers();
+        options.turnServer = conf.getNetworkReconnectTurnServer();
+        options.turnUser = conf.getNetworkReconnectTurnUser();
+        options.turnPassword = conf.getNetworkReconnectTurnPassword();
+    }
+    options.autoStart = false;
+
+    setNetworkLaunchOptions( std::move( options ) );
+    return true;
+}
+
+void Game::clearStoredNetworkReconnectSession()
+{
+    Settings & conf = Settings::Get();
+    conf.clearNetworkReconnectSession();
+    if ( !Game::isHeadlessMode() ) {
+        conf.Save( Settings::configFileName );
+    }
 }
 
 bool Game::configureNetworkRecoveryHost( const std::string & savePath )

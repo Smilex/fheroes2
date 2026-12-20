@@ -4002,6 +4002,11 @@ namespace
         const uint16_t previousReconnectPort = conf.getNetworkReconnectPort();
         const std::string previousReconnectRoom = conf.getNetworkReconnectRoom();
         const std::string previousReconnectPlayer = conf.getNetworkReconnectPlayerName();
+        const std::string previousReconnectStun = conf.getNetworkReconnectStunServers();
+        const std::string previousReconnectTurn = conf.getNetworkReconnectTurnServer();
+        const std::string previousReconnectTurnUser = conf.getNetworkReconnectTurnUser();
+        const std::string previousReconnectTurnPassword = conf.getNetworkReconnectTurnPassword();
+        const bool previousReconnectSpectator = conf.isNetworkReconnectSpectator();
 
         conf.setNetworkPlayerName( "AliceNet" );
         conf.setNetworkHostAddress( "192.168.10.25" );
@@ -4017,6 +4022,11 @@ namespace
         conf.setNetworkReconnectPort( 24568 );
         conf.setNetworkReconnectRoom( "island42" );
         conf.setNetworkReconnectPlayerName( "AliceNet" );
+        conf.setNetworkReconnectStunServers( "stun.example.com:3478" );
+        conf.setNetworkReconnectTurnServer( "turn.example.com:3478" );
+        conf.setNetworkReconnectTurnUser( "rejoin-user" );
+        conf.setNetworkReconnectTurnPassword( "rejoin-secret" );
+        conf.setNetworkReconnectSpectator( true );
 
         const std::string options = conf.getOptionsString();
         const bool present
@@ -4033,7 +4043,23 @@ namespace
               && options.find( "network reconnect port = 24568" ) != std::string::npos && options.find( "network reconnect room = island42" ) != std::string::npos
               && options.find( "network reconnect player name = AliceNet" ) != std::string::npos && conf.getNetworkReconnectToken() == 0x123456789ABCDEF0ULL
               && conf.getNetworkReconnectAddress() == "relay.example.com" && conf.getNetworkReconnectPort() == 24568 && conf.getNetworkReconnectRoom() == "island42"
-              && conf.getNetworkReconnectPlayerName() == "AliceNet";
+              && conf.getNetworkReconnectPlayerName() == "AliceNet" && options.find( "network reconnect stun servers = stun.example.com:3478" ) != std::string::npos
+              && options.find( "network reconnect turn server = turn.example.com:3478" ) != std::string::npos
+              && options.find( "network reconnect turn username = rejoin-user" ) != std::string::npos
+              && options.find( "network reconnect turn password = rejoin-secret" ) != std::string::npos
+              && options.find( "network reconnect spectator = on" ) != std::string::npos && conf.getNetworkReconnectStunServers() == "stun.example.com:3478"
+              && conf.getNetworkReconnectTurnServer() == "turn.example.com:3478" && conf.getNetworkReconnectTurnUser() == "rejoin-user"
+              && conf.getNetworkReconnectTurnPassword() == "rejoin-secret" && conf.isNetworkReconnectSpectator();
+
+        Game::setNetworkLaunchOptions( Game::NetworkLaunchOptions{} );
+        const bool storedSessionAvailable = Game::hasStoredNetworkReconnectSession();
+        const bool rejoinConfigured = Game::configureNetworkRejoinFromSession();
+        const bool launchQueued = Game::hasNetworkLaunchOptions();
+        Game::setNetworkLaunchOptions( Game::NetworkLaunchOptions{} );
+        Game::clearStoredNetworkReconnectSession();
+        const bool clearedSession = !Game::hasStoredNetworkReconnectSession() && conf.getNetworkReconnectToken() == 0 && conf.getNetworkReconnectAddress().empty()
+                                    && conf.getNetworkReconnectPort() == 0 && !conf.isNetworkReconnectSpectator();
+        const bool sessionHelpersOk = storedSessionAvailable && rejoinConfigured && launchQueued && clearedSession;
 
         conf.setNetworkPlayerName( previousName );
         conf.setNetworkHostAddress( previousAddress );
@@ -4049,7 +4075,12 @@ namespace
         conf.setNetworkReconnectPort( previousReconnectPort );
         conf.setNetworkReconnectRoom( previousReconnectRoom );
         conf.setNetworkReconnectPlayerName( previousReconnectPlayer );
-        return present;
+        conf.setNetworkReconnectStunServers( previousReconnectStun );
+        conf.setNetworkReconnectTurnServer( previousReconnectTurn );
+        conf.setNetworkReconnectTurnUser( previousReconnectTurnUser );
+        conf.setNetworkReconnectTurnPassword( previousReconnectTurnPassword );
+        conf.setNetworkReconnectSpectator( previousReconnectSpectator );
+        return present && sessionHelpersOk;
     }
 
     bool testNetworkLoopbackTransport( const std::string & mapPath )

@@ -561,6 +561,70 @@ public:
         _networkReconnectPlayerName = std::move( name );
     }
 
+    const std::string & getNetworkReconnectStunServers() const
+    {
+        return _networkReconnectStunServers;
+    }
+
+    void setNetworkReconnectStunServers( std::string servers )
+    {
+        _networkReconnectStunServers = std::move( servers );
+    }
+
+    const std::string & getNetworkReconnectTurnServer() const
+    {
+        return _networkReconnectTurnServer;
+    }
+
+    void setNetworkReconnectTurnServer( std::string server )
+    {
+        _networkReconnectTurnServer = std::move( server );
+    }
+
+    const std::string & getNetworkReconnectTurnUser() const
+    {
+        return _networkReconnectTurnUser;
+    }
+
+    void setNetworkReconnectTurnUser( std::string user )
+    {
+        _networkReconnectTurnUser = std::move( user );
+    }
+
+    const std::string & getNetworkReconnectTurnPassword() const
+    {
+        return _networkReconnectTurnPassword;
+    }
+
+    void setNetworkReconnectTurnPassword( std::string password )
+    {
+        _networkReconnectTurnPassword = std::move( password );
+    }
+
+    bool isNetworkReconnectSpectator() const
+    {
+        return _networkReconnectSpectator;
+    }
+
+    void setNetworkReconnectSpectator( const bool spectator )
+    {
+        _networkReconnectSpectator = spectator;
+    }
+
+    void clearNetworkReconnectSession()
+    {
+        _networkReconnectToken = 0;
+        _networkReconnectAddress.clear();
+        _networkReconnectPort = 0;
+        _networkReconnectRoom.clear();
+        _networkReconnectPlayerName.clear();
+        _networkReconnectStunServers.clear();
+        _networkReconnectTurnServer.clear();
+        _networkReconnectTurnUser.clear();
+        _networkReconnectTurnPassword.clear();
+        _networkReconnectSpectator = false;
+    }
+
     static const std::vector<std::string> & GetRootDirs();
 
     static ListFiles FindFiles( const std::string & prefixDir, const std::string & fileNameFilter, const bool exactMatch );
@@ -606,6 +670,11 @@ private:
     uint16_t _networkReconnectPort{ 0 };
     std::string _networkReconnectRoom;
     std::string _networkReconnectPlayerName;
+    std::string _networkReconnectStunServers;
+    std::string _networkReconnectTurnServer;
+    std::string _networkReconnectTurnUser;
+    std::string _networkReconnectTurnPassword;
+    bool _networkReconnectSpectator{ false };
 
     Maps::FileInfo _currentMapInfo;
 

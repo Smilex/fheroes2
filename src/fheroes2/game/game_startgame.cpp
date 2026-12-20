@@ -443,7 +443,8 @@ namespace
         }
         if ( session.isRejected() ) {
             if ( !Game::isHeadlessMode() ) {
-                fheroes2::showStandardTextMessage( _( "Connection Rejected" ), session.rejectionReason(), Dialog::OK );
+                const std::string reason = session.rejectionReason().empty() ? _( "The host rejected the connection." ) : session.rejectionReason();
+                fheroes2::showStandardTextMessage( _( "Connection Rejected" ), reason, Dialog::OK );
             }
             return NetworkReconnectResult::Rejected;
         }
@@ -458,7 +459,8 @@ namespace
             }
             if ( session.isRejected() ) {
                 if ( !Game::isHeadlessMode() ) {
-                    fheroes2::showStandardTextMessage( _( "Connection Rejected" ), session.rejectionReason(), Dialog::OK );
+                    const std::string reason = session.rejectionReason().empty() ? _( "The host rejected the connection." ) : session.rejectionReason();
+                    fheroes2::showStandardTextMessage( _( "Connection Rejected" ), reason, Dialog::OK );
                 }
                 return NetworkReconnectResult::Rejected;
             }

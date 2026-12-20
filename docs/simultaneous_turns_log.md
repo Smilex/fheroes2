@@ -2280,3 +2280,25 @@ no source edits before Step 0 map; no commits on master.
   - Added `state.network.autosave_rotation` verifying previous autosave rotation.
 - Verification: default Make build 103 passed, 0 failed; GNS ICE-enabled CMake
   build 110 passed, 0 failed; local validation script passed.
+
+## Rejoin UX for interrupted network games
+
+- Added startup rejoin prompt:
+  - On launch with a stored reconnect session, fheroes2 shows a dialog to
+    resume the last network game with the saved player name, room/server or
+    direct address.
+  - YES queues a join using the stored endpoint and reconnect token; NO clears
+    the stored session from `fheroes2.cfg`.
+- Persisted reconnect session now also stores STUN/TURN endpoint settings and
+  spectator mode so relayed and spectator sessions can resume correctly.
+- Reconnect tokens are persisted only after `LobbyStart`/`GameResume` confirms
+  an active game, avoiding stale tokens from interrupted lobby joins.
+- `Game::configureNetworkRejoinFromSession()` builds the join launch options
+  from the stored session; `hasStoredNetworkReconnectSession()` and
+  `clearStoredNetworkReconnectSession()` expose session lifecycle.
+- Improved empty-rejection messages in client lobby and in-game reconnect
+  dialogs.
+- Extended `state.network.connection_fields_persistence` to cover the new
+  session fields and rejoin configuration helpers.
+- Verification: default Make build 103 passed, 0 failed; GNS ICE-enabled CMake
+  build 110 passed, 0 failed; local validation script passed.

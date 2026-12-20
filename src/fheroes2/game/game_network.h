@@ -107,5 +107,8 @@ namespace Game
     // and the endpoint settings of the lost client session. The next
     // GameMode::NETWORK_MENU transition opens the host lobby directly.
     bool configureNetworkRecoveryHost( const std::string & savePath );
+    bool hasStoredNetworkReconnectSession();
+    bool configureNetworkRejoinFromSession();
+    void clearStoredNetworkReconnectSession();
     void clearNetworkSession();
 }

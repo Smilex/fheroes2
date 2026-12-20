@@ -443,6 +443,26 @@ bool Settings::Read( const std::string & filePath )
         _networkReconnectPlayerName = config.StrParams( "network reconnect player name" );
     }
 
+    if ( config.Exists( "network reconnect stun servers" ) ) {
+        _networkReconnectStunServers = config.StrParams( "network reconnect stun servers" );
+    }
+
+    if ( config.Exists( "network reconnect turn server" ) ) {
+        _networkReconnectTurnServer = config.StrParams( "network reconnect turn server" );
+    }
+
+    if ( config.Exists( "network reconnect turn username" ) ) {
+        _networkReconnectTurnUser = config.StrParams( "network reconnect turn username" );
+    }
+
+    if ( config.Exists( "network reconnect turn password" ) ) {
+        _networkReconnectTurnPassword = config.StrParams( "network reconnect turn password" );
+    }
+
+    if ( config.Exists( "network reconnect spectator" ) ) {
+        _networkReconnectSpectator = ( config.StrParams( "network reconnect spectator" ) == "on" );
+    }
+
     if ( config.Exists( "save file sorting" ) ) {
         if ( config.StrParams( "save file sorting" ) == "date" ) {
             _saveFileSortType = SaveFileSortingMethod::TIMESTAMP;
@@ -689,6 +709,21 @@ std::string Settings::getOptionsString() const
 
     os << std::endl << "# Network reconnect player name" << std::endl;
     os << "network reconnect player name = " << _networkReconnectPlayerName << std::endl;
+
+    os << std::endl << "# Network reconnect STUN server list" << std::endl;
+    os << "network reconnect stun servers = " << _networkReconnectStunServers << std::endl;
+
+    os << std::endl << "# Network reconnect TURN server" << std::endl;
+    os << "network reconnect turn server = " << _networkReconnectTurnServer << std::endl;
+
+    os << std::endl << "# Network reconnect TURN username" << std::endl;
+    os << "network reconnect turn username = " << _networkReconnectTurnUser << std::endl;
+
+    os << std::endl << "# Network reconnect TURN password" << std::endl;
+    os << "network reconnect turn password = " << _networkReconnectTurnPassword << std::endl;
+
+    os << std::endl << "# Network reconnect spectator mode" << std::endl;
+    os << "network reconnect spectator = " << ( _networkReconnectSpectator ? "on" : "off" ) << std::endl;
 
     return os.str();
 }
