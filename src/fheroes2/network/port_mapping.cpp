@@ -33,6 +33,9 @@
 
 #if defined( _WIN32 )
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 // clang-format off
 // Include windows.h first (WIN32_LEAN_AND_MEAN prevents the legacy winsock.h
 // include) so SDK types/macros such as ULONG and C_ASSERT are defined before
