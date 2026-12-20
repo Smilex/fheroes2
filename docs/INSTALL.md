@@ -128,6 +128,16 @@ make FHEROES2_MACOS_APP_BUNDLE=ON
 
 Follow the [**instructions below**](#gathering-game-resources) to gather resources necessary for fheroes2 to function as expected.
 
+To build a self-contained `fheroes2.app` ZIP archive to share with another Mac user, run:
+
+```sh
+script/macos/create_share_bundle.sh --gns-dir /path/to/GameNetworkingSockets/install
+```
+
+Use `--arch universal` or `--arch x86_64` when the other Mac needs a different architecture, and `--no-networking`
+to build without GameNetworkingSockets. The script bundles the required dynamic libraries and includes a demo-data
+download helper in the ZIP.
+
 ### Gathering Game Resources
 
 Once you obtain the fheroes2 executable using any of the options above, you should follow these steps to load in the correct resources:
