@@ -116,6 +116,22 @@ screens whenever no resolution or battle is in progress. The host also automatic
 player disconnects during an active game; if the disconnect happens mid-resolution or mid-battle, the autosave is
 deferred until that resolution or battle finishes so the saved state is consistent.
 
+## Recovering after host loss
+
+Clients keep a local recovery copy of the latest host-authoritative world state. The file is written as
+`NETWORK_RECOVERY.savm` in the save directory at the start of each client turn, and again when the host closes or
+the connection is lost. If the host closes the game, or the client cancels reconnecting with ESC, the client offers
+to host the recovered game.
+
+A recovered host opens the network lobby from that recovery save and reuses the previous direct host port or the
+same rendezvous server and room, so other players can join the recovered session. Clients reconnecting with tokens
+from the old host are accepted as fresh lobby joins and automatically mark themselves ready. The host can reassign
+missing player slots (for example to AI where the map allows it) before starting the recovered game. In direct mode,
+if the new host is on a different address, share the new host address and port with the other players.
+
+Recovery continues from the latest authoritative snapshot the client received. If the host was lost during a
+resolution or battle, any uncommitted actions from that in-progress phase are not present in the recovery copy.
+
 ## Direct connections
 
 Without `--network-room` (or when answering NO to the rendezvous prompt), the existing direct mode is used. When

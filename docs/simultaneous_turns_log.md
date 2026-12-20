@@ -2151,3 +2151,27 @@ no source edits before Step 0 map; no commits on master.
   verifies that world state and both human player slots are preserved.
 - Verification: default Make build 97 passed, 0 failed; GNS ICE-enabled CMake
   build 100 passed, 0 failed.
+
+## Host-loss recovery
+
+- Clients preserve their last applied host-authoritative world snapshot across
+  host shutdown, disconnect and connection-failure events.
+- Added `Game::GetNetworkRecoverySavePath()` / `Game::SaveNetworkRecoveryCopy()`
+  to write `NETWORK_RECOVERY.savm` without changing the last manual save name.
+  Clients refresh this recovery save at the start of each turn and when the host
+  is lost.
+- Host shutdown or cancelling reconnect (ESC) now saves the latest authoritative
+  snapshot and offers to host a recovered network game. The recovered host
+  reuses the previous endpoint details (direct port or rendezvous server/room)
+  and opens the network lobby from the recovery save.
+- Added `Game::configureNetworkRecoveryHost()` to schedule the recovered host
+  lobby through the existing network launch flow.
+- `HostSession` can accept unknown reconnect tokens as fresh joins for
+  recovered/loaded host sessions, allowing clients still reconnecting with old
+  tokens to join the new host lobby. Reconnecting clients automatically mark
+  themselves ready when they land in a recovered lobby.
+- Added `state.network.host_loss_recovery` headless test: host shutdown preserves
+  the client's recoverable snapshot, writes/loads the recovery save, starts a
+  recovered host lobby with a stale-token reconnecting client, and resumes turns.
+- Verification: default Make build 98 passed, 0 failed; GNS ICE-enabled CMake
+  build 101 passed, 0 failed.

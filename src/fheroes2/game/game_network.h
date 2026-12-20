@@ -103,5 +103,9 @@ namespace Game
     bool canSaveNetworkGame();
     Network::HostGameSession * activeNetworkHostSession();
     Network::ClientGameSession * activeNetworkClientSession();
+    // Schedules a recovered host lobby using the given network recovery save
+    // and the endpoint settings of the lost client session. The next
+    // GameMode::NETWORK_MENU transition opens the host lobby directly.
+    bool configureNetworkRecoveryHost( const std::string & savePath );
     void clearNetworkSession();
 }

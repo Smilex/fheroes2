@@ -162,6 +162,11 @@ namespace Network
         }
     }
 
+    void HostSession::setAcceptUnknownReconnectTokens( const bool accept )
+    {
+        _acceptUnknownReconnectTokens = accept;
+    }
+
     uint64_t HostSession::generateReconnectToken() const
     {
         std::random_device randomDevice;
@@ -258,6 +263,7 @@ namespace Network
             peerState.playerName = hello.playerName;
             peerState.spectator = hello.spectator;
             bool reconnected = false;
+            bool freshJoin = ( hello.reconnectToken == 0 );
 
             if ( hello.reconnectToken != 0 ) {
                 const auto reservedIter = _reservedPeers.find( hello.reconnectToken );
@@ -281,31 +287,39 @@ namespace Network
                             break;
                         }
                     }
-                    if ( oldPeer == INVALID_PEER_ID ) {
+                    if ( oldPeer != INVALID_PEER_ID ) {
+                        if ( peerState.playerName != hello.playerName || peerState.spectator != hello.spectator ) {
+                            rejectPeer( peer, "invalid reconnect token" );
+                            return;
+                        }
+                        _peerStates.erase( oldPeer );
+                        SessionEvent disconnectedEvent;
+                        disconnectedEvent.type = SessionEventType::Disconnected;
+                        disconnectedEvent.peer = oldPeer;
+                        disconnectedEvent.text = "replaced by reconnect";
+                        _events.push_back( std::move( disconnectedEvent ) );
+                        _transport.disconnect( oldPeer );
+                        peerState.joined = true;
+                        peerState.playerName = hello.playerName;
+                        reconnected = true;
+                    }
+                    else if ( _acceptUnknownReconnectTokens ) {
+                        freshJoin = true;
+                    }
+                    else {
                         rejectPeer( peer, "reconnect token expired" );
                         return;
                     }
-                    if ( peerState.playerName != hello.playerName || peerState.spectator != hello.spectator ) {
-                        rejectPeer( peer, "invalid reconnect token" );
-                        return;
-                    }
-                    _peerStates.erase( oldPeer );
-                    SessionEvent disconnectedEvent;
-                    disconnectedEvent.type = SessionEventType::Disconnected;
-                    disconnectedEvent.peer = oldPeer;
-                    disconnectedEvent.text = "replaced by reconnect";
-                    _events.push_back( std::move( disconnectedEvent ) );
-                    _transport.disconnect( oldPeer );
-                    peerState.joined = true;
-                    peerState.playerName = hello.playerName;
-                    reconnected = true;
                 }
             }
-            else {
+
+            if ( freshJoin ) {
                 if ( !hello.spectator && _maxPlayers > 0 && _nextSlot >= _maxPlayers ) {
                     rejectPeer( peer, "lobby is full" );
                     return;
                 }
+                peerState.playerName = hello.playerName;
+                peerState.spectator = hello.spectator;
                 peerState.reconnectToken = generateReconnectToken();
                 peerState.slot = hello.spectator ? 0 : _nextSlot++;
             }
@@ -488,6 +502,16 @@ namespace Network
     uint32_t ClientSession::playerSlot() const
     {
         return _playerSlot;
+    }
+
+    const Endpoint & ClientSession::lastEndpoint() const
+    {
+        return _lastEndpoint;
+    }
+
+    const std::string & ClientSession::playerName() const
+    {
+        return _playerName;
     }
 
     ConnectionDiagnostics ClientSession::hostConnectionDiagnostics() const

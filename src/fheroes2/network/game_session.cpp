@@ -371,6 +371,11 @@ namespace Network
         return disconnected;
     }
 
+    void HostGameSession::setAcceptUnknownReconnectTokens( const bool accept )
+    {
+        _session.setAcceptUnknownReconnectTokens( accept );
+    }
+
     PeerId HostGameSession::peerForColor( const PlayerColor color ) const
     {
         if ( color == PlayerColor::NONE || color == _localColor ) {
@@ -1637,6 +1642,16 @@ namespace Network
         return _session.serviceStatus();
     }
 
+    const Endpoint & ClientGameSession::lastEndpoint() const
+    {
+        return _session.lastEndpoint();
+    }
+
+    const std::string & ClientGameSession::playerName() const
+    {
+        return _session.playerName();
+    }
+
     bool ClientGameSession::isSpectator() const
     {
         return _spectator;
@@ -2078,6 +2093,11 @@ namespace Network
         return _lastAppliedWorldState;
     }
 
+    bool ClientGameSession::hasRecoverableWorldState() const
+    {
+        return !_lastAppliedWorldState.empty();
+    }
+
     bool ClientGameSession::restoreLastAuthoritativeWorldState()
     {
         if ( _lastAppliedWorldState.empty() ) {
@@ -2200,7 +2220,6 @@ namespace Network
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
             _resumedOrderRequest = false;
-            _lastAppliedWorldState.clear();
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
@@ -2232,7 +2251,6 @@ namespace Network
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
             _resumedOrderRequest = false;
-            _lastAppliedWorldState.clear();
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;
@@ -2260,7 +2278,6 @@ namespace Network
             _resumedOrderRequest = false;
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
-            _lastAppliedWorldState.clear();
             _worldSynced = false;
             _gameStarted = false;
             _localReady = false;

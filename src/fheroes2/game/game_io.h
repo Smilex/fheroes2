@@ -50,6 +50,12 @@ namespace Game
     bool AutoSave();
     bool QuickSave();
 
+    // Returns the path of the client-side network recovery save. Clients keep
+    // this file updated from host-authoritative state so a lost host can be
+    // replaced by one of the remaining players.
+    std::string GetNetworkRecoverySavePath();
+    bool SaveNetworkRecoveryCopy();
+
     bool Save( const std::string & filePath, const bool autoSave = false );
 
     // Returns GameMode::CANCEL in case of failure.

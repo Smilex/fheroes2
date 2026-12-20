@@ -73,6 +73,8 @@ namespace
 
     const std::string quickSaveName{ "QUICKSAVE" };
 
+    const std::string networkRecoverySaveName{ "NETWORK_RECOVERY" };
+
     const uint16_t saveFileMagicNumber{ 0xFF03 };
 
     uint16_t versionOfCurrentSaveFile = CURRENT_FORMAT_VERSION;
@@ -129,6 +131,16 @@ bool Game::AutoSave()
 bool Game::QuickSave()
 {
     return Game::Save( System::concatPath( GetSaveDir(), quickSaveName + GetSaveFileExtension() ), false );
+}
+
+std::string Game::GetNetworkRecoverySavePath()
+{
+    return System::concatPath( GetSaveDir(), networkRecoverySaveName + GetSaveFileExtension( Game::TYPE_NETWORK ) );
+}
+
+bool Game::SaveNetworkRecoveryCopy()
+{
+    return Game::Save( GetNetworkRecoverySavePath(), true );
 }
 
 bool Game::Save( const std::string & filePath, const bool autoSave /* = false */ )

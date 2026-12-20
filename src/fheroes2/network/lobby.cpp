@@ -58,6 +58,9 @@ namespace Network
 
         Players & players = Settings::Get().GetPlayers();
         if ( preserveSavedConfiguration ) {
+            // A host restored from a save should accept clients that are still
+            // reconnecting with tokens from the previous host session.
+            _session.setAcceptUnknownReconnectTokens( true );
             // Rebuild team assignments from the saved player friendships so
             // alliances survive saving and loading into the lobby.
             std::map<PlayerColorsSet, uint32_t> friendMaskToTeam;

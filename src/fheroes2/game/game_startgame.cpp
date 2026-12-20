@@ -266,11 +266,39 @@ namespace
         text.draw( rect.x, rect.y + 5, rect.width, display );
     }
 
-    void showHostShutdownMessageIfNeeded( const Network::ClientGameSession & session )
+    bool saveNetworkRecoveryBeforeHostLoss( Network::ClientGameSession & session )
     {
-        if ( session.isHostShutdown() && !Game::isHeadlessMode() ) {
-            fheroes2::showStandardTextMessage( _( "Network Game" ), _( "The host has closed the game." ), Dialog::OK );
+        if ( session.isSpectator() || !session.hasRecoverableWorldState() ) {
+            return false;
         }
+        if ( !session.restoreLastAuthoritativeWorldState() ) {
+            return false;
+        }
+        return Game::SaveNetworkRecoveryCopy();
+    }
+
+    fheroes2::GameMode handleNetworkHostLoss( Network::ClientGameSession & session, const bool hostClosed )
+    {
+        const bool recoverySaved = saveNetworkRecoveryBeforeHostLoss( session );
+        if ( Game::isHeadlessMode() ) {
+            return fheroes2::GameMode::MAIN_MENU;
+        }
+
+        if ( recoverySaved ) {
+            const std::string message
+                = hostClosed ? _( "The host has closed the game. The latest game state was saved as a recovery save. Do you want to host the recovered game?" )
+                             : _( "The connection to the host was lost. The latest game state was saved as a recovery save. Do you want to host the recovered game?" );
+            if ( fheroes2::showStandardTextMessage( _( "Network Game" ), message, Dialog::YES | Dialog::NO ) == Dialog::YES
+                 && Game::configureNetworkRecoveryHost( Game::GetNetworkRecoverySavePath() ) ) {
+                return fheroes2::GameMode::NETWORK_MENU;
+            }
+        }
+        else {
+            fheroes2::showStandardTextMessage( _( "Network Game" ), hostClosed ? _( "The host has closed the game." ) : _( "The connection to the host was lost." ),
+                                               Dialog::OK );
+        }
+
+        return fheroes2::GameMode::MAIN_MENU;
     }
 
     bool processNetworkWaitTick( Interface::AdventureMap & interface, const std::string & message, std::string & lastRenderedMessage )
@@ -318,16 +346,22 @@ namespace
     enum class NetworkReconnectResult : uint8_t
     {
         Resumed,
-        HostShutdown,
+        HostLostMenu,
+        HostLostRecovery,
         Rejected,
         Quit
     };
 
+    NetworkReconnectResult handleNetworkHostLossResult( Network::ClientGameSession & session, const bool hostClosed )
+    {
+        return handleNetworkHostLoss( session, hostClosed ) == fheroes2::GameMode::NETWORK_MENU ? NetworkReconnectResult::HostLostRecovery
+                                                                                                : NetworkReconnectResult::HostLostMenu;
+    }
+
     NetworkReconnectResult waitForNetworkClientReconnect( Network::ClientGameSession & session )
     {
         if ( session.isHostShutdown() ) {
-            showHostShutdownMessageIfNeeded( session );
-            return NetworkReconnectResult::HostShutdown;
+            return handleNetworkHostLossResult( session, true );
         }
         if ( session.isRejected() ) {
             if ( !Game::isHeadlessMode() ) {
@@ -342,8 +376,7 @@ namespace
         std::string lastMessage;
         while ( true ) {
             if ( session.isHostShutdown() ) {
-                showHostShutdownMessageIfNeeded( session );
-                return NetworkReconnectResult::HostShutdown;
+                return handleNetworkHostLossResult( session, true );
             }
             if ( session.isRejected() ) {
                 if ( !Game::isHeadlessMode() ) {
@@ -364,8 +397,7 @@ namespace
             session.process();
 
             if ( session.isHostShutdown() ) {
-                showHostShutdownMessageIfNeeded( session );
-                return NetworkReconnectResult::HostShutdown;
+                return handleNetworkHostLossResult( session, true );
             }
             if ( session.isRejected() ) {
                 if ( !Game::isHeadlessMode() ) {
@@ -376,15 +408,27 @@ namespace
             if ( session.isJoined() && session.isGameStarted() && session.isWorldSynced() ) {
                 return NetworkReconnectResult::Resumed;
             }
+            if ( session.isJoined() && !session.isGameStarted() && !session.isSpectator() && !session.isLocalReady() ) {
+                // Reconnecting into a recovered host lobby: mark ready so the
+                // new host can start once all remaining players arrive.
+                session.setLocalReady( true );
+            }
 
             std::string message = _( "Connection lost. Reconnecting..." );
             if ( !session.isJoined() && session.isConnectionFailed() && !session.connectionFailureReason().empty() ) {
                 message = std::string( _( "Reconnecting: " ) ) + session.connectionFailureReason();
             }
+            if ( session.hasRecoverableWorldState() ) {
+                message += " ";
+                message += _( "Press ESC to recover." );
+            }
             if ( !processNetworkWaitTick( interface, message, lastMessage ) ) {
                 if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                     return NetworkReconnectResult::Quit;
                 }
+            }
+            else if ( HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_CANCEL ) ) {
+                return handleNetworkHostLossResult( session, false );
             }
 
             std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
@@ -2005,6 +2049,9 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                 if ( reconnectResult == NetworkReconnectResult::Quit ) {
                     return fheroes2::GameMode::QUIT_GAME;
                 }
+                if ( reconnectResult == NetworkReconnectResult::HostLostRecovery ) {
+                    return fheroes2::GameMode::NETWORK_MENU;
+                }
                 if ( reconnectResult != NetworkReconnectResult::Resumed ) {
                     return fheroes2::GameMode::MAIN_MENU;
                 }
@@ -2134,6 +2181,8 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
         redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
         validateFadeInAndRender();
 
+        Game::SaveNetworkRecoveryCopy();
+
         TurnOrders orders;
         orders.color = session->localColor();
         session->setPlayerSleeping( false );
@@ -2150,7 +2199,11 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
         }
 
         if ( !session->submitOrders( orders ) ) {
-            showHostShutdownMessageIfNeeded( *session );
+            if ( session->isHostShutdown() || !session->isJoined() ) {
+                if ( handleNetworkHostLoss( *session, session->isHostShutdown() ) == fheroes2::GameMode::NETWORK_MENU ) {
+                    return fheroes2::GameMode::NETWORK_MENU;
+                }
+            }
             return fheroes2::GameMode::MAIN_MENU;
         }
     }
@@ -2310,6 +2363,9 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     const NetworkReconnectResult reconnectResult = waitForNetworkClientReconnect( *networkSession );
                     if ( reconnectResult == NetworkReconnectResult::Quit ) {
                         return fheroes2::GameMode::QUIT_GAME;
+                    }
+                    if ( reconnectResult == NetworkReconnectResult::HostLostRecovery ) {
+                        return fheroes2::GameMode::NETWORK_MENU;
                     }
                     if ( reconnectResult != NetworkReconnectResult::Resumed ) {
                         return fheroes2::GameMode::MAIN_MENU;

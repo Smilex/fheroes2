@@ -116,6 +116,9 @@ namespace Network
         bool isPlayerReconnecting( PlayerColor color ) const;
         bool canSaveGameState() const;
         bool consumePlayerDisconnectedFlag();
+        // Allows clients with reconnect tokens from an earlier host session
+        // (for example a host recovered from a save) to join as fresh players.
+        void setAcceptUnknownReconnectTokens( bool accept );
 
         bool syncWorldState();
         bool syncWorldStateIfChanged();
@@ -259,6 +262,8 @@ namespace Network
         const std::string & connectionFailureReason() const;
         ConnectionDiagnostics connectionDiagnostics() const;
         TransportServiceStatus serviceStatus() const;
+        const Endpoint & lastEndpoint() const;
+        const std::string & playerName() const;
         bool isSpectator() const;
         const std::string & mapId() const;
         bool hasLobbyState() const;
@@ -305,6 +310,7 @@ namespace Network
         bool applyNextDeferredWorldState();
         void applyDeferredWorldStates();
         const std::vector<uint8_t> & lastAppliedWorldState() const;
+        bool hasRecoverableWorldState() const;
         bool restoreLastAuthoritativeWorldState();
 
         std::vector<TurnResolutionResult> takeResolutionResults();

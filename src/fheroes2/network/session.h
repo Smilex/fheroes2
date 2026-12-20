@@ -84,6 +84,10 @@ namespace Network
         // When enabled, disconnected player slots are reserved and can be
         // reclaimed by reconnecting with their reconnect token.
         void setReconnectEnabled( bool enabled );
+        // When enabled, a client presenting an unknown reconnect token (for
+        // example after the host restarts from a recovery save) is accepted as
+        // a fresh join with a new token instead of being rejected.
+        void setAcceptUnknownReconnectTokens( bool accept );
 
     private:
         struct PeerState
@@ -111,6 +115,7 @@ namespace Network
         uint32_t _maxPlayers{ 0 };
         bool _started{ false };
         bool _reconnectEnabled{ false };
+        bool _acceptUnknownReconnectTokens{ false };
     };
 
     class ClientSession final
@@ -137,6 +142,8 @@ namespace Network
         const std::string & mapId() const;
         PeerId hostPeer() const;
         uint32_t playerSlot() const;
+        const Endpoint & lastEndpoint() const;
+        const std::string & playerName() const;
         ConnectionDiagnostics hostConnectionDiagnostics() const;
         TransportServiceStatus serviceStatus() const;
         std::vector<SessionEvent> takeEvents();

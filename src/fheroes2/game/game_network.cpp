@@ -1204,6 +1204,49 @@ fheroes2::GameMode Game::NetworkMenu()
     return result;
 }
 
+bool Game::configureNetworkRecoveryHost( const std::string & savePath )
+{
+    if ( savePath.empty() ) {
+        return false;
+    }
+
+    Network::ClientGameSession * clientSession = activeNetworkClientSession();
+    if ( clientSession == nullptr || !clientSession->hasRecoverableWorldState() ) {
+        return false;
+    }
+
+    Settings & conf = Settings::Get();
+    NetworkLaunchOptions options;
+    options.mode = NetworkLaunchOptions::Mode::Host;
+    options.mapQuery = savePath;
+    options.loadSaveRequested = true;
+    options.playerName = clientSession->playerName();
+    if ( options.playerName.empty() ) {
+        options.playerName = conf.getNetworkPlayerName().empty() ? std::string( "Host" ) : conf.getNetworkPlayerName();
+    }
+
+    const Network::Endpoint & endpoint = clientSession->lastEndpoint();
+    if ( !endpoint.room.empty() ) {
+        options.relayServer = formatNetworkAddress( endpoint.address, endpoint.port );
+        options.room = endpoint.room;
+        options.stunServers = endpoint.stunServers;
+        options.turnServer = endpoint.turnServers;
+        options.turnUser = endpoint.turnUser;
+        options.turnPassword = endpoint.turnPassword;
+        options.port = conf.getNetworkPort();
+    }
+    else {
+        options.port = endpoint.port != 0 ? endpoint.port : conf.getNetworkPort();
+        if ( options.port == 0 ) {
+            options.port = 24567;
+        }
+    }
+    options.autoStart = false;
+
+    setNetworkLaunchOptions( std::move( options ) );
+    return true;
+}
+
 bool Game::requestNetworkLiveMove( const TurnOrders & orders )
 {
     if ( !Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {

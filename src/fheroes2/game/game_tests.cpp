@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -3080,6 +3081,181 @@ namespace
         std::sort( expectedHumanColors.begin(), expectedHumanColors.end() );
         const std::vector<PlayerColor> loadedHumanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN, true ) );
         return loadedHumanColors == expectedHumanColors && Players::Get( remoteColor ) != nullptr && Players::Get( remoteColor )->GetControl() == CONTROL_HUMAN;
+    }
+
+    bool testNetworkHostLossRecovery( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousPriceOfLoyaltySupport = conf.isPriceOfLoyaltySupported();
+        conf.EnablePriceOfLoyaltySupport( true );
+        struct PriceOfLoyaltySupportRestorer
+        {
+            bool previous;
+
+            ~PriceOfLoyaltySupportRestorer()
+            {
+                Settings::Get().EnablePriceOfLoyaltySupport( previous );
+            }
+        };
+        const PriceOfLoyaltySupportRestorer priceOfLoyaltySupportRestorer{ previousPriceOfLoyaltySupport };
+
+        const std::string recoveryPath = Game::GetNetworkRecoverySavePath();
+        std::string previousRecovery;
+        bool hadPreviousRecovery = false;
+        if ( System::IsFile( recoveryPath ) ) {
+            std::ifstream existing( recoveryPath, std::ios::binary | std::ios::ate );
+            if ( existing ) {
+                const std::streamoff size = existing.tellg();
+                if ( size > 0 ) {
+                    previousRecovery.resize( static_cast<size_t>( size ) );
+                    existing.seekg( 0 );
+                    existing.read( previousRecovery.data(), size );
+                }
+                hadPreviousRecovery = true;
+            }
+        }
+        struct RecoveryFileRestorer
+        {
+            std::string path;
+            std::string previous;
+            bool existed;
+
+            ~RecoveryFileRestorer()
+            {
+                if ( existed ) {
+                    std::ofstream restored( path, std::ios::binary | std::ios::trunc );
+                    if ( !previous.empty() ) {
+                        restored.write( previous.data(), static_cast<std::streamsize>( previous.size() ) );
+                    }
+                }
+                else {
+                    std::remove( path.c_str() );
+                }
+            }
+        };
+        const RecoveryFileRestorer recoveryFileRestorer{ recoveryPath, previousRecovery, hadPreviousRecovery };
+
+        const std::string mapId = System::GetFileName( conf.getCurrentMapInfo().filename );
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, mapId, humanColors, "HostLossHost" );
+        Network::ClientGameSession client( *clientTransport, mapId, "HostLossClient", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24714 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 16 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        const PlayerColor remoteColor = client.localColor();
+        if ( remoteColor != humanColors[1] || !host.broadcastLobbyStart() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isGameStarted(); ++i ) {
+            client.process();
+        }
+        if ( !client.isGameStarted() || !host.requestOrders() ) {
+            return false;
+        }
+        host.beginTurn();
+        for ( int i = 0; i < 8 && client.turnStarts() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.turnStarts() == 0 ) {
+            return false;
+        }
+        const uint32_t turnStartsBeforeLoss = client.turnStarts();
+        const int32_t savedGold = World::Get().GetKingdom( humanColors[0] ).GetFunds().gold;
+        const uint32_t savedDay = World::Get().GetDay();
+
+        host.shutdown();
+        for ( int i = 0; i < 12 && !client.isHostShutdown(); ++i ) {
+            client.process();
+        }
+        if ( !client.isHostShutdown() || client.isJoined() || !client.hasRecoverableWorldState() ) {
+            return false;
+        }
+
+        // Mutate the live world so recovery must restore the last authoritative snapshot.
+        Funds extraGold;
+        extraGold.gold = 77;
+        World::Get().GetKingdom( humanColors[0] ).AddFundsResource( extraGold );
+        if ( !client.restoreLastAuthoritativeWorldState() || !Game::SaveNetworkRecoveryCopy() || !System::IsFile( recoveryPath )
+             || recoveryPath.find( ".savm" ) == std::string::npos ) {
+            return false;
+        }
+
+        const fheroes2::GameMode loadMode = Game::LoadNetworkSave( recoveryPath );
+        if ( loadMode != fheroes2::GameMode::START_GAME || !conf.LoadedGameVersion() || !conf.IsGameType( Game::TYPE_NETWORK ) || World::Get().GetDay() != savedDay
+             || World::Get().GetKingdom( humanColors[0] ).GetFunds().gold != savedGold ) {
+            return false;
+        }
+        std::vector<PlayerColor> expectedHumanColors{ humanColors[0], remoteColor };
+        std::sort( expectedHumanColors.begin(), expectedHumanColors.end() );
+        const std::vector<PlayerColor> loadedHumanColors = PlayerColorsVector( conf.GetPlayers().GetColors( CONTROL_HUMAN, true ) );
+        if ( loadedHumanColors != expectedHumanColors ) {
+            return false;
+        }
+
+        auto recoveredHostTransport = network.createTransport();
+        if ( !recoveredHostTransport ) {
+            return false;
+        }
+        Network::HostLobby recoveredHost( std::move( recoveredHostTransport ), mapId, "RecoveredHost", loadedHumanColors, true );
+        const Network::Endpoint recoveredEndpoint{ "127.0.0.1", 24714 };
+        if ( !recoveredHost.start( recoveredEndpoint ) || !client.reconnect() ) {
+            return false;
+        }
+        for ( int i = 0; i < 16 && ( !recoveredHost.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            recoveredHost.process();
+            client.process();
+        }
+        if ( !recoveredHost.allPlayersJoined() || !client.isJoined() || client.localColor() != remoteColor || !client.setLocalReady( true ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && !recoveredHost.allClientsReady(); ++i ) {
+            recoveredHost.process();
+            client.process();
+        }
+        if ( !recoveredHost.allClientsReady() || !recoveredHost.startGame() ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !client.isGameStarted() || !client.isWorldSynced() ); ++i ) {
+            client.process();
+        }
+        if ( !client.isGameStarted() || !client.isWorldSynced() || client.localColor() != remoteColor || World::Get().GetDay() != savedDay
+             || World::Get().GetKingdom( humanColors[0] ).GetFunds().gold != savedGold ) {
+            return false;
+        }
+        if ( !recoveredHost.gameSession().requestOrders() ) {
+            return false;
+        }
+        recoveredHost.gameSession().beginTurn();
+        for ( int i = 0; i < 12 && client.turnStarts() <= turnStartsBeforeLoss; ++i ) {
+            client.process();
+        }
+        const bool resumedTurns = client.turnStarts() > turnStartsBeforeLoss;
+
+        client.shutdown();
+        recoveredHost.shutdown();
+        return resumedTurns;
     }
 
     bool testNetworkReconnectPendingDecision( const std::string & mapPath )
@@ -9566,6 +9742,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.reconnect_pending_decision", [&mapPath]() { return testNetworkReconnectPendingDecision( mapPath ); } },
         { "state.network.reconnect_interactive_battle", [&mapPath]() { return testNetworkReconnectInteractiveBattle( mapPath ); } },
         { "state.network.disconnect_save", [&mapPath]() { return testNetworkDisconnectSave( mapPath ); } },
+        { "state.network.host_loss_recovery", [&mapPath]() { return testNetworkHostLossRecovery( mapPath ); } },
         { "state.network.connection_fields_persistence", [&mapPath]() { return testNetworkConnectionFieldsPersistence( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
