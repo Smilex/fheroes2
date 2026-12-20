@@ -2003,3 +2003,38 @@ no source edits before Step 0 map; no commits on master.
     beyond the standard library).
   - STUN binding and TURN allocation/permission/relay exchange verified
     against the bundled server script.
+
+## Lobby connection diagnostics and failure reporting
+
+- Added transport connection diagnostics:
+  - `Transport` can report direct vs relayed peer paths, remote address,
+    and auxiliary service state (rendezvous signaling connection).
+  - GNS transport maps `k_nSteamNetworkConnectionInfoFlags_Relayed` to
+    `Relayed`, direct UDP connections to `Direct`, and exposes rendezvous
+    signaling connection/error state.
+  - Transport `ConnectionFailed` events carry human-readable reasons for
+    connection timeouts, NAT traversal failures, refused/unreachable relay
+    servers, and dropped connections.
+  - Session and lobby layers propagate connection failure state and route
+    diagnostics to the UI.
+  - Deferred connection cleanup in GNS keeps receive queues drainable before
+    closing failed connections, and graceful shutdown keeps running callbacks
+    briefly so reliable close notifications are sent reliably.
+- Updated lobby UI:
+  - Host and client lobbies show server/room or direct host details.
+  - Host lobby adds a per-player connection column (`Local`, `Direct`,
+    `Relayed`).
+  - Client lobby status shows direct/relayed connection state and clear
+    rendezvous-server errors.
+  - Failed joins show a `Connection Failed` dialog with the failure reason
+    instead of remaining stuck on `Connecting to host...`.
+- Added headless tests:
+  - `state.network.connection_diagnostics`: exercises connection failure
+    propagation, failure reason, service status, and cleanup.
+  - Extended loopback, lobby, and GNS smoke tests to verify direct route
+    diagnostics and lobby slot/player route reporting.
+- Verification:
+  - default Make build: 92 passed, 0 failed.
+  - GNS ICE-enabled CMake build: 95 passed, 0 failed.
+  - repeated network-filter runs confirmed shutdown notification delivery
+    stability after the deferred close/linger fix.

@@ -37,6 +37,7 @@ namespace Network
         std::string name;
         uint32_t slot{ 0 };
         PlayerColor color{ PlayerColor::NONE };
+        ConnectionPath connectionPath{ ConnectionPath::Unknown };
         bool spectator{ false };
         bool local{ false };
     };
@@ -54,6 +55,7 @@ namespace Network
         int32_t playerSlot{ -1 };
         std::string playerName;
         uint32_t team{ 1 };
+        ConnectionPath connectionPath{ ConnectionPath::Unknown };
     };
 
     // Host-side pre-game lobby: owns the transport and host-authoritative game
@@ -87,6 +89,7 @@ namespace Network
         bool allPlayersJoined() const;
         bool allClientsReady() const;
         bool isStarted() const;
+        TransportServiceStatus serviceStatus() const;
 
         // Applies a newly loaded map/save while preserving the transport and
         // connected clients. Existing clients keep their slot numbers and are
@@ -145,7 +148,11 @@ namespace Network
         bool isJoined() const;
         bool isRejected() const;
         bool isHostShutdown() const;
+        bool isConnectionFailed() const;
         const std::string & rejectionReason() const;
+        const std::string & connectionFailureReason() const;
+        ConnectionDiagnostics connectionDiagnostics() const;
+        TransportServiceStatus serviceStatus() const;
         bool isSpectator() const;
         bool isWorldSynced() const;
         bool hasLobbyState() const;

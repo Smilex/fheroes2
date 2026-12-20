@@ -53,6 +53,10 @@ Interactive mode asks whether to use a rendezvous server. Answer YES, enter the 
 `relay.example.com` or `relay.example.com:24568`) and share the room code with the other players. The default room
 code is `24567`; use a different room for each simultaneous game on the same server.
 
+The lobby displays the connected server and room, and shows whether a player's connection is **Direct** (ICE UDP
+hole punching) or **Relayed** (TURN). If the rendezvous server cannot be reached or a connection times out, the lobby
+shows the failure reason instead of waiting indefinitely.
+
 Command-line examples:
 
 ```shell

@@ -242,7 +242,11 @@ namespace Network
         bool isJoined() const;
         bool isRejected() const;
         bool isHostShutdown() const;
+        bool isConnectionFailed() const;
         const std::string & rejectionReason() const;
+        const std::string & connectionFailureReason() const;
+        ConnectionDiagnostics connectionDiagnostics() const;
+        TransportServiceStatus serviceStatus() const;
         bool isSpectator() const;
         const std::string & mapId() const;
         bool hasLobbyState() const;
@@ -306,6 +310,8 @@ namespace Network
         bool _spectator{ false };
         bool _joined{ false };
         bool _hostShutdown{ false };
+        bool _connectionFailed{ false };
+        std::string _connectionFailureReason;
         bool _playerSleeping{ false };
         bool _cameraMovedAfterSleep{ false };
         bool _worldSynced{ false };

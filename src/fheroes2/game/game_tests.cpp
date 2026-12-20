@@ -2761,6 +2761,105 @@ namespace
         return allyPlaybackObserved;
     }
 
+    class FailingConnectionTransport final : public Network::Transport
+    {
+    public:
+        bool listen( const Network::Endpoint & /* endpoint */ ) override
+        {
+            return true;
+        }
+
+        bool connect( const Network::Endpoint & /* endpoint */ ) override
+        {
+            _connected = true;
+            return true;
+        }
+
+        void shutdown() override
+        {
+            _connected = false;
+            _events.clear();
+        }
+
+        void poll() override
+        {
+            if ( !_connected ) {
+                return;
+            }
+            _connected = false;
+            Network::Event event;
+            event.type = Network::Event::Type::ConnectionFailed;
+            event.peer = 1;
+            event.reason = 123;
+            event.text = "Connection timed out.";
+            _events.push_back( std::move( event ) );
+        }
+
+        bool send( const Network::PeerId /* peer */, const Network::Channel /* channel */, const Network::SendMode /* mode */,
+                   const std::vector<uint8_t> & /* payload */ ) override
+        {
+            return true;
+        }
+
+        bool broadcast( const Network::Channel /* channel */, const Network::SendMode /* mode */, const std::vector<uint8_t> & /* payload */,
+                        const Network::PeerId /* exceptPeer */ = Network::INVALID_PEER_ID ) override
+        {
+            return true;
+        }
+
+        void disconnect( const Network::PeerId /* peer */ ) override {}
+
+        std::vector<Network::Event> takeEvents() override
+        {
+            std::vector<Network::Event> events;
+            events.swap( _events );
+            return events;
+        }
+
+        std::vector<Network::PeerId> peers() const override
+        {
+            return {};
+        }
+
+        Network::TransportServiceStatus serviceStatus() const override
+        {
+            Network::TransportServiceStatus status;
+            status.state = Network::TransportServiceState::Failed;
+            status.message = "Rendezvous server unavailable.";
+            return status;
+        }
+
+    private:
+        bool _connected{ false };
+        std::vector<Network::Event> _events;
+    };
+
+    bool testNetworkConnectionDiagnostics( const std::string & mapPath )
+    {
+        (void)mapPath;
+
+        auto transport = std::make_unique<FailingConnectionTransport>();
+        Network::ClientLobby client( std::move( transport ), std::string(), "Alice", std::vector<PlayerColor>() );
+        const Network::Endpoint endpoint{ "relay.example.com", 24568 };
+        if ( !client.connect( endpoint ) || !client.connectionFailureReason().empty() || client.isConnectionFailed() ) {
+            return false;
+        }
+
+        const Network::TransportServiceStatus initialStatus = client.serviceStatus();
+        if ( initialStatus.state != Network::TransportServiceState::Failed || initialStatus.message != "Rendezvous server unavailable." ) {
+            return false;
+        }
+
+        client.process();
+        if ( !client.isConnectionFailed() || client.connectionFailureReason() != "Connection timed out." || client.isJoined()
+             || client.connectionDiagnostics().path != Network::ConnectionPath::Unknown ) {
+            return false;
+        }
+
+        client.shutdown();
+        return !client.isConnectionFailed() && client.connectionFailureReason().empty();
+    }
+
     bool testNetworkConnectionFieldsPersistence( const std::string & mapPath )
     {
         (void)mapPath;
@@ -2851,6 +2950,14 @@ namespace
 
         if ( host->peers() != std::vector<Network::PeerId>{ 1, 2 } || client->peers() != std::vector<Network::PeerId>{ 1 }
              || otherClient->peers() != std::vector<Network::PeerId>{ 1 } ) {
+            return false;
+        }
+
+        const Network::ConnectionDiagnostics hostDiagnostics = host->connectionDiagnostics( 1 );
+        const Network::ConnectionDiagnostics clientDiagnostics = client->connectionDiagnostics( 1 );
+        if ( hostDiagnostics.path != Network::ConnectionPath::Direct || hostDiagnostics.remoteAddress != "Loopback"
+             || clientDiagnostics.path != Network::ConnectionPath::Direct || clientDiagnostics.remoteAddress != "Loopback"
+             || host->connectionDiagnostics( 999 ).path != Network::ConnectionPath::Unknown ) {
             return false;
         }
 
@@ -3573,6 +3680,12 @@ return false;
 
         const Network::PeerId hostSidePeer = host->peers().front();
         const Network::PeerId clientSidePeer = client->peers().front();
+        if ( host->connectionDiagnostics( hostSidePeer ).path != Network::ConnectionPath::Direct
+             || client->connectionDiagnostics( clientSidePeer ).path != Network::ConnectionPath::Direct ) {
+            host->shutdown();
+            client->shutdown();
+            return false;
+        }
 
         if ( !host->send( hostSidePeer, Network::Channel::Orders, Network::SendMode::ReliableOrdered, { 1, 2, 3 } )
              || !client->send( clientSidePeer, Network::Channel::Battle, Network::SendMode::Unreliable, { 4, 5 } ) ) {
@@ -5410,10 +5523,11 @@ return false;
         }
 
         if ( host.mapId() != "test-map" || host.playerName() != "HostPlayer" || !host.allPlayersJoined() || host.isStarted() || !client.isJoined()
-             || !badClient.isRejected() || badClient.rejectionReason() != "map mismatch" || client.playerSlot() != 1
-             || client.mapId() != "test-map" || client.localColor() != humanColors[1] || !client.hasLobbyState()
-             || !spectator.isSpectator() || spectator.playerSlot() != 0 || spectator.mapId() != "test-map"
-             || spectator.localColor() != PlayerColor::NONE || !spectator.hasLobbyState() ) {
+             || !badClient.isRejected() || badClient.rejectionReason() != "map mismatch" || client.playerSlot() != 1 || client.mapId() != "test-map"
+             || client.localColor() != humanColors[1] || !client.hasLobbyState() || !spectator.isSpectator() || spectator.playerSlot() != 0
+             || spectator.mapId() != "test-map" || spectator.localColor() != PlayerColor::NONE || !spectator.hasLobbyState()
+             || client.connectionDiagnostics().path != Network::ConnectionPath::Direct || client.serviceStatus().state != Network::TransportServiceState::Unavailable
+             || host.serviceStatus().state != Network::TransportServiceState::Unavailable ) {
             return false;
         }
         if ( client.lobbyState().hostName != "HostPlayer" || client.lobbyState().slots.empty() ) {
@@ -5432,14 +5546,25 @@ return false;
             if ( player.name == "HostPlayer" && player.slot == 0 && player.color == humanColors[0] && player.local && !player.spectator ) {
                 sawHost = true;
             }
-            else if ( player.name == "Alice" && player.slot == 1 && player.color == humanColors[1] && !player.local && !player.spectator ) {
+            else if ( player.name == "Alice" && player.slot == 1 && player.color == humanColors[1] && !player.local && !player.spectator
+                      && player.connectionPath == Network::ConnectionPath::Direct ) {
                 sawClient = true;
             }
-            else if ( player.name == "Watcher" && player.slot == 0 && player.color == PlayerColor::NONE && !player.local && player.spectator ) {
+            else if ( player.name == "Watcher" && player.slot == 0 && player.color == PlayerColor::NONE && !player.local && player.spectator
+                      && player.connectionPath == Network::ConnectionPath::Direct ) {
                 sawSpectator = true;
             }
         }
         if ( !sawHost || !sawClient || !sawSpectator ) {
+            return false;
+        }
+        bool sawDirectSlot = false;
+        for ( const Network::LobbySlot & slot : host.slots() ) {
+            if ( slot.occupied && !slot.local && slot.connectionPath == Network::ConnectionPath::Direct ) {
+                sawDirectSlot = true;
+            }
+        }
+        if ( !sawDirectSlot ) {
             return false;
         }
 
@@ -8817,6 +8942,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.battle.command_orders", [&mapPath]() { return testBattleCommandOrders( mapPath ); } },
         { "state.battle.interactive_batches", [&mapPath]() { return testBattleInteractiveBatches( mapPath ); } },
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
+        { "state.network.connection_diagnostics", [&mapPath]() { return testNetworkConnectionDiagnostics( mapPath ); } },
         { "state.network.connection_fields_persistence", [&mapPath]() { return testNetworkConnectionFieldsPersistence( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },

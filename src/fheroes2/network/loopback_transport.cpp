@@ -102,8 +102,8 @@ namespace Network
             host->_peers.emplace( connectionPtr->firstPeerId, connectionPtr->id );
             _peers.emplace( connectionPtr->secondPeerId, connectionPtr->id );
 
-            host->_events.push_back( Event{ Event::Type::Connected, connectionPtr->firstPeerId, Message{}, 0 } );
-            _events.push_back( Event{ Event::Type::Connected, connectionPtr->secondPeerId, Message{}, 0 } );
+            host->_events.push_back( Event{ Event::Type::Connected, connectionPtr->firstPeerId, Message{}, 0, {} } );
+            _events.push_back( Event{ Event::Type::Connected, connectionPtr->secondPeerId, Message{}, 0, {} } );
             return true;
         }
 
@@ -204,7 +204,7 @@ namespace Network
 
             if ( other != nullptr ) {
                 other->_peers.erase( otherPeerId );
-                other->_events.push_back( Event{ Event::Type::Disconnected, otherPeerId, Message{}, 0 } );
+                other->_events.push_back( Event{ Event::Type::Disconnected, otherPeerId, Message{}, 0, {} } );
             }
 
             _peers.erase( ownPeerId );
@@ -226,6 +226,16 @@ namespace Network
                 result.push_back( entry.first );
             }
             return result;
+        }
+
+        ConnectionDiagnostics connectionDiagnostics( const PeerId peer ) const override
+        {
+            ConnectionDiagnostics diagnostics;
+            if ( _peers.find( peer ) != _peers.end() ) {
+                diagnostics.path = ConnectionPath::Direct;
+                diagnostics.remoteAddress = "Loopback";
+            }
+            return diagnostics;
         }
 
     private:
@@ -266,7 +276,7 @@ namespace Network
 
                 if ( other != nullptr && other != this ) {
                     other->_peers.erase( otherPeerId );
-                    other->_events.push_back( Event{ Event::Type::Disconnected, otherPeerId, Message{}, 0 } );
+                    other->_events.push_back( Event{ Event::Type::Disconnected, otherPeerId, Message{}, 0, {} } );
                 }
 
                 _peers.erase( ownPeerId );

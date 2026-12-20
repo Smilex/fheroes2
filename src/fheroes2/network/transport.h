@@ -74,12 +74,40 @@ namespace Network
         std::vector<uint8_t> payload;
     };
 
+    enum class ConnectionPath : uint8_t
+    {
+        Unknown,
+        Direct,
+        Relayed
+    };
+
+    struct ConnectionDiagnostics
+    {
+        ConnectionPath path{ ConnectionPath::Unknown };
+        std::string remoteAddress;
+    };
+
+    enum class TransportServiceState : uint8_t
+    {
+        Unavailable,
+        Connecting,
+        Connected,
+        Failed
+    };
+
+    struct TransportServiceStatus
+    {
+        TransportServiceState state{ TransportServiceState::Unavailable };
+        std::string message;
+    };
+
     struct Event
     {
         enum class Type : uint8_t
         {
             Connected,
             Disconnected,
+            ConnectionFailed,
             MessageReceived
         };
 
@@ -87,6 +115,7 @@ namespace Network
         PeerId peer{ INVALID_PEER_ID };
         Message message;
         int reason{ 0 };
+        std::string text;
     };
 
     // Transport abstraction intentionally provides message delivery only. Game
@@ -109,5 +138,19 @@ namespace Network
         virtual void disconnect( PeerId peer ) = 0;
         virtual std::vector<Event> takeEvents() = 0;
         virtual std::vector<PeerId> peers() const = 0;
+
+        // Optional diagnostics used by lobby UI. Transports that do not
+        // distinguish direct and relayed paths can keep the defaults.
+        virtual ConnectionDiagnostics connectionDiagnostics( const PeerId /* peer */ ) const
+        {
+            return {};
+        }
+
+        // Reports the state of an auxiliary service (for example the
+        // GameNetworkingSockets rendezvous signaling connection).
+        virtual TransportServiceStatus serviceStatus() const
+        {
+            return {};
+        }
     };
 }

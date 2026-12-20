@@ -697,6 +697,8 @@ namespace Network
             }
             break;
         }
+        case SessionEventType::ConnectionFailed:
+            break;
         case SessionEventType::MessageReceived: {
             if ( event.message.type == MessageType::LobbyReady ) {
                 const auto infoIter = _joinedPlayerInfo.find( event.peer );
@@ -1364,6 +1366,8 @@ namespace Network
 
     bool ClientGameSession::connect( const Endpoint & endpoint )
     {
+        _connectionFailed = false;
+        _connectionFailureReason.clear();
         return _session.connect( endpoint );
     }
 
@@ -1372,6 +1376,8 @@ namespace Network
         _session.shutdown();
         _joined = false;
         _hostShutdown = false;
+        _connectionFailed = false;
+        _connectionFailureReason.clear();
         _playerSleeping = false;
         _cameraMovedAfterSleep = false;
         _worldSynced = false;
@@ -1404,9 +1410,29 @@ namespace Network
         return _hostShutdown;
     }
 
+    bool ClientGameSession::isConnectionFailed() const
+    {
+        return _connectionFailed;
+    }
+
     const std::string & ClientGameSession::rejectionReason() const
     {
         return _session.rejectionReason();
+    }
+
+    const std::string & ClientGameSession::connectionFailureReason() const
+    {
+        return _connectionFailureReason;
+    }
+
+    ConnectionDiagnostics ClientGameSession::connectionDiagnostics() const
+    {
+        return _session.hostConnectionDiagnostics();
+    }
+
+    TransportServiceStatus ClientGameSession::serviceStatus() const
+    {
+        return _session.serviceStatus();
     }
 
     bool ClientGameSession::isSpectator() const
@@ -1917,6 +1943,8 @@ namespace Network
             _playerSlot = event.playerSlot;
             _spectator = event.spectator;
             _hostShutdown = false;
+            _connectionFailed = false;
+            _connectionFailureReason.clear();
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
             _lastAppliedWorldState.clear();
@@ -1951,10 +1979,35 @@ namespace Network
             _interactiveBattleEvents.clear();
             _interactiveBattleIncoming = false;
             _interactiveBattleId = 0;
+            if ( !_hostShutdown ) {
+                _connectionFailed = true;
+                _connectionFailureReason = event.text.empty() ? "Connection to host lost." : event.text;
+            }
+            break;
+        case SessionEventType::ConnectionFailed:
+            _joined = false;
+            _hostShutdown = false;
+            _connectionFailed = true;
+            _connectionFailureReason = event.text.empty() ? "Connection failed." : event.text;
+            _playerSleeping = false;
+            _cameraMovedAfterSleep = false;
+            _lastAppliedWorldState.clear();
+            _worldSynced = false;
+            _gameStarted = false;
+            _localReady = false;
+            _allyBattleStream.reset();
+            _interactiveBattleSession.reset();
+            _pendingInteractiveBattles.clear();
+            _pendingInteractiveBattleTurns.clear();
+            _interactiveBattleEvents.clear();
+            _interactiveBattleIncoming = false;
+            _interactiveBattleId = 0;
             break;
         case SessionEventType::HostShutdown:
             _joined = false;
             _hostShutdown = true;
+            _connectionFailed = false;
+            _connectionFailureReason.clear();
             _playerSleeping = false;
             _cameraMovedAfterSleep = false;
             _lastAppliedWorldState.clear();

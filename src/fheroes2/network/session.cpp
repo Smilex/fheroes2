@@ -269,6 +269,16 @@ namespace Network
                 sessionEvent.type = SessionEventType::Disconnected;
                 sessionEvent.peer = event.peer;
                 sessionEvent.reason = event.reason;
+                sessionEvent.text = event.text;
+                _events.push_back( std::move( sessionEvent ) );
+                break;
+            }
+            case Event::Type::ConnectionFailed: {
+                SessionEvent sessionEvent;
+                sessionEvent.type = SessionEventType::ConnectionFailed;
+                sessionEvent.peer = event.peer;
+                sessionEvent.reason = event.reason;
+                sessionEvent.text = event.text;
                 _events.push_back( std::move( sessionEvent ) );
                 break;
             }
@@ -369,6 +379,19 @@ namespace Network
         return _playerSlot;
     }
 
+    ConnectionDiagnostics ClientSession::hostConnectionDiagnostics() const
+    {
+        if ( _hostPeer == INVALID_PEER_ID ) {
+            return {};
+        }
+        return _transport.connectionDiagnostics( _hostPeer );
+    }
+
+    TransportServiceStatus ClientSession::serviceStatus() const
+    {
+        return _transport.serviceStatus();
+    }
+
     std::vector<SessionEvent> ClientSession::takeEvents()
     {
         std::vector<SessionEvent> events;
@@ -435,7 +458,23 @@ namespace Network
                 disconnectedEvent.type = SessionEventType::Disconnected;
                 disconnectedEvent.peer = peer;
                 disconnectedEvent.reason = event.reason;
+                disconnectedEvent.text = event.text;
                 _events.push_back( std::move( disconnectedEvent ) );
+                break;
+            }
+            case Event::Type::ConnectionFailed: {
+                if ( _hostPeer == event.peer || _hostPeer == INVALID_PEER_ID ) {
+                    _hostPeer = INVALID_PEER_ID;
+                }
+                _connecting = false;
+                _joined = false;
+
+                SessionEvent failedEvent;
+                failedEvent.type = SessionEventType::ConnectionFailed;
+                failedEvent.peer = event.peer;
+                failedEvent.reason = event.reason;
+                failedEvent.text = event.text;
+                _events.push_back( std::move( failedEvent ) );
                 break;
             }
             case Event::Type::MessageReceived: {

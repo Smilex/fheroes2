@@ -261,6 +261,25 @@ namespace
         return result;
     }
 
+    std::string formatNetworkAddress( const std::string & address, const uint16_t port )
+    {
+        const std::string host = ( address.find( ':' ) != std::string::npos && ( address.empty() || address.front() != '[' ) ) ? "[" + address + "]" : address;
+        return host + ":" + std::to_string( port );
+    }
+
+    const char * connectionPathLabel( const Network::ConnectionPath path )
+    {
+        switch ( path ) {
+        case Network::ConnectionPath::Direct:
+            return _( "Direct" );
+        case Network::ConnectionPath::Relayed:
+            return _( "Relayed" );
+        case Network::ConnectionPath::Unknown:
+        default:
+            return _( "Unknown" );
+        }
+    }
+
     bool askText( const char * prompt, std::string & value, const size_t limit )
     {
         return Dialog::inputString( fheroes2::Text{}, fheroes2::Text{ prompt, fheroes2::FontType::normalWhite() }, value, limit, false, {} );
@@ -329,6 +348,7 @@ namespace
 
             const std::vector<Network::LobbySlot> slots = lobby.slots();
             const std::vector<Network::LobbyPlayer> players = lobby.players();
+            const Network::TransportServiceStatus serviceStatus = lobby.serviceStatus();
             const bool mapSelected = !lobby.mapId().empty();
             const bool ready = mapSelected && lobby.allPlayersJoined() && lobby.allClientsReady();
             if ( ready != buttonStart.isEnabled() ) {
@@ -344,6 +364,8 @@ namespace
             std::string signature;
             signature += ready ? '1' : '0';
             signature += lobby.mapId();
+            signature += std::to_string( static_cast<int>( serviceStatus.state ) );
+            signature += serviceStatus.message;
             for ( const Network::LobbySlot & slot : slots ) {
                 signature += std::to_string( static_cast<int>( slot.color ) );
                 signature += slot.human ? 'H' : 'A';
@@ -352,12 +374,14 @@ namespace
                 signature += std::to_string( slot.playerSlot );
                 signature += slot.playerName;
                 signature += std::to_string( slot.team );
+                signature += std::to_string( static_cast<int>( slot.connectionPath ) );
                 signature += ';';
             }
             for ( const Network::LobbyPlayer & player : players ) {
                 signature += player.name;
                 signature += std::to_string( player.slot );
                 signature += std::to_string( static_cast<int>( player.color ) );
+                signature += std::to_string( static_cast<int>( player.connectionPath ) );
                 signature += player.spectator ? 'S' : ( player.local ? 'L' : 'P' );
                 signature += ';';
             }
@@ -396,9 +420,8 @@ namespace
                 loadGameText.draw( loadGameRect.x, loadGameRect.y + 2, loadGameRect.width, display );
 
                 if ( !endpoint.room.empty() ) {
-                    const std::string serverAddress
-                        = ( endpoint.address.find( ':' ) != std::string::npos ? "[" + endpoint.address + "]" : endpoint.address ) + ":" + std::to_string( endpoint.port );
-                    fheroes2::Text serverText( std::string( _( "Server: " ) ) + serverAddress, fheroes2::FontType::normalWhite() );
+                    fheroes2::Text serverText( std::string( _( "Server: " ) ) + formatNetworkAddress( endpoint.address, endpoint.port ),
+                                               fheroes2::FontType::normalWhite() );
                     serverText.fitToOneRow( roi.width - 32 );
                     serverText.draw( roi.x + 16, roi.y + 48, roi.width - 32, display );
 
@@ -430,6 +453,11 @@ namespace
                         }
                         else {
                             role = _( "Waiting for map" );
+                        }
+                        if ( !player.local ) {
+                            role += " [";
+                            role += connectionPathLabel( player.connectionPath );
+                            role += "]";
                         }
 
                         fheroes2::Text line( player.name + " - " + role, fheroes2::FontType::smallWhite() );
@@ -476,6 +504,14 @@ namespace
                         teamText.draw( teamRect.x, teamRect.y + 2, teamRect.width, display );
                         teamRects.push_back( teamRect );
 
+                        if ( slot.local || slot.occupied ) {
+                            const fheroes2::Rect connectionRect{ roi.x + 422, y - 3, 122, 18 };
+                            fheroes2::DrawRect( display, connectionRect, slot.local ? 120 : 214 );
+                            const fheroes2::Text connectionText( slot.local ? _( "Local" ) : connectionPathLabel( slot.connectionPath ),
+                                                                 fheroes2::FontType::smallWhite() );
+                            connectionText.draw( connectionRect.x + 4, connectionRect.y + 2, connectionRect.width - 8, display );
+                        }
+
                         y += 22;
                     }
                 }
@@ -486,13 +522,29 @@ namespace
                 hint.fitToOneRow( roi.width - 32 );
                 hint.draw( roi.x + 16, roi.y + 236, roi.width - 32, display );
 
-                const char * statusString = mapSelected
-                                                ? ( !lobby.allPlayersJoined()
-                                                        ? _( "Waiting for players to join..." )
-                                                        : ( ready ? _( "All players ready. Press OK to start the game." )
-                                                                  : _( "Waiting for players to be ready..." ) ) )
-                                                : _( "Select a map or load a saved game." );
-                const fheroes2::Text status( statusString, fheroes2::FontType::normalWhite() );
+                std::string statusString;
+                if ( !endpoint.room.empty() && serviceStatus.state == Network::TransportServiceState::Failed && !serviceStatus.message.empty() ) {
+                    statusString = std::string( _( "Rendezvous server error: " ) ) + serviceStatus.message;
+                }
+                else if ( !endpoint.room.empty() && serviceStatus.state == Network::TransportServiceState::Connecting ) {
+                    statusString = _( "Connecting to rendezvous server..." );
+                }
+                else if ( mapSelected ) {
+                    if ( !lobby.allPlayersJoined() ) {
+                        statusString = _( "Waiting for players to join..." );
+                    }
+                    else if ( ready ) {
+                        statusString = _( "All players ready. Press OK to start the game." );
+                    }
+                    else {
+                        statusString = _( "Waiting for players to be ready..." );
+                    }
+                }
+                else {
+                    statusString = _( "Select a map or load a saved game." );
+                }
+                fheroes2::Text status( statusString, fheroes2::FontType::normalWhite() );
+                status.fitToOneRow( roi.width - 32 );
                 status.draw( roi.x + 16, roi.y + 258, roi.width - 32, display );
 
                 if ( !feedback.empty() ) {
@@ -657,7 +709,7 @@ namespace
         return fheroes2::GameMode::QUIT_GAME;
     }
 
-    fheroes2::GameMode runClientLobbyUi( Network::ClientLobby & lobby, const bool autoStart )
+    fheroes2::GameMode runClientLobbyUi( Network::ClientLobby & lobby, const Network::Endpoint & endpoint, const bool autoStart )
     {
         fheroes2::Display & display = fheroes2::Display::instance();
         fheroes2::StandardWindow background( 560, 420, true, display );
@@ -688,6 +740,15 @@ namespace
                 return fheroes2::GameMode::MAIN_MENU;
             }
 
+            if ( lobby.isConnectionFailed() ) {
+                const std::string reason = lobby.connectionFailureReason();
+                lobby.shutdown();
+                if ( !Game::isHeadlessMode() ) {
+                    fheroes2::showStandardTextMessage( _( "Connection Failed" ), reason.empty() ? _( "Connection failed." ) : reason, Dialog::OK );
+                }
+                return fheroes2::GameMode::MAIN_MENU;
+            }
+
             if ( autoStart && lobby.canSignalReady() && !lobby.isLocalReady() ) {
                 if ( lobby.setLocalReady( true ) ) {
                     redraw = true;
@@ -698,6 +759,9 @@ namespace
                 return fheroes2::GameMode::START_GAME;
             }
 
+            const Network::TransportServiceStatus serviceStatus = lobby.serviceStatus();
+            const Network::ConnectionDiagnostics connectionDiagnostics = lobby.connectionDiagnostics();
+
             std::string signature;
             signature += lobby.isJoined() ? 'J' : 'N';
             signature += lobby.isWorldSynced() ? 'S' : 'W';
@@ -706,6 +770,10 @@ namespace
             signature += lobby.isGameStarted() ? 'G' : 'W';
             signature += std::to_string( static_cast<int>( lobby.localColor() ) );
             signature += lobby.mapId();
+            signature += std::to_string( static_cast<int>( serviceStatus.state ) );
+            signature += serviceStatus.message;
+            signature += std::to_string( static_cast<int>( connectionDiagnostics.path ) );
+            signature += connectionDiagnostics.remoteAddress;
             if ( lobby.hasLobbyState() ) {
                 signature += lobby.lobbyState().hostName;
                 signature += lobby.lobbyState().mapId;
@@ -730,20 +798,27 @@ namespace
 
                 const fheroes2::Text title( lobby.isSpectator() ? _( "Joining as Spectator" ) : _( "Joining Network Game" ),
                                              fheroes2::FontType::normalYellow() );
-                title.draw( roi.x + 16, roi.y + 12, roi.width - 32, display );
+                title.draw( roi.x + 16, roi.y + 10, roi.width - 32, display );
 
                 const std::string mapId = lobby.mapId();
                 const std::string mapLine = mapId.empty() ? _( "Map: waiting for host..." ) : std::string( _( "Map: " ) ) + mapId;
                 const fheroes2::Text mapText( mapLine, fheroes2::FontType::normalWhite() );
-                mapText.draw( roi.x + 16, roi.y + 34, roi.width - 32, display );
+                mapText.draw( roi.x + 16, roi.y + 28, roi.width - 32, display );
 
                 const fheroes2::Text nameText( std::string( _( "Player: " ) ) + lobby.playerName(), fheroes2::FontType::normalWhite() );
-                nameText.draw( roi.x + 16, roi.y + 54, roi.width - 32, display );
+                nameText.draw( roi.x + 16, roi.y + 46, roi.width - 32, display );
+
+                const std::string connectionLine = endpoint.room.empty() ? std::string( _( "Host: " ) ) + formatNetworkAddress( endpoint.address, endpoint.port )
+                                                                         : std::string( _( "Server: " ) ) + formatNetworkAddress( endpoint.address, endpoint.port ) + "  "
+                                                                               + _( "Room: " ) + endpoint.room;
+                fheroes2::Text connectionText( connectionLine, fheroes2::FontType::normalWhite() );
+                connectionText.fitToOneRow( roi.width - 32 );
+                connectionText.draw( roi.x + 16, roi.y + 64, roi.width - 32, display );
 
                 const fheroes2::Text rosterTitle( _( "Players:" ), fheroes2::FontType::normalYellow() );
-                rosterTitle.draw( roi.x + 16, roi.y + 80, roi.width - 32, display );
+                rosterTitle.draw( roi.x + 16, roi.y + 84, roi.width - 32, display );
 
-                int32_t y = roi.y + 102;
+                int32_t y = roi.y + 104;
                 if ( lobby.hasLobbyState() ) {
                     if ( lobby.lobbyState().slots.empty() ) {
                         const fheroes2::Text waiting( _( "Waiting for host to select a map..." ), fheroes2::FontType::smallWhite() );
@@ -795,24 +870,46 @@ namespace
 
                 std::string statusText;
                 if ( !lobby.isJoined() ) {
-                    statusText = _( "Connecting to host..." );
-                }
-                else if ( lobby.isSpectator() ) {
-                    statusText = _( "Waiting for host to start..." );
-                }
-                else if ( lobby.mapId().empty() ) {
-                    statusText = _( "Waiting for host to select a map..." );
-                }
-                else if ( lobby.localColor() != PlayerColor::NONE ) {
-                    statusText = std::string( _( "Assigned color: " ) ) + Color::String( lobby.localColor() ) + ". "
-                                 + ( lobby.isLocalReady() ? std::string( _( "Ready. Waiting for host to start..." ) )
-                                                          : std::string( _( "Press READY when prepared." ) ) );
+                    if ( !endpoint.room.empty() && serviceStatus.state == Network::TransportServiceState::Failed && !serviceStatus.message.empty() ) {
+                        statusText = std::string( _( "Rendezvous server error: " ) ) + serviceStatus.message;
+                    }
+                    else if ( !endpoint.room.empty() && serviceStatus.state == Network::TransportServiceState::Connecting ) {
+                        statusText = _( "Connecting to rendezvous server..." );
+                    }
+                    else {
+                        statusText = endpoint.room.empty() ? _( "Connecting to host..." ) : _( "Connecting through rendezvous server..." );
+                    }
                 }
                 else {
-                    statusText = _( "Waiting for host..." );
+                    if ( lobby.isSpectator() ) {
+                        statusText = _( "Waiting for host to start..." );
+                    }
+                    else if ( lobby.mapId().empty() ) {
+                        statusText = _( "Waiting for host to select a map..." );
+                    }
+                    else if ( lobby.localColor() != PlayerColor::NONE ) {
+                        statusText
+                            = std::string( _( "Assigned color: " ) ) + Color::String( lobby.localColor() ) + ". "
+                              + ( lobby.isLocalReady() ? std::string( _( "Ready. Waiting for host to start..." ) ) : std::string( _( "Press READY when prepared." ) ) );
+                    }
+                    else {
+                        statusText = _( "Waiting for host..." );
+                    }
+                    if ( connectionDiagnostics.path == Network::ConnectionPath::Relayed ) {
+                        statusText = std::string( _( "Relayed connection. " ) ) + statusText;
+                    }
+                    else if ( connectionDiagnostics.path == Network::ConnectionPath::Direct ) {
+                        std::string directPrefix = std::string( _( "Direct connection" ) );
+                        if ( !connectionDiagnostics.remoteAddress.empty() ) {
+                            directPrefix += " (" + connectionDiagnostics.remoteAddress + ")";
+                        }
+                        directPrefix += ". ";
+                        statusText = directPrefix + statusText;
+                    }
                 }
 
-                const fheroes2::Text status( statusText, fheroes2::FontType::normalWhite() );
+                fheroes2::Text status( statusText, fheroes2::FontType::normalWhite() );
+                status.fitToOneRow( roi.width - 32 );
                 status.draw( roi.x + 16, roi.y + 286, roi.width - 32, display );
 
                 if ( lobby.canSignalReady() ) {
@@ -1078,7 +1175,7 @@ fheroes2::GameMode Game::NetworkMenu()
         return fheroes2::GameMode::MAIN_MENU;
     }
 
-    const fheroes2::GameMode result = runClientLobbyUi( *lobby, useCli && launch.autoStart );
+    const fheroes2::GameMode result = runClientLobbyUi( *lobby, endpoint, useCli && launch.autoStart );
     if ( result == fheroes2::GameMode::START_GAME ) {
         networkSessionHolder().clientLobby = std::move( lobby );
     }

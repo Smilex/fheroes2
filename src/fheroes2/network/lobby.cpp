@@ -132,6 +132,9 @@ namespace Network
             player.name = info.name;
             player.slot = info.slot;
             player.color = info.color;
+            if ( _transport ) {
+                player.connectionPath = _transport->connectionDiagnostics( info.peer ).path;
+            }
             player.spectator = info.spectator;
             result.push_back( std::move( player ) );
         }
@@ -175,6 +178,9 @@ namespace Network
                         slot.ready = info.ready;
                         slot.playerSlot = static_cast<int32_t>( info.slot );
                         slot.playerName = info.name;
+                        if ( _transport ) {
+                            slot.connectionPath = _transport->connectionDiagnostics( info.peer ).path;
+                        }
                         break;
                     }
                 }
@@ -240,6 +246,14 @@ namespace Network
     bool HostLobby::isStarted() const
     {
         return _started;
+    }
+
+    TransportServiceStatus HostLobby::serviceStatus() const
+    {
+        if ( _transport ) {
+            return _transport->serviceStatus();
+        }
+        return {};
     }
 
     int HostLobby::requiredHumanSlots() const
@@ -648,9 +662,29 @@ namespace Network
         return _session.isHostShutdown();
     }
 
+    bool ClientLobby::isConnectionFailed() const
+    {
+        return _session.isConnectionFailed();
+    }
+
     const std::string & ClientLobby::rejectionReason() const
     {
         return _session.rejectionReason();
+    }
+
+    const std::string & ClientLobby::connectionFailureReason() const
+    {
+        return _session.connectionFailureReason();
+    }
+
+    ConnectionDiagnostics ClientLobby::connectionDiagnostics() const
+    {
+        return _session.connectionDiagnostics();
+    }
+
+    TransportServiceStatus ClientLobby::serviceStatus() const
+    {
+        return _session.serviceStatus();
     }
 
     bool ClientLobby::isSpectator() const

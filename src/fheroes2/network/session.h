@@ -37,6 +37,7 @@ namespace Network
         Rejected,
         MessageReceived,
         Disconnected,
+        ConnectionFailed,
         HostShutdown
     };
 
@@ -126,6 +127,8 @@ namespace Network
         const std::string & mapId() const;
         PeerId hostPeer() const;
         uint32_t playerSlot() const;
+        ConnectionDiagnostics hostConnectionDiagnostics() const;
+        TransportServiceStatus serviceStatus() const;
         std::vector<SessionEvent> takeEvents();
 
     private:

@@ -374,6 +374,7 @@ namespace Network
                     std::snprintf( buffer, sizeof( buffer ), "c-%016llx", static_cast<unsigned long long>( value ) );
                     _selfId = buffer;
                 }
+                _serviceStatus.state = TransportServiceState::Connecting;
             }
 
             ~SignalingCore()
@@ -419,6 +420,12 @@ namespace Network
                 return true;
             }
 
+            TransportServiceStatus serviceStatus() const
+            {
+                std::lock_guard<std::mutex> lock( _mutex );
+                return _serviceStatus;
+            }
+
             void queueSignal( const std::string & destination, const void * data, const int size )
             {
                 if ( size < 0 || ( size > 0 && data == nullptr ) || !isValidSignalingName( destination ) ) {
@@ -458,7 +465,7 @@ namespace Network
 
                 if ( _connecting ) {
                     if ( now - _connectStart > std::chrono::seconds( 10 ) ) {
-                        closeConnection( now );
+                        closeConnection( now, "Connection to rendezvous server timed out." );
                         return signals;
                     }
                     if ( !socketWritable( _socket ) ) {
@@ -467,11 +474,13 @@ namespace Network
                     int socketError = 0;
                     SocketLength errorLength = sizeof( socketError );
                     if ( getsockopt( _socket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>( &socketError ), &errorLength ) != 0 || socketError != 0 ) {
-                        closeConnection( now );
+                        closeConnection( now, "Unable to connect to rendezvous server." );
                         return signals;
                     }
                     _connecting = false;
                     _connected = true;
+                    _serviceStatus.state = TransportServiceState::Connected;
+                    _serviceStatus.message.clear();
                     _sendBuffer += "HELLO " + _room + " " + std::string( 1, _role ) + " " + _selfId + "\n";
                 }
 
@@ -498,7 +507,7 @@ namespace Network
                         if ( sent < 0 && socketWouldBlock() ) {
                             break;
                         }
-                        closeConnection( now );
+                        closeConnection( now, "Connection to rendezvous server failed." );
                         break;
                     }
                 }
@@ -510,13 +519,13 @@ namespace Network
                         if ( received > 0 ) {
                             _recvBuffer.append( buffer, static_cast<size_t>( received ) );
                             if ( _recvBuffer.size() > maxSignalingReceiveBuffer ) {
-                                closeConnection( now );
+                                closeConnection( now, "Rendezvous server sent an invalid response." );
                                 break;
                             }
                             continue;
                         }
                         if ( received == 0 ) {
-                            closeConnection( now );
+                            closeConnection( now, "Rendezvous server closed the connection." );
                             break;
                         }
                         if ( socketInterrupted() ) {
@@ -525,7 +534,7 @@ namespace Network
                         if ( socketWouldBlock() ) {
                             break;
                         }
-                        closeConnection( now );
+                        closeConnection( now, "Connection to rendezvous server failed." );
                         break;
                     }
                 }
@@ -572,8 +581,14 @@ namespace Network
         private:
             bool startConnect( const std::chrono::steady_clock::time_point now )
             {
+                if ( _serviceStatus.state != TransportServiceState::Failed ) {
+                    _serviceStatus.state = TransportServiceState::Connecting;
+                    _serviceStatus.message.clear();
+                }
                 SocketHandle socket = ::socket( _serverAddress.ss_family, SOCK_STREAM, IPPROTO_TCP );
                 if ( socket == invalidSocketHandle ) {
+                    _serviceStatus.state = TransportServiceState::Failed;
+                    _serviceStatus.message = "Unable to create rendezvous connection.";
                     _nextReconnect = now + std::chrono::seconds( 2 );
                     return false;
                 }
@@ -583,6 +598,8 @@ namespace Network
 #endif
                 if ( !setSocketNonBlocking( socket ) ) {
                     closeSocketHandle( socket );
+                    _serviceStatus.state = TransportServiceState::Failed;
+                    _serviceStatus.message = "Unable to configure rendezvous connection.";
                     _nextReconnect = now + std::chrono::seconds( 2 );
                     return false;
                 }
@@ -595,6 +612,8 @@ namespace Network
                 if ( result == 0 ) {
                     _connecting = false;
                     _connected = true;
+                    _serviceStatus.state = TransportServiceState::Connected;
+                    _serviceStatus.message.clear();
                     _sendBuffer += "HELLO " + _room + " " + std::string( 1, _role ) + " " + _selfId + "\n";
                     return true;
                 }
@@ -606,21 +625,25 @@ namespace Network
                 closeSocketHandle( _socket );
                 _connecting = false;
                 _connected = false;
+                _serviceStatus.state = TransportServiceState::Failed;
+                _serviceStatus.message = "Unable to connect to rendezvous server.";
                 _nextReconnect = now + std::chrono::seconds( 2 );
                 return false;
             }
 
-            void closeConnection( const std::chrono::steady_clock::time_point now )
+            void closeConnection( const std::chrono::steady_clock::time_point now, const char * message )
             {
                 closeSocketHandle( _socket );
                 _connected = false;
                 _connecting = false;
                 _sendBuffer.clear();
                 _recvBuffer.clear();
+                _serviceStatus.state = TransportServiceState::Failed;
+                _serviceStatus.message = message != nullptr ? message : "Rendezvous server connection failed.";
                 _nextReconnect = now + std::chrono::seconds( 2 );
             }
 
-            std::mutex _mutex;
+            mutable std::mutex _mutex;
             std::string _room;
             char _role{ 'C' };
             std::string _selfId;
@@ -635,6 +658,7 @@ namespace Network
             std::string _sendBuffer;
             std::string _recvBuffer;
             std::vector<std::string> _pendingLines;
+            TransportServiceStatus _serviceStatus;
         };
 
         class RoomConnectionSignaling final : public ISteamNetworkingConnectionSignaling
@@ -706,6 +730,40 @@ namespace Network
             utils->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_PassList, endpoint.turnPassword.c_str() );
             utils->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All );
             return true;
+        }
+
+        std::string describeGnsConnectionFailure( const SteamNetConnectionInfo_t & info )
+        {
+            switch ( info.m_eEndReason ) {
+            case k_ESteamNetConnectionEnd_Local_OfflineMode:
+                return "Network is offline.";
+            case k_ESteamNetConnectionEnd_Local_P2P_ICE_NoPublicAddresses:
+            case k_ESteamNetConnectionEnd_Remote_P2P_ICE_NoPublicAddresses:
+                return "NAT traversal failed: public address could not be determined.";
+            case k_ESteamNetConnectionEnd_Remote_Timeout:
+            case k_ESteamNetConnectionEnd_Misc_Timeout:
+                return "Connection timed out.";
+            case k_ESteamNetConnectionEnd_Remote_BadCrypt:
+            case k_ESteamNetConnectionEnd_Remote_BadCert:
+                return "Connection encryption handshake failed.";
+            case k_ESteamNetConnectionEnd_Remote_BadProtocolVersion:
+                return "Network protocol version mismatch.";
+            case k_ESteamNetConnectionEnd_Misc_P2P_Rendezvous:
+                return "P2P rendezvous failed.";
+            case k_ESteamNetConnectionEnd_Misc_P2P_NAT_Firewall:
+                return "NAT traversal failed: firewall or router blocked the connection.";
+            case k_ESteamNetConnectionEnd_App_Generic:
+            case k_ESteamNetConnectionEnd_AppException_Generic:
+                return "Connection closed by peer.";
+            default:
+                if ( info.m_szEndDebug[0] != '\0' ) {
+                    return info.m_szEndDebug;
+                }
+                if ( info.m_eState == k_ESteamNetworkingConnectionState_ClosedByPeer ) {
+                    return "Connection closed by host.";
+                }
+                return "Connection failed.";
+            }
         }
     }
 
@@ -801,6 +859,10 @@ namespace Network
                     std::lock_guard<std::mutex> lock( state.mutex );
                     state.connections[connection] = this;
                 }
+                {
+                    std::lock_guard<std::mutex> lock( _mutex );
+                    _pendingConnections.insert( static_cast<PeerId>( connection ) );
+                }
                 return true;
             }
 
@@ -823,6 +885,10 @@ namespace Network
                 std::lock_guard<std::mutex> lock( state.mutex );
                 state.connections[connection] = this;
             }
+            {
+                std::lock_guard<std::mutex> lock( _mutex );
+                _pendingConnections.insert( static_cast<PeerId>( connection ) );
+            }
             return true;
         }
 
@@ -841,6 +907,7 @@ namespace Network
                 std::lock_guard<std::mutex> lock( _mutex );
                 connections.assign( _connectedPeers.begin(), _connectedPeers.end() );
                 _connectedPeers.clear();
+                _pendingConnections.clear();
                 _fragments.clear();
             }
 
@@ -874,7 +941,9 @@ namespace Network
             // queued reliable data has been flushed. Keep running GNS callbacks
             // and allow the final messages to be acknowledged before tearing
             // down the poll group and releasing the library.
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( 2000 );
+            const auto startTime = std::chrono::steady_clock::now();
+            const auto deadline = startTime + std::chrono::milliseconds( 2000 );
+            const auto minimumLingerDeadline = startTime + std::chrono::milliseconds( 50 );
             while ( !connections.empty() && std::chrono::steady_clock::now() < deadline ) {
                 if ( _signaling ) {
                     dispatchSignalingSignals();
@@ -890,7 +959,7 @@ namespace Network
                         break;
                     }
                 }
-                if ( !hasPendingData ) {
+                if ( !hasPendingData && std::chrono::steady_clock::now() >= minimumLingerDeadline ) {
                     break;
                 }
 
@@ -906,6 +975,8 @@ namespace Network
                 _interface->DestroyPollGroup( _pollGroup );
                 _pollGroup = k_HSteamNetPollGroup_Invalid;
             }
+
+            closePendingConnections();
 
             if ( _signaling ) {
                 _signaling->shutdown();
@@ -1030,6 +1101,8 @@ namespace Network
                     message->Release();
                 }
             }
+
+            closePendingConnections();
         }
 
         bool send( const PeerId peer, const Channel channel, const SendMode mode, const std::vector<uint8_t> & payload ) override
@@ -1127,6 +1200,7 @@ namespace Network
             {
                 std::lock_guard<std::mutex> lock( _mutex );
                 _connectedPeers.erase( peer );
+                _pendingConnections.erase( peer );
                 for ( auto iter = _fragments.begin(); iter != _fragments.end(); ) {
                     if ( iter->first.first == peer ) {
                         iter = _fragments.erase( iter );
@@ -1160,6 +1234,40 @@ namespace Network
             return std::vector<PeerId>( _connectedPeers.begin(), _connectedPeers.end() );
         }
 
+        ConnectionDiagnostics connectionDiagnostics( const PeerId peer ) const override
+        {
+            ConnectionDiagnostics diagnostics;
+            if ( _interface == nullptr || peer == INVALID_PEER_ID ) {
+                return diagnostics;
+            }
+
+            SteamNetConnectionInfo_t info{};
+            if ( !_interface->GetConnectionInfo( static_cast<HSteamNetConnection>( peer ), &info ) ) {
+                return diagnostics;
+            }
+            if ( ( info.m_nFlags & k_nSteamNetworkConnectionInfoFlags_Relayed ) != 0 ) {
+                diagnostics.path = ConnectionPath::Relayed;
+                return diagnostics;
+            }
+            if ( info.m_eState == k_ESteamNetworkingConnectionState_Connected ) {
+                diagnostics.path = ConnectionPath::Direct;
+                if ( info.m_addrRemote.m_port != 0 ) {
+                    char addressBuffer[SteamNetworkingIPAddr::k_cchMaxString] = {};
+                    info.m_addrRemote.ToString( addressBuffer, sizeof( addressBuffer ), true );
+                    diagnostics.remoteAddress = addressBuffer;
+                }
+            }
+            return diagnostics;
+        }
+
+        TransportServiceStatus serviceStatus() const override
+        {
+            if ( _signaling ) {
+                return _signaling->serviceStatus();
+            }
+            return {};
+        }
+
         void onConnectionStatusChanged( const SteamNetConnectionStatusChangedCallback_t & info )
         {
             const HSteamNetConnection connection = info.m_hConn;
@@ -1190,6 +1298,7 @@ namespace Network
                     state.connections[connection] = this;
                 }
                 std::lock_guard<std::mutex> lock( _mutex );
+                _pendingConnections.erase( peer );
                 if ( _connectedPeers.insert( peer ).second ) {
                     Event event;
                     event.type = Event::Type::Connected;
@@ -1200,10 +1309,19 @@ namespace Network
             }
             case k_ESteamNetworkingConnectionState_ClosedByPeer:
             case k_ESteamNetworkingConnectionState_ProblemDetectedLocally: {
+                std::string failureText = describeGnsConnectionFailure( info.m_info );
+                if ( _signaling ) {
+                    const TransportServiceStatus service = _signaling->serviceStatus();
+                    if ( service.state == TransportServiceState::Failed && !service.message.empty() ) {
+                        failureText = service.message;
+                    }
+                }
                 bool wasConnected = false;
+                bool wasPending = false;
                 {
                     std::lock_guard<std::mutex> lock( _mutex );
                     wasConnected = _connectedPeers.erase( peer ) > 0;
+                    wasPending = _pendingConnections.erase( peer ) > 0;
                     for ( auto iter = _fragments.begin(); iter != _fragments.end(); ) {
                         if ( iter->first.first == peer ) {
                             iter = _fragments.erase( iter );
@@ -1217,6 +1335,15 @@ namespace Network
                         event.type = Event::Type::Disconnected;
                         event.peer = peer;
                         event.reason = info.m_info.m_eEndReason;
+                        event.text = failureText;
+                        _events.push_back( std::move( event ) );
+                    }
+                    else if ( wasPending ) {
+                        Event event;
+                        event.type = Event::Type::ConnectionFailed;
+                        event.peer = peer;
+                        event.reason = info.m_info.m_eEndReason;
+                        event.text = std::move( failureText );
                         _events.push_back( std::move( event ) );
                     }
                 }
@@ -1227,7 +1354,10 @@ namespace Network
                     state.connections.erase( connection );
                 }
 
-                _interface->CloseConnection( connection, 0, nullptr, false );
+                {
+                    std::lock_guard<std::mutex> lock( _mutex );
+                    _pendingCloseConnections.insert( connection );
+                }
                 break;
             }
             default:
@@ -1236,6 +1366,23 @@ namespace Network
         }
 
     private:
+        void closePendingConnections()
+        {
+            if ( _interface == nullptr ) {
+                return;
+            }
+
+            std::vector<HSteamNetConnection> connections;
+            {
+                std::lock_guard<std::mutex> lock( _mutex );
+                connections.assign( _pendingCloseConnections.begin(), _pendingCloseConnections.end() );
+                _pendingCloseConnections.clear();
+            }
+            for ( const HSteamNetConnection connection : connections ) {
+                _interface->CloseConnection( connection, 0, nullptr, false );
+            }
+        }
+
         void dispatchSignalingSignals()
         {
             if ( !_signaling || _interface == nullptr ) {
@@ -1297,6 +1444,8 @@ namespace Network
         bool _gnsAcquired{ false };
         mutable std::mutex _mutex;
         std::set<PeerId> _connectedPeers;
+        std::set<PeerId> _pendingConnections;
+        std::set<HSteamNetConnection> _pendingCloseConnections;
         std::map<std::pair<PeerId, uint32_t>, FragmentAssembly> _fragments;
         uint32_t _nextFragmentId{ 1 };
         std::vector<Event> _events;
