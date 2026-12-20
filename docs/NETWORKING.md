@@ -142,13 +142,26 @@ player slot and color. The host keeps the disconnected player's assignment reser
 authoritative world snapshot, turn status, pending resolution dialogs, and manual-battle trace/turn state. The host
 waits for the disconnected player to return instead of treating the game as ended.
 
-Reconnect tokens are kept in memory by the running client; restarting the game process starts a new connection
-instead.
+The client stores its reconnect token and endpoint details in `fheroes2.cfg`. If the game process exits
+unexpectedly, joining again with the same rendezvous server/room (or direct host address), player name and port
+reclaims the reserved slot automatically. Stale tokens from an ended game are discarded, and a rejected expired
+token falls back to a fresh join.
+
+While the host is waiting for a disconnected player it shows `Press ESC to manage disconnected players.`. Pressing
+ESC opens a dialog with three choices:
+
+- **KEEP WAITING** — keep the slot reserved for the player to reconnect.
+- **REPLACE WITH AI** — drop all currently disconnected players, permanently revoke their reconnect tokens, and
+treat their kingdoms as computer-controlled for the rest of the game. If the host was waiting for orders, it can
+continue the turn immediately; if waiting on a resolution dialog or manual battle turn, that player's pending
+action falls back to automatic resolution.
+- **END GAME** — leave the current network game.
 
 While a player is disconnected, the host can continue saving or quick-saving the game from the network waiting
 screens whenever no resolution or battle is in progress. The host also automatically saves the game when a joined
-player disconnects during an active game; if the disconnect happens mid-resolution or mid-battle, the autosave is
-deferred until that resolution or battle finishes so the saved state is consistent.
+player disconnects during an active game and displays a short `Game auto-saved.` notice while waiting for orders; if
+the disconnect happens mid-resolution or mid-battle, the autosave is deferred until that resolution or battle
+finishes so the saved state is consistent.
 
 ## Recovering after host loss
 

@@ -114,6 +114,14 @@ namespace Network
         bool allPlayersJoined() const;
         bool allClientsReady() const;
         bool isPlayerReconnecting( PlayerColor color ) const;
+        std::vector<PlayerColor> disconnectedPlayerColors() const;
+        // Replaces a disconnected player with AI, discards their reconnect
+        // token, and stops waiting for their orders/decisions/battle turns.
+        bool replaceDisconnectedPlayerWithAI( PlayerColor color );
+        size_t replaceDisconnectedPlayersWithAI();
+        bool isPlayerReplacedByAI( PlayerColor color ) const;
+        void requestHostEndGame();
+        bool consumeHostEndGameRequest();
         bool canSaveGameState() const;
         bool consumePlayerDisconnectedFlag();
         // Allows clients with reconnect tokens from an earlier host session
@@ -176,6 +184,7 @@ namespace Network
         bool consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions );
         bool requestRemoteBattleTurn( PlayerColor color, const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions );
         std::optional<std::vector<DecisionOrder>> requestRemoteResolutionPrompt( PlayerColor color, const ResolutionPrompt & prompt );
+        void applyAIReplacedPlayerControls();
 
         std::vector<PlayerColor> _humanColors;
         std::string _playerName;
@@ -220,6 +229,8 @@ namespace Network
         bool _orderingPhase{ false };
         bool _playerDisconnectedFlag{ false };
         std::map<PlayerColor, JoinedPlayerInfo> _disconnectedPlayers;
+        std::set<PlayerColor> _aiReplacedPlayers;
+        bool _hostEndGameRequested{ false };
         Battle::Setup _activeBattleSetup;
         std::vector<Battle::TraceEntry> _activeBattleEntries;
         bool _hostUiEnabled{ false };
@@ -321,6 +332,9 @@ namespace Network
     private:
         void handleSessionEvent( const SessionEvent & event );
         bool applyWorldStatePayload( const std::vector<uint8_t> & payload );
+        void loadPersistedReconnectSession( const Endpoint & endpoint );
+        void persistReconnectSession();
+        void clearPersistedReconnectSession();
 
         ClientSession _session;
         std::vector<PlayerColor> _humanColors;

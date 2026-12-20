@@ -88,6 +88,9 @@ namespace Network
         // example after the host restarts from a recovery save) is accepted as
         // a fresh join with a new token instead of being rejected.
         void setAcceptUnknownReconnectTokens( bool accept );
+        // Permanently discards any reserved reconnect token for the given slot
+        // so a disconnected player cannot reclaim it later.
+        void revokeReservedSlot( uint32_t slot );
 
     private:
         struct PeerState
@@ -144,6 +147,8 @@ namespace Network
         uint32_t playerSlot() const;
         const Endpoint & lastEndpoint() const;
         const std::string & playerName() const;
+        uint64_t reconnectToken() const;
+        void setReconnectToken( uint64_t token );
         ConnectionDiagnostics hostConnectionDiagnostics() const;
         TransportServiceStatus serviceStatus() const;
         std::vector<SessionEvent> takeEvents();

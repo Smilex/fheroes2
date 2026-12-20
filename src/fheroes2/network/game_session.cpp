@@ -351,7 +351,7 @@ namespace Network
             }
         }
 
-        return assignedColors.size() == _humanColors.size();
+        return assignedColors.size() + _aiReplacedPlayers.size() == _humanColors.size();
     }
 
     bool HostGameSession::isPlayerReconnecting( const PlayerColor color ) const
@@ -369,6 +369,99 @@ namespace Network
         const bool disconnected = _playerDisconnectedFlag;
         _playerDisconnectedFlag = false;
         return disconnected;
+    }
+
+    std::vector<PlayerColor> HostGameSession::disconnectedPlayerColors() const
+    {
+        std::vector<PlayerColor> colors;
+        colors.reserve( _disconnectedPlayers.size() );
+        for ( const auto & [color, info] : _disconnectedPlayers ) {
+            (void)info;
+            if ( color != PlayerColor::NONE ) {
+                colors.push_back( color );
+            }
+        }
+        return colors;
+    }
+
+    bool HostGameSession::isPlayerReplacedByAI( const PlayerColor color ) const
+    {
+        return color != PlayerColor::NONE && _aiReplacedPlayers.find( color ) != _aiReplacedPlayers.end();
+    }
+
+    void HostGameSession::applyAIReplacedPlayerControls()
+    {
+        for ( const PlayerColor color : _aiReplacedPlayers ) {
+            if ( Players::Get( color ) != nullptr ) {
+                Players::SetPlayerControl( color, CONTROL_AI );
+            }
+        }
+    }
+
+    bool HostGameSession::replaceDisconnectedPlayerWithAI( const PlayerColor color )
+    {
+        if ( color == PlayerColor::NONE || color == _localColor ) {
+            return false;
+        }
+        const auto iter = _disconnectedPlayers.find( color );
+        if ( iter == _disconnectedPlayers.end() ) {
+            return false;
+        }
+
+        _session.revokeReservedSlot( iter->second.slot );
+        _disconnectedPlayers.erase( iter );
+        _aiReplacedPlayers.insert( color );
+        _remoteOrders.erase( color );
+        _interactiveBattleManualColors.erase( color );
+        _interactiveBattlePeers.erase( color );
+        for ( auto moveIter = _pendingLiveMoves.begin(); moveIter != _pendingLiveMoves.end(); ) {
+            if ( moveIter->color == color ) {
+                moveIter = _pendingLiveMoves.erase( moveIter );
+            }
+            else {
+                ++moveIter;
+            }
+        }
+
+        if ( Players::Get( color ) != nullptr ) {
+            Players::SetPlayerControl( color, CONTROL_AI );
+        }
+
+        if ( _orderingPhase ) {
+            if ( missingOrderColors().empty() ) {
+                broadcastTurnStatus( TurnStatusState::None, {} );
+            }
+            else {
+                _lastWaitingStatus.clear();
+                updateOrderWaitingStatus();
+            }
+        }
+
+        return true;
+    }
+
+    size_t HostGameSession::replaceDisconnectedPlayersWithAI()
+    {
+        const std::vector<PlayerColor> colors = disconnectedPlayerColors();
+        size_t replaced = 0;
+        for ( const PlayerColor color : colors ) {
+            if ( replaceDisconnectedPlayerWithAI( color ) ) {
+                ++replaced;
+            }
+        }
+        return replaced;
+    }
+
+    void HostGameSession::requestHostEndGame()
+    {
+        _hostEndGameRequested = true;
+    }
+
+    bool HostGameSession::consumeHostEndGameRequest()
+    {
+        const bool requested = _hostEndGameRequested;
+        _hostEndGameRequested = false;
+        return requested;
     }
 
     void HostGameSession::setAcceptUnknownReconnectTokens( const bool accept )
@@ -695,6 +788,9 @@ namespace Network
         const std::string ownerName = playerNameForColor( color );
         const auto startTime = std::chrono::steady_clock::now();
         while ( !_pendingDecisionReady ) {
+            if ( isPlayerReplacedByAI( color ) || _hostEndGameRequested ) {
+                break;
+            }
             _session.process();
             const std::vector<SessionEvent> events = _session.takeEvents();
             for ( const SessionEvent & sessionEvent : events ) {
@@ -971,7 +1067,7 @@ namespace Network
 
     bool HostGameSession::isManualBattleColor( const PlayerColor color ) const
     {
-        if ( color == PlayerColor::NONE ) {
+        if ( color == PlayerColor::NONE || isPlayerReplacedByAI( color ) ) {
             return false;
         }
         if ( color == _localColor ) {
@@ -1136,6 +1232,9 @@ namespace Network
         const std::string ownerName = playerNameForColor( color );
         const auto startTime = std::chrono::steady_clock::now();
         while ( !_pendingBattleTurnReady ) {
+            if ( isPlayerReplacedByAI( color ) || _hostEndGameRequested ) {
+                break;
+            }
             _session.process();
             const std::vector<SessionEvent> events = _session.takeEvents();
             for ( const SessionEvent & sessionEvent : events ) {
@@ -1205,6 +1304,9 @@ namespace Network
     {
         std::vector<PlayerColor> missing;
         for ( const PlayerColor color : _humanColors ) {
+            if ( isPlayerReplacedByAI( color ) ) {
+                continue;
+            }
             if ( color == _localColor ) {
                 if ( !_hasLocalOrders ) {
                     missing.push_back( color );
@@ -1341,6 +1443,7 @@ namespace Network
         if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState ) ) {
             return false;
         }
+        applyAIReplacedPlayerControls();
 
         for ( const Game::NetworkCheat cheat : _activeCheats ) {
             if ( !Game::applyNetworkCheat( cheat, _humanColors ) ) {
@@ -1410,13 +1513,14 @@ namespace Network
     {
         _gameStarted = true;
         _session.setReconnectEnabled( true );
-        if ( !allOrdersReady() ) {
+        if ( _hostEndGameRequested || !allOrdersReady() ) {
             return false;
         }
 
         if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState ) ) {
             return false;
         }
+        applyAIReplacedPlayerControls();
 
         // Re-apply host cheats that were activated after beginTurn() took the
         // pre-turn snapshot, so resolution and the broadcast snapshot preserve them.
@@ -1472,6 +1576,12 @@ namespace Network
                                                        previousLocalManualBattle, previousAllowHostBattleInterfaceOverride };
 
         for ( const PlayerColor color : _humanColors ) {
+            if ( isPlayerReplacedByAI( color ) ) {
+                continue;
+            }
+            if ( _hostEndGameRequested ) {
+                return false;
+            }
             const TurnOrders * orders = nullptr;
             if ( color == _localColor ) {
                 orders = &_localOrders;
@@ -1538,6 +1648,10 @@ namespace Network
             results.push_back( std::move( result ) );
         }
 
+        if ( _hostEndGameRequested ) {
+            return false;
+        }
+
         return broadcastFinalState ? broadcastWorldState() : true;
     }
 
@@ -1557,13 +1671,76 @@ namespace Network
         }
     }
 
-    ClientGameSession::~ClientGameSession() = default;
+    ClientGameSession::~ClientGameSession()
+    {
+        clearPersistedReconnectSession();
+    }
+
+    void ClientGameSession::loadPersistedReconnectSession( const Endpoint & endpoint )
+    {
+        if ( Game::isHeadlessMode() ) {
+            return;
+        }
+
+        const Settings & conf = Settings::Get();
+        if ( conf.getNetworkReconnectToken() != 0 && conf.getNetworkReconnectAddress() == endpoint.address && conf.getNetworkReconnectPort() == endpoint.port
+             && conf.getNetworkReconnectRoom() == endpoint.room && conf.getNetworkReconnectPlayerName() == _session.playerName() ) {
+            _session.setReconnectToken( conf.getNetworkReconnectToken() );
+        }
+    }
+
+    void ClientGameSession::persistReconnectSession()
+    {
+        if ( Game::isHeadlessMode() ) {
+            return;
+        }
+
+        const uint64_t token = _session.reconnectToken();
+        if ( token == 0 ) {
+            return;
+        }
+
+        const Endpoint & endpoint = _session.lastEndpoint();
+        Settings & conf = Settings::Get();
+        if ( conf.getNetworkReconnectToken() == token && conf.getNetworkReconnectAddress() == endpoint.address && conf.getNetworkReconnectPort() == endpoint.port
+             && conf.getNetworkReconnectRoom() == endpoint.room && conf.getNetworkReconnectPlayerName() == _session.playerName() ) {
+            return;
+        }
+
+        conf.setNetworkReconnectToken( token );
+        conf.setNetworkReconnectAddress( endpoint.address );
+        conf.setNetworkReconnectPort( endpoint.port );
+        conf.setNetworkReconnectRoom( endpoint.room );
+        conf.setNetworkReconnectPlayerName( _session.playerName() );
+        conf.Save( Settings::configFileName );
+    }
+
+    void ClientGameSession::clearPersistedReconnectSession()
+    {
+        if ( Game::isHeadlessMode() ) {
+            return;
+        }
+
+        Settings & conf = Settings::Get();
+        if ( conf.getNetworkReconnectToken() == 0 && conf.getNetworkReconnectAddress().empty() && conf.getNetworkReconnectPort() == 0
+             && conf.getNetworkReconnectRoom().empty() && conf.getNetworkReconnectPlayerName().empty() ) {
+            return;
+        }
+
+        conf.setNetworkReconnectToken( 0 );
+        conf.setNetworkReconnectAddress( std::string() );
+        conf.setNetworkReconnectPort( 0 );
+        conf.setNetworkReconnectRoom( std::string() );
+        conf.setNetworkReconnectPlayerName( std::string() );
+        conf.Save( Settings::configFileName );
+    }
 
     bool ClientGameSession::connect( const Endpoint & endpoint )
     {
         _connectionFailed = false;
         _connectionFailureReason.clear();
         _resumedOrderRequest = false;
+        loadPersistedReconnectSession( endpoint );
         return _session.connect( endpoint );
     }
 
@@ -1579,6 +1756,7 @@ namespace Network
 
     void ClientGameSession::shutdown()
     {
+        clearPersistedReconnectSession();
         _session.shutdown();
         _joined = false;
         _hostShutdown = false;
@@ -2165,6 +2343,9 @@ namespace Network
         for ( const SessionEvent & event : events ) {
             handleSessionEvent( event );
         }
+        if ( _session.isRejected() ) {
+            clearPersistedReconnectSession();
+        }
         if ( _hasLatestWorldState ) {
             if ( !_pendingLiveMoves.empty() ) {
                 _deferredWorldStates.push_back( std::move( _latestWorldStatePayload ) );
@@ -2213,6 +2394,7 @@ namespace Network
                 _localColor = colorForSlot( _humanColors, _playerSlot );
                 _joined = ( _localColor != PlayerColor::NONE );
             }
+            persistReconnectSession();
             break;
         }
         case SessionEventType::Disconnected:
@@ -2271,6 +2453,7 @@ namespace Network
             _interactiveBattleId = 0;
             break;
         case SessionEventType::HostShutdown:
+            clearPersistedReconnectSession();
             _joined = false;
             _hostShutdown = true;
             _connectionFailed = false;

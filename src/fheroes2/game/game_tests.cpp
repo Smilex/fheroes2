@@ -3084,6 +3084,101 @@ namespace
         return loadedHumanColors == expectedHumanColors && Players::Get( remoteColor ) != nullptr && Players::Get( remoteColor )->GetControl() == CONTROL_HUMAN;
     }
 
+    bool testNetworkHostReplaceDisconnectedWithAI( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "replace-ai-map", humanColors, "HostReplace" );
+        Network::ClientGameSession client( *clientTransport, "replace-ai-map", "RemoteReplace", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24715 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 16 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        const PlayerColor remoteColor = client.localColor();
+        if ( remoteColor != humanColors[1] || !host.broadcastLobbyStart() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isGameStarted(); ++i ) {
+            client.process();
+        }
+        if ( !client.isGameStarted() || !host.requestOrders() ) {
+            return false;
+        }
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = humanColors[0];
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.turnStarts() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.turnStarts() == 0 ) {
+            return false;
+        }
+
+        network.simulateNetworkDrop();
+        for ( int i = 0; i < 12 && ( !host.isPlayerReconnecting( remoteColor ) || !client.isConnectionFailed() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        const std::vector<PlayerColor> disconnected = host.disconnectedPlayerColors();
+        if ( !host.isPlayerReconnecting( remoteColor ) || disconnected.size() != 1 || disconnected.front() != remoteColor || !host.consumePlayerDisconnectedFlag()
+             || host.allOrdersReady() ) {
+            return false;
+        }
+
+        if ( host.replaceDisconnectedPlayersWithAI() != 1 || host.isPlayerReconnecting( remoteColor ) || !host.isPlayerReplacedByAI( remoteColor )
+             || !host.disconnectedPlayerColors().empty() || host.humanColors().size() != humanColors.size() || !host.allPlayersJoined() || !host.allOrdersReady()
+             || Players::Get( remoteColor ) == nullptr || Players::Get( remoteColor )->GetControl() != CONTROL_AI ) {
+            return false;
+        }
+
+        if ( client.reconnect() ) {
+            for ( int i = 0; i < 24 && !client.isRejected(); ++i ) {
+                host.process();
+                client.process();
+            }
+        }
+        if ( !client.isRejected() || client.isJoined() ) {
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, true ) || results.size() != 1 || Players::Get( remoteColor ) == nullptr
+             || Players::Get( remoteColor )->GetControl() != CONTROL_AI || !host.isPlayerReplacedByAI( remoteColor ) ) {
+            return false;
+        }
+
+        host.requestHostEndGame();
+        const bool endGameRequested = host.consumeHostEndGameRequest() && !host.consumeHostEndGameRequest();
+
+        client.shutdown();
+        host.shutdown();
+        return endGameRequested;
+    }
+
     bool testNetworkHostLossRecovery( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -3586,25 +3681,6 @@ namespace
         return value != nullptr ? std::string( value ) : std::string();
     }
 
-    bool parseTestHostPort( const std::string & text, std::string & host, uint16_t & port )
-    {
-        const size_t colon = text.rfind( ':' );
-        if ( colon == std::string::npos || colon == 0 || colon + 1 >= text.size() ) {
-            return false;
-        }
-        host = text.substr( 0, colon );
-        if ( host.size() >= 2 && host.front() == '[' && host.back() == ']' ) {
-            host = host.substr( 1, host.size() - 2 );
-        }
-        char * end = nullptr;
-        const long value = std::strtol( text.c_str() + colon + 1, &end, 10 );
-        if ( end == nullptr || *end != '\0' || value <= 0 || value > 65535 ) {
-            return false;
-        }
-        port = static_cast<uint16_t>( value );
-        return !host.empty();
-    }
-
     bool testNetworkPortMappingProtocol( const std::string & mapPath )
     {
         (void)mapPath;
@@ -3733,6 +3809,11 @@ namespace
         const std::string previousTurn = conf.getNetworkTurnServer();
         const std::string previousTurnUser = conf.getNetworkTurnUser();
         const std::string previousTurnPassword = conf.getNetworkTurnPassword();
+        const uint64_t previousReconnectToken = conf.getNetworkReconnectToken();
+        const std::string previousReconnectAddress = conf.getNetworkReconnectAddress();
+        const uint16_t previousReconnectPort = conf.getNetworkReconnectPort();
+        const std::string previousReconnectRoom = conf.getNetworkReconnectRoom();
+        const std::string previousReconnectPlayer = conf.getNetworkReconnectPlayerName();
 
         conf.setNetworkPlayerName( "AliceNet" );
         conf.setNetworkHostAddress( "192.168.10.25" );
@@ -3743,6 +3824,11 @@ namespace
         conf.setNetworkTurnServer( "turn.example.com:3478" );
         conf.setNetworkTurnUser( "alice" );
         conf.setNetworkTurnPassword( "secret" );
+        conf.setNetworkReconnectToken( 0x123456789ABCDEF0ULL );
+        conf.setNetworkReconnectAddress( "relay.example.com" );
+        conf.setNetworkReconnectPort( 24568 );
+        conf.setNetworkReconnectRoom( "island42" );
+        conf.setNetworkReconnectPlayerName( "AliceNet" );
 
         const std::string options = conf.getOptionsString();
         const bool present
@@ -3754,7 +3840,12 @@ namespace
               && conf.getNetworkPlayerName() == "AliceNet" && conf.getNetworkHostAddress() == "192.168.10.25" && conf.getNetworkPort() == 24655
               && conf.getNetworkRelayServer() == "relay.example.com:24568" && conf.getNetworkRoom() == "island42"
               && conf.getNetworkStunServers() == "stun.example.com:3478" && conf.getNetworkTurnServer() == "turn.example.com:3478" && conf.getNetworkTurnUser() == "alice"
-              && conf.getNetworkTurnPassword() == "secret";
+              && conf.getNetworkTurnPassword() == "secret" && options.find( "network reconnect token = 1311768467463790320" ) != std::string::npos
+              && options.find( "network reconnect address = relay.example.com" ) != std::string::npos
+              && options.find( "network reconnect port = 24568" ) != std::string::npos && options.find( "network reconnect room = island42" ) != std::string::npos
+              && options.find( "network reconnect player name = AliceNet" ) != std::string::npos && conf.getNetworkReconnectToken() == 0x123456789ABCDEF0ULL
+              && conf.getNetworkReconnectAddress() == "relay.example.com" && conf.getNetworkReconnectPort() == 24568 && conf.getNetworkReconnectRoom() == "island42"
+              && conf.getNetworkReconnectPlayerName() == "AliceNet";
 
         conf.setNetworkPlayerName( previousName );
         conf.setNetworkHostAddress( previousAddress );
@@ -3765,6 +3856,11 @@ namespace
         conf.setNetworkTurnServer( previousTurn );
         conf.setNetworkTurnUser( previousTurnUser );
         conf.setNetworkTurnPassword( previousTurnPassword );
+        conf.setNetworkReconnectToken( previousReconnectToken );
+        conf.setNetworkReconnectAddress( previousReconnectAddress );
+        conf.setNetworkReconnectPort( previousReconnectPort );
+        conf.setNetworkReconnectRoom( previousReconnectRoom );
+        conf.setNetworkReconnectPlayerName( previousReconnectPlayer );
         return present;
     }
 
@@ -4576,6 +4672,25 @@ return false;
     }
 
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
+    bool parseTestHostPort( const std::string & text, std::string & host, uint16_t & port )
+    {
+        const size_t colon = text.rfind( ':' );
+        if ( colon == std::string::npos || colon == 0 || colon + 1 >= text.size() ) {
+            return false;
+        }
+        host = text.substr( 0, colon );
+        if ( host.size() >= 2 && host.front() == '[' && host.back() == ']' ) {
+            host = host.substr( 1, host.size() - 2 );
+        }
+        char * end = nullptr;
+        const long value = std::strtol( text.c_str() + colon + 1, &end, 10 );
+        if ( end == nullptr || *end != '\0' || value <= 0 || value > 65535 ) {
+            return false;
+        }
+        port = static_cast<uint16_t>( value );
+        return !host.empty();
+    }
+
     bool readGnsRendezvousEndpoint( Network::Endpoint & endpoint, const std::string & roomSuffix, const bool relayOnly )
     {
         const std::string server = getTestEnvironmentVariable( "FHEROES2_TEST_RENDEZVOUS" );
@@ -10132,6 +10247,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.reconnect_interactive_battle", [&mapPath]() { return testNetworkReconnectInteractiveBattle( mapPath ); } },
         { "state.network.disconnect_save", [&mapPath]() { return testNetworkDisconnectSave( mapPath ); } },
         { "state.network.host_loss_recovery", [&mapPath]() { return testNetworkHostLossRecovery( mapPath ); } },
+        { "state.network.host_replace_disconnected_ai", [&mapPath]() { return testNetworkHostReplaceDisconnectedWithAI( mapPath ); } },
         { "state.network.connection_fields_persistence", [&mapPath]() { return testNetworkConnectionFieldsPersistence( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
         { "state.network.stream_compression", [&mapPath]() { return testNetworkStreamCompression( mapPath ); } },

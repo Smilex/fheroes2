@@ -415,6 +415,34 @@ bool Settings::Read( const std::string & filePath )
         _networkTurnPassword = config.StrParams( "network turn password" );
     }
 
+    if ( config.Exists( "network reconnect token" ) ) {
+        const std::string tokenText = config.StrParams( "network reconnect token" );
+        char * end = nullptr;
+        const unsigned long long token = std::strtoull( tokenText.c_str(), &end, 10 );
+        if ( end != nullptr && *end == '\0' ) {
+            _networkReconnectToken = static_cast<uint64_t>( token );
+        }
+    }
+
+    if ( config.Exists( "network reconnect address" ) ) {
+        _networkReconnectAddress = config.StrParams( "network reconnect address" );
+    }
+
+    if ( config.Exists( "network reconnect port" ) ) {
+        const int portValue = config.IntParams( "network reconnect port" );
+        if ( portValue > 0 && portValue <= 65535 ) {
+            _networkReconnectPort = static_cast<uint16_t>( portValue );
+        }
+    }
+
+    if ( config.Exists( "network reconnect room" ) ) {
+        _networkReconnectRoom = config.StrParams( "network reconnect room" );
+    }
+
+    if ( config.Exists( "network reconnect player name" ) ) {
+        _networkReconnectPlayerName = config.StrParams( "network reconnect player name" );
+    }
+
     if ( config.Exists( "save file sorting" ) ) {
         if ( config.StrParams( "save file sorting" ) == "date" ) {
             _saveFileSortType = SaveFileSortingMethod::TIMESTAMP;
@@ -646,6 +674,21 @@ std::string Settings::getOptionsString() const
 
     os << std::endl << "# Network TURN password" << std::endl;
     os << "network turn password = " << _networkTurnPassword << std::endl;
+
+    os << std::endl << "# Network reconnect token for reclaiming an active player slot" << std::endl;
+    os << "network reconnect token = " << _networkReconnectToken << std::endl;
+
+    os << std::endl << "# Network reconnect endpoint address" << std::endl;
+    os << "network reconnect address = " << _networkReconnectAddress << std::endl;
+
+    os << std::endl << "# Network reconnect endpoint port" << std::endl;
+    os << "network reconnect port = " << _networkReconnectPort << std::endl;
+
+    os << std::endl << "# Network reconnect rendezvous room" << std::endl;
+    os << "network reconnect room = " << _networkReconnectRoom << std::endl;
+
+    os << std::endl << "# Network reconnect player name" << std::endl;
+    os << "network reconnect player name = " << _networkReconnectPlayerName << std::endl;
 
     return os.str();
 }

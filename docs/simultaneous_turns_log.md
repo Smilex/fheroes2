@@ -2223,3 +2223,32 @@ no source edits before Step 0 map; no commits on master.
   the new flags/uncompressed-size fields.
 - Verification: default Make build 100 passed, 0 failed; GNS ICE-enabled CMake
   build 107 passed, 0 failed; local validation script passed.
+
+## Reconnect lifecycle controls
+
+- Host-side controls for disconnected players:
+  - Host waiting overlays show a disconnected-player hint.
+  - Pressing ESC opens a dialog to KEEP WAITING, REPLACE WITH AI, or END GAME.
+  - Replacing with AI preserves slot/color indexing for other clients, changes
+    the player's control to AI, revokes their reserved reconnect token, stops
+    waiting for their orders/decisions/manual battle turns, and reapplies AI
+    control across turn-start snapshot restores.
+  - Hosts can request ending the game from the dialog; resolution/wait loops
+    abort cleanly back to the main menu.
+  - Disconnect autosave now shows a short `Game auto-saved.` notice in the host
+    waiting overlay.
+- Persistent reconnect tokens:
+  - `Settings` persists network reconnect token/endpoint/room/player name in
+    `fheroes2.cfg`.
+  - Clients save the token on successful join (except headless tests), clear it
+    on normal shutdown/host shutdown/rejection, and reload it when rejoining
+    the same endpoint and player name after a process restart.
+  - Expired reconnect tokens now automatically fall back to a fresh join.
+  - `HostSession::revokeReservedSlot()` discards reserved tokens for dropped
+    players.
+- Added `state.network.host_replace_disconnected_ai` test covering disconnect,
+  AI replacement, token revocation, rejection of the old client token, turn
+  resolution with the AI-controlled slot, and host end-game request handling.
+  Extended connection field persistence checks for reconnect token fields.
+- Verification: default Make build 101 passed, 0 failed; GNS ICE-enabled CMake
+  build 108 passed, 0 failed; local validation script passed.

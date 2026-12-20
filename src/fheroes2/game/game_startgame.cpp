@@ -92,10 +92,12 @@
 #include "spell.h"
 #include "tools.h"
 #include "translations.h"
+#include "ui_button.h"
 #include "ui_dialog.h"
 #include "ui_language.h"
 #include "ui_text.h"
 #include "ui_tool.h"
+#include "ui_window.h"
 #include "week.h"
 #include "world.h"
 
@@ -301,6 +303,67 @@ namespace
         return fheroes2::GameMode::MAIN_MENU;
     }
 
+    enum class HostDisconnectAction : uint8_t
+    {
+        Wait,
+        ReplaceWithAI,
+        EndGame
+    };
+
+    HostDisconnectAction showHostDisconnectedPlayersDialog( const Network::HostGameSession & hostSession )
+    {
+        std::string names;
+        for ( const PlayerColor color : hostSession.disconnectedPlayerColors() ) {
+            std::string name = hostSession.playerNameForColor( color );
+            if ( name.empty() ) {
+                name = Color::String( color );
+            }
+            if ( !names.empty() ) {
+                names += ", ";
+            }
+            names += name;
+        }
+
+        std::vector<const char *> texts{ fheroes2::getSupportedText( gettext_noop( "KEEP WAITING" ), fheroes2::FontType::buttonReleasedWhite() ),
+                                         fheroes2::getSupportedText( gettext_noop( "REPLACE WITH AI" ), fheroes2::FontType::buttonReleasedWhite() ),
+                                         fheroes2::getSupportedText( gettext_noop( "END GAME" ), fheroes2::FontType::buttonReleasedWhite() ) };
+        fheroes2::ButtonGroup buttons( texts );
+
+        const int32_t titleHeight = 74;
+        fheroes2::StandardWindow background( buttons, true, titleHeight );
+
+        const fheroes2::Rect roi = background.activeArea();
+        fheroes2::Display & display = fheroes2::Display::instance();
+        const fheroes2::Text title( _( "Disconnected Players" ), fheroes2::FontType::normalYellow() );
+        title.draw( roi.x + 12, roi.y + 10, roi.width - 24, display );
+        const fheroes2::Text body( names + " " + _( "disconnected." ), fheroes2::FontType::smallWhite() );
+        body.draw( roi.x + 12, roi.y + 32, roi.width - 24, display );
+
+        background.renderSymmetricButtons( buttons, titleHeight, true );
+        fheroes2::Display::instance().render();
+
+        LocalEvent & le = LocalEvent::Get();
+        while ( le.HandleEvents() ) {
+            buttons.drawOnState( le );
+            for ( size_t i = 0; i < buttons.getButtonsCount(); ++i ) {
+                if ( le.MouseClickLeft( buttons.button( i ).area() ) ) {
+                    if ( i == 0 ) {
+                        return HostDisconnectAction::Wait;
+                    }
+                    if ( i == 1 ) {
+                        return HostDisconnectAction::ReplaceWithAI;
+                    }
+                    return HostDisconnectAction::EndGame;
+                }
+            }
+            if ( HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_CANCEL ) ) {
+                return HostDisconnectAction::Wait;
+            }
+        }
+
+        return HostDisconnectAction::Wait;
+    }
+
     bool processNetworkWaitTick( Interface::AdventureMap & interface, const std::string & message, std::string & lastRenderedMessage )
     {
         LocalEvent & le = LocalEvent::Get();
@@ -308,8 +371,23 @@ namespace
             return false;
         }
 
+        std::string displayMessage = message;
         if ( Game::isNetworkHost() ) {
             if ( Network::HostGameSession * hostSession = Game::activeNetworkHostSession() ) {
+                if ( !hostSession->disconnectedPlayerColors().empty() ) {
+                    displayMessage += " ";
+                    displayMessage += _( "Press ESC to manage disconnected players." );
+                    if ( !Game::isHeadlessMode() && HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_CANCEL ) ) {
+                        const HostDisconnectAction action = showHostDisconnectedPlayersDialog( *hostSession );
+                        if ( action == HostDisconnectAction::ReplaceWithAI ) {
+                            hostSession->replaceDisconnectedPlayersWithAI();
+                        }
+                        else if ( action == HostDisconnectAction::EndGame ) {
+                            hostSession->requestHostEndGame();
+                        }
+                    }
+                }
+
                 if ( hostSession->canSaveGameState() ) {
                     if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_QUICK_SAVE ) ) {
                         if ( !Game::QuickSave() ) {
@@ -323,7 +401,7 @@ namespace
             }
         }
 
-        bool shouldRender = ( message != lastRenderedMessage );
+        bool shouldRender = ( displayMessage != lastRenderedMessage );
         if ( interface.getGameArea().processCameraMovementEvents() ) {
             interface.markNetworkSleepCameraMoved();
             shouldRender = true;
@@ -335,9 +413,9 @@ namespace
 
         if ( shouldRender ) {
             interface.redraw( Interface::REDRAW_GAMEAREA );
-            drawNetworkWaitingOverlay( message );
+            drawNetworkWaitingOverlay( displayMessage );
             fheroes2::Display::instance().render();
-            lastRenderedMessage = message;
+            lastRenderedMessage = displayMessage;
         }
 
         return true;
@@ -1506,10 +1584,19 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     animateNetworkLiveMove( color, order, networkHostSession->localColor() );
                 };
                 std::string lastHostWaitOrdersText;
+                std::string hostAutoSaveNotice;
+                std::chrono::steady_clock::time_point hostAutoSaveNoticeUntil{};
                 while ( !networkHostSession->allOrdersReady() ) {
                     networkHostSession->process();
+                    if ( networkHostSession->consumeHostEndGameRequest() ) {
+                        res = fheroes2::GameMode::MAIN_MENU;
+                        break;
+                    }
                     if ( networkHostSession->consumePlayerDisconnectedFlag() ) {
-                        Game::AutoSave();
+                        if ( Game::AutoSave() ) {
+                            hostAutoSaveNotice = _( "Game auto-saved." );
+                            hostAutoSaveNoticeUntil = std::chrono::steady_clock::now() + std::chrono::seconds( 5 );
+                        }
                     }
                     if ( networkHostSession->processPendingLiveMove( networkAnimator ) ) {
                         Settings::Get().SetCurrentColor( networkHostSession->localColor() );
@@ -1528,12 +1615,24 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                         break;
                     }
 
-                    const std::string waitText = hostWaitingOrdersText( *networkHostSession );
+                    std::string waitText = hostWaitingOrdersText( *networkHostSession );
+                    if ( !hostAutoSaveNotice.empty() ) {
+                        if ( std::chrono::steady_clock::now() >= hostAutoSaveNoticeUntil ) {
+                            hostAutoSaveNotice.clear();
+                        }
+                        else {
+                            waitText = hostAutoSaveNotice + " " + waitText;
+                        }
+                    }
                     if ( !processNetworkWaitTick( *this, waitText, lastHostWaitOrdersText ) ) {
                         if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                             res = fheroes2::GameMode::QUIT_GAME;
                             break;
                         }
+                    }
+                    if ( networkHostSession->consumeHostEndGameRequest() ) {
+                        res = fheroes2::GameMode::MAIN_MENU;
+                        break;
                     }
                 }
 

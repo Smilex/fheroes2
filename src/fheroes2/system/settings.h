@@ -511,6 +511,56 @@ public:
         _networkTurnPassword = std::move( password );
     }
 
+    uint64_t getNetworkReconnectToken() const
+    {
+        return _networkReconnectToken;
+    }
+
+    void setNetworkReconnectToken( const uint64_t token )
+    {
+        _networkReconnectToken = token;
+    }
+
+    const std::string & getNetworkReconnectAddress() const
+    {
+        return _networkReconnectAddress;
+    }
+
+    void setNetworkReconnectAddress( std::string address )
+    {
+        _networkReconnectAddress = std::move( address );
+    }
+
+    uint16_t getNetworkReconnectPort() const
+    {
+        return _networkReconnectPort;
+    }
+
+    void setNetworkReconnectPort( const uint16_t port )
+    {
+        _networkReconnectPort = port;
+    }
+
+    const std::string & getNetworkReconnectRoom() const
+    {
+        return _networkReconnectRoom;
+    }
+
+    void setNetworkReconnectRoom( std::string room )
+    {
+        _networkReconnectRoom = std::move( room );
+    }
+
+    const std::string & getNetworkReconnectPlayerName() const
+    {
+        return _networkReconnectPlayerName;
+    }
+
+    void setNetworkReconnectPlayerName( std::string name )
+    {
+        _networkReconnectPlayerName = std::move( name );
+    }
+
     static const std::vector<std::string> & GetRootDirs();
 
     static ListFiles FindFiles( const std::string & prefixDir, const std::string & fileNameFilter, const bool exactMatch );
@@ -551,6 +601,11 @@ private:
     std::string _networkTurnServer;
     std::string _networkTurnUser;
     std::string _networkTurnPassword;
+    uint64_t _networkReconnectToken{ 0 };
+    std::string _networkReconnectAddress;
+    uint16_t _networkReconnectPort{ 0 };
+    std::string _networkReconnectRoom;
+    std::string _networkReconnectPlayerName;
 
     Maps::FileInfo _currentMapInfo;
 

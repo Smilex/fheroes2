@@ -167,6 +167,18 @@ namespace Network
         _acceptUnknownReconnectTokens = accept;
     }
 
+    void HostSession::revokeReservedSlot( const uint32_t slot )
+    {
+        for ( auto iter = _reservedPeers.begin(); iter != _reservedPeers.end(); ) {
+            if ( iter->second.slot == slot ) {
+                iter = _reservedPeers.erase( iter );
+            }
+            else {
+                ++iter;
+            }
+        }
+    }
+
     uint64_t HostSession::generateReconnectToken() const
     {
         std::random_device randomDevice;
@@ -514,6 +526,16 @@ namespace Network
         return _playerName;
     }
 
+    uint64_t ClientSession::reconnectToken() const
+    {
+        return _reconnectToken;
+    }
+
+    void ClientSession::setReconnectToken( const uint64_t token )
+    {
+        _reconnectToken = token;
+    }
+
     ConnectionDiagnostics ClientSession::hostConnectionDiagnostics() const
     {
         if ( _hostPeer == INVALID_PEER_ID ) {
@@ -641,6 +663,20 @@ namespace Network
                     if ( protocolMessage.type == MessageType::Reject ) {
                         RejectMessage reject;
                         if ( deserializeReject( protocolMessage.payload, reject ) ) {
+                            if ( reject.reason == "reconnect token expired" && _reconnectToken != 0 ) {
+                                _reconnectToken = 0;
+                                const PeerId peer = _hostPeer;
+                                _hostPeer = INVALID_PEER_ID;
+                                _connecting = false;
+                                _joined = false;
+                                if ( peer != INVALID_PEER_ID ) {
+                                    _transport.disconnect( peer );
+                                }
+                                if ( !_transport.connect( _lastEndpoint ) ) {
+                                    failHandshake( reject.reason );
+                                }
+                                break;
+                            }
                             failHandshake( reject.reason );
                         }
                         else {
