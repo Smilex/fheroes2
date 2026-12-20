@@ -38,10 +38,12 @@
 #include "tools.h"
 
 #define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
+// clang-format off
 #include <windows.h>
+#include <winsock2.h>
 #include <iphlpapi.h>
 #include <ipifcons.h>
+// clang-format on
 #if defined( _MSC_VER )
 #pragma comment( lib, "iphlpapi.lib" )
 #endif

@@ -34,10 +34,11 @@
 #if defined( _WIN32 )
 #define WIN32_LEAN_AND_MEAN
 // clang-format off
-// On Windows, winsock2.h must precede windows.h, and windows.h must precede
-// ws2tcpip.h/iphlpapi.h so SDK macros such as C_ASSERT are defined.
-#include <winsock2.h>
+// Include windows.h first (WIN32_LEAN_AND_MEAN prevents the legacy winsock.h
+// include) so SDK types/macros such as ULONG and C_ASSERT are defined before
+// ws2tcpip.h and iphlpapi.h/ipifcons.h are parsed.
 #include <windows.h>
+#include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
 // clang-format on
