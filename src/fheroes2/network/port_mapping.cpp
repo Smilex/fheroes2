@@ -33,11 +33,13 @@
 
 #if defined( _WIN32 )
 #define WIN32_LEAN_AND_MEAN
+// clang-format off
 // Winsock headers must be included before iphlpapi.h on Windows.
-#include <iphlpapi.h>
-#include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
+#include <iphlpapi.h>
+// clang-format on
 #else
 #include <cerrno>
 
