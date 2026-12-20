@@ -34,10 +34,11 @@
 #if defined( _WIN32 )
 #define WIN32_LEAN_AND_MEAN
 // clang-format off
-// Winsock headers must be included before iphlpapi.h on Windows.
+// On Windows, winsock2.h must precede windows.h, and windows.h must precede
+// ws2tcpip.h/iphlpapi.h so SDK macros such as C_ASSERT are defined.
 #include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
+#include <ws2tcpip.h>
 #include <iphlpapi.h>
 // clang-format on
 #else
