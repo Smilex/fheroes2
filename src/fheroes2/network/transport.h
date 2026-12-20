@@ -67,6 +67,8 @@ namespace Network
         std::string turnUser;
         std::string turnPassword;
         bool enablePortMapping{ false };
+        // Diagnostic/test override that restricts ICE to TURN relay candidates.
+        bool relayOnly{ false };
     };
 
     struct Message

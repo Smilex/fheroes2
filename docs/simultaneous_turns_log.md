@@ -2175,3 +2175,29 @@ no source edits before Step 0 map; no commits on master.
   recovered host lobby with a stale-token reconnecting client, and resumes turns.
 - Verification: default Make build 98 passed, 0 failed; GNS ICE-enabled CMake
   build 101 passed, 0 failed.
+
+## Local validation for real-network transport paths
+
+- Added `Endpoint::relayOnly` and GNS transport support for restricting ICE
+  candidates to TURN relay, allowing local validation of the relayed path
+  through the bundled rendezvous/STUN/TURN server.
+- Added environment-gated headless tests (no external peer required):
+  - `state.network.gns_rendezvous_direct`: host/client GNS ICE connection over
+    a rendezvous room with direct path and message exchange.
+  - `state.network.gns_rendezvous_relay`: forced TURN relay connection with
+    authenticated allocation, relayed path diagnostics, and message exchange.
+  - `state.network.gns_rendezvous_disabled_relay`: forced relay does not
+    connect when the server runs with `--disable-relay`.
+  - `state.network.gns_rendezvous_outage`: active direct connection continues
+    while the signaling server is stopped; signaling reconnects after restart.
+  - `state.network.port_mapping_local_router`: real `PortMapper` UPnP and
+    NAT-PMP mapping/unmapping against fake local routers.
+- Added `script/network/validate_local.py`:
+  - starts the bundled rendezvous server with and without `--disable-relay`;
+  - checks room signaling, STUN binding, TURN auth/allocation/refresh and
+    `--disable-relay` 403 rejection directly;
+  - starts fake UPnP/NAT-PMP routers and verifies add/delete requests;
+  - runs all local GNS tests, including stopping/restarting the rendezvous
+    server during an active connection for the outage test.
+- Verified locally on macOS: script passed all checks; default Make build 99
+  passed, 0 failed; GNS ICE-enabled CMake build 106 passed, 0 failed.

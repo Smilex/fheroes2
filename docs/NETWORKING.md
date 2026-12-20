@@ -101,6 +101,29 @@ network turn username = fheroes
 network turn password = change-me
 ```
 
+## Local validation without an external peer
+
+The repository includes a local end-to-end validation script that starts the bundled rendezvous/STUN/TURN server and
+fake UPnP/NAT-PMP routers, then runs headless networking tests against the current fheroes2 binary:
+
+```shell
+python3 script/network/validate_local.py --fheroes2 ./fheroes2 --map maps/7_deserts.fh2m
+```
+
+The binary must be built with GameNetworkingSockets ICE support (`-DENABLE_NETWORKING=ON`, GNS configured with
+`-DENABLE_ICE=ON`). The script verifies:
+
+- rendezvous room signaling and STUN binding;
+- TURN authentication, allocation, refresh, and an actual GNS connection forced through the TURN relay;
+- direct ICE connections with TURN relay denied (`--disable-relay`);
+- continuation of an active direct connection when the rendezvous server stops, and signaling reconnect after it
+  restarts;
+- automatic UPnP IGD and NAT-PMP mapping/unmapping against local fake routers.
+
+This checks the protocol and NAT traversal logic without another machine. It does not replace testing across two
+real networks and routers, especially symmetric NAT, CGNAT, and UPnP/NAT-PMP interoperability with specific router
+models.
+
 ## Reconnecting to an in-progress game
 
 If a client loses its connection during a network game, it automatically tries to reconnect and resumes the same

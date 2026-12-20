@@ -730,7 +730,9 @@ namespace Network
             utils->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_ServerList, turnServers.c_str() );
             utils->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_UserList, endpoint.turnUser.c_str() );
             utils->SetGlobalConfigValueString( k_ESteamNetworkingConfig_P2P_TURN_PassList, endpoint.turnPassword.c_str() );
-            utils->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All );
+            const int32_t iceTransports
+                = endpoint.relayOnly ? k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Relay : k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All;
+            utils->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, iceTransports );
             return true;
         }
 

@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <functional>
@@ -3579,6 +3580,31 @@ namespace
         return ok;
     }
 
+    std::string getTestEnvironmentVariable( const char * name )
+    {
+        const char * value = std::getenv( name );
+        return value != nullptr ? std::string( value ) : std::string();
+    }
+
+    bool parseTestHostPort( const std::string & text, std::string & host, uint16_t & port )
+    {
+        const size_t colon = text.rfind( ':' );
+        if ( colon == std::string::npos || colon == 0 || colon + 1 >= text.size() ) {
+            return false;
+        }
+        host = text.substr( 0, colon );
+        if ( host.size() >= 2 && host.front() == '[' && host.back() == ']' ) {
+            host = host.substr( 1, host.size() - 2 );
+        }
+        char * end = nullptr;
+        const long value = std::strtol( text.c_str() + colon + 1, &end, 10 );
+        if ( end == nullptr || *end != '\0' || value <= 0 || value > 65535 ) {
+            return false;
+        }
+        port = static_cast<uint16_t>( value );
+        return !host.empty();
+    }
+
     bool testNetworkPortMappingProtocol( const std::string & mapPath )
     {
         (void)mapPath;
@@ -3639,6 +3665,58 @@ namespace
         if ( Network::PortMapping::parseNatPmpPortMapResponse( { 0, 129, 0, 0 }, mapResponse ) ) {
             return false;
         }
+        return true;
+    }
+
+    bool testNetworkPortMappingLocalRouter( const std::string & mapPath )
+    {
+        (void)mapPath;
+
+        const std::string upnpUrl = getTestEnvironmentVariable( "FHEROES2_TEST_UPNP_URL" );
+        const std::string natPmpPortText = getTestEnvironmentVariable( "FHEROES2_TEST_NATPMP_PORT" );
+        if ( upnpUrl.empty() && natPmpPortText.empty() ) {
+            return true;
+        }
+
+        if ( !upnpUrl.empty() ) {
+            Network::PortMappingOptions options;
+            options.upnpDescriptionUrl = upnpUrl;
+            options.natPmpGateway = "127.0.0.1";
+            options.natPmpPort = 1;
+            Network::PortMapper mapper;
+            if ( !mapper.mapUdpPort( 24567, options ) ) {
+                return false;
+            }
+            const Network::PortMappingResult & result = mapper.result();
+            if ( !result.mapped || result.method != Network::PortMappingMethod::UPnP || result.internalPort != 24567 || result.externalPort != 24567
+                 || result.externalAddress != "198.51.100.9" ) {
+                return false;
+            }
+            mapper.unmap();
+        }
+
+        if ( !natPmpPortText.empty() ) {
+            char * end = nullptr;
+            const long natPmpPortValue = std::strtol( natPmpPortText.c_str(), &end, 10 );
+            if ( end == nullptr || *end != '\0' || natPmpPortValue <= 0 || natPmpPortValue > 65535 ) {
+                return false;
+            }
+            Network::PortMappingOptions options;
+            options.upnpDescriptionUrl = "http://127.0.0.1:1/rootDesc.xml";
+            options.natPmpGateway = "127.0.0.1";
+            options.natPmpPort = static_cast<uint16_t>( natPmpPortValue );
+            Network::PortMapper mapper;
+            if ( !mapper.mapUdpPort( 24568, options ) ) {
+                return false;
+            }
+            const Network::PortMappingResult & result = mapper.result();
+            if ( !result.mapped || result.method != Network::PortMappingMethod::NATPMP || result.internalPort != 24568 || result.externalPort != 24568
+                 || result.externalAddress != "203.0.113.7" || result.gateway != "127.0.0.1" ) {
+                return false;
+            }
+            mapper.unmap();
+        }
+
         return true;
     }
 
@@ -4419,6 +4497,237 @@ return false;
     }
 
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
+    bool readGnsRendezvousEndpoint( Network::Endpoint & endpoint, const std::string & roomSuffix, const bool relayOnly )
+    {
+        const std::string server = getTestEnvironmentVariable( "FHEROES2_TEST_RENDEZVOUS" );
+        const std::string room = getTestEnvironmentVariable( "FHEROES2_TEST_RENDEZVOUS_ROOM" );
+        if ( room.empty() || !parseTestHostPort( server, endpoint.address, endpoint.port ) ) {
+            return false;
+        }
+        endpoint.room = room + roomSuffix;
+        endpoint.stunServers = getTestEnvironmentVariable( "FHEROES2_TEST_STUN_SERVER" );
+        endpoint.turnServers = getTestEnvironmentVariable( "FHEROES2_TEST_TURN_SERVER" );
+        endpoint.turnUser = getTestEnvironmentVariable( "FHEROES2_TEST_TURN_USER" );
+        endpoint.turnPassword = getTestEnvironmentVariable( "FHEROES2_TEST_TURN_PASSWORD" );
+        endpoint.relayOnly = relayOnly;
+        return true;
+    }
+
+    bool waitGnsRendezvousConnection( Network::Transport & host, Network::Transport & client, const Network::ConnectionPath expectedPath, const int maxIterations )
+    {
+        for ( int i = 0; i < maxIterations; ++i ) {
+            host.poll();
+            client.poll();
+            const std::vector<Network::PeerId> hostPeers = host.peers();
+            const std::vector<Network::PeerId> clientPeers = client.peers();
+            if ( !hostPeers.empty() && !clientPeers.empty() && host.connectionDiagnostics( hostPeers.front() ).path == expectedPath
+                 && client.connectionDiagnostics( clientPeers.front() ).path == expectedPath ) {
+                return true;
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+        return false;
+    }
+
+    bool exchangeGnsTestMessages( Network::Transport & host, Network::Transport & client )
+    {
+        const std::vector<Network::PeerId> hostPeers = host.peers();
+        const std::vector<Network::PeerId> clientPeers = client.peers();
+        if ( hostPeers.empty() || clientPeers.empty() ) {
+            return false;
+        }
+        host.takeEvents();
+        client.takeEvents();
+        if ( !host.send( hostPeers.front(), Network::Channel::Orders, Network::SendMode::ReliableOrdered, { 1, 2, 3 } )
+             || !client.send( clientPeers.front(), Network::Channel::Battle, Network::SendMode::ReliableOrdered, { 4, 5, 6 } ) ) {
+            return false;
+        }
+        bool hostReceived = false;
+        bool clientReceived = false;
+        for ( int i = 0; i < 800; ++i ) {
+            host.poll();
+            client.poll();
+            for ( const Network::Event & event : host.takeEvents() ) {
+                if ( event.type == Network::Event::Type::MessageReceived && event.message.payload == std::vector<uint8_t>{ 4, 5, 6 } ) {
+                    hostReceived = true;
+                }
+            }
+            for ( const Network::Event & event : client.takeEvents() ) {
+                if ( event.type == Network::Event::Type::MessageReceived && event.message.payload == std::vector<uint8_t>{ 1, 2, 3 } ) {
+                    clientReceived = true;
+                }
+            }
+            if ( hostReceived && clientReceived ) {
+                return true;
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+        return false;
+    }
+
+    bool testNetworkGnsRendezvousDirect( const std::string & mapPath )
+    {
+        (void)mapPath;
+        if ( getTestEnvironmentVariable( "FHEROES2_TEST_RENDEZVOUS" ).empty() ) {
+            return true;
+        }
+        Network::Endpoint endpoint;
+        if ( !readGnsRendezvousEndpoint( endpoint, "-direct", false ) ) {
+            return false;
+        }
+        auto host = Network::createGameNetworkingSocketsTransport();
+        auto client = Network::createGameNetworkingSocketsTransport();
+        if ( !host || !client || !host->listen( endpoint ) || !client->connect( endpoint ) ) {
+            return false;
+        }
+        const bool connected = waitGnsRendezvousConnection( *host, *client, Network::ConnectionPath::Direct, 1600 );
+        const bool serviceConnected
+            = host->serviceStatus().state == Network::TransportServiceState::Connected && client->serviceStatus().state == Network::TransportServiceState::Connected;
+        const bool exchanged = connected && serviceConnected && exchangeGnsTestMessages( *host, *client );
+        client->shutdown();
+        host->shutdown();
+        return connected && serviceConnected && exchanged;
+    }
+
+    bool testNetworkGnsRendezvousRelay( const std::string & mapPath )
+    {
+        (void)mapPath;
+        if ( getTestEnvironmentVariable( "FHEROES2_TEST_RENDEZVOUS" ).empty() ) {
+            return true;
+        }
+        Network::Endpoint endpoint;
+        if ( !readGnsRendezvousEndpoint( endpoint, "-relay", true ) ) {
+            return false;
+        }
+        auto host = Network::createGameNetworkingSocketsTransport();
+        auto client = Network::createGameNetworkingSocketsTransport();
+        if ( !host || !client || !host->listen( endpoint ) || !client->connect( endpoint ) ) {
+            return false;
+        }
+        const bool connected = waitGnsRendezvousConnection( *host, *client, Network::ConnectionPath::Relayed, 2400 );
+        const bool exchanged = connected && exchangeGnsTestMessages( *host, *client );
+        client->shutdown();
+        host->shutdown();
+        return connected && exchanged;
+    }
+
+    bool testNetworkGnsRendezvousDisabledRelay( const std::string & mapPath )
+    {
+        (void)mapPath;
+        if ( getTestEnvironmentVariable( "FHEROES2_TEST_RENDEZVOUS" ).empty() ) {
+            return true;
+        }
+        Network::Endpoint endpoint;
+        if ( !readGnsRendezvousEndpoint( endpoint, "-relay-denied", true ) ) {
+            return false;
+        }
+        auto host = Network::createGameNetworkingSocketsTransport();
+        auto client = Network::createGameNetworkingSocketsTransport();
+        if ( !host || !client || !host->listen( endpoint ) || !client->connect( endpoint ) ) {
+            return false;
+        }
+        bool sawFailure = false;
+        bool unexpectedlyConnected = false;
+        for ( int i = 0; i < 1600 && !sawFailure && !unexpectedlyConnected; ++i ) {
+            host->poll();
+            client->poll();
+            if ( !host->peers().empty() || !client->peers().empty() ) {
+                unexpectedlyConnected = true;
+                break;
+            }
+            for ( const Network::Event & event : client->takeEvents() ) {
+                if ( event.type == Network::Event::Type::ConnectionFailed ) {
+                    sawFailure = true;
+                }
+            }
+            host->takeEvents();
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+        client->shutdown();
+        host->shutdown();
+        return !unexpectedlyConnected;
+    }
+
+    bool testNetworkGnsRendezvousOutage( const std::string & mapPath )
+    {
+        (void)mapPath;
+        const std::string controlDir = getTestEnvironmentVariable( "FHEROES2_TEST_RENDEZVOUS_CONTROL_DIR" );
+        if ( controlDir.empty() || getTestEnvironmentVariable( "FHEROES2_TEST_RENDEZVOUS" ).empty() ) {
+            return true;
+        }
+        Network::Endpoint endpoint;
+        if ( !readGnsRendezvousEndpoint( endpoint, "-outage", false ) ) {
+            return false;
+        }
+        auto host = Network::createGameNetworkingSocketsTransport();
+        auto client = Network::createGameNetworkingSocketsTransport();
+        if ( !host || !client || !host->listen( endpoint ) || !client->connect( endpoint ) ) {
+            return false;
+        }
+        if ( !waitGnsRendezvousConnection( *host, *client, Network::ConnectionPath::Direct, 1600 ) || !exchangeGnsTestMessages( *host, *client ) ) {
+            client->shutdown();
+            host->shutdown();
+            return false;
+        }
+
+        const auto writeMarker = [&controlDir]( const char * name ) {
+            std::ofstream marker( System::concatPath( controlDir, name ), std::ios::binary | std::ios::trunc );
+            marker << "1";
+            return static_cast<bool>( marker );
+        };
+        const auto waitMarker = [&controlDir]( const char * name, const int maxIterations ) {
+            const std::string path = System::concatPath( controlDir, name );
+            for ( int i = 0; i < maxIterations; ++i ) {
+                if ( System::IsFile( path ) ) {
+                    return true;
+                }
+                std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+            }
+            return false;
+        };
+
+        if ( !writeMarker( "connected" ) || !waitMarker( "server_stopped", 2400 ) ) {
+            client->shutdown();
+            host->shutdown();
+            return false;
+        }
+
+        bool hostFailed = false;
+        bool clientFailed = false;
+        for ( int i = 0; i < 1600 && ( !hostFailed || !clientFailed ); ++i ) {
+            host->poll();
+            client->poll();
+            hostFailed = host->serviceStatus().state == Network::TransportServiceState::Failed;
+            clientFailed = client->serviceStatus().state == Network::TransportServiceState::Failed;
+            host->takeEvents();
+            client->takeEvents();
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+        const bool stillConnected = !host->peers().empty() && !client->peers().empty()
+                                    && host->connectionDiagnostics( host->peers().front() ).path == Network::ConnectionPath::Direct
+                                    && exchangeGnsTestMessages( *host, *client );
+        if ( !hostFailed || !clientFailed || !stillConnected || !writeMarker( "outage_detected" ) ) {
+            client->shutdown();
+            host->shutdown();
+            return false;
+        }
+
+        bool reconnected = false;
+        for ( int i = 0; i < 5000 && !reconnected; ++i ) {
+            host->poll();
+            client->poll();
+            host->takeEvents();
+            client->takeEvents();
+            reconnected
+                = host->serviceStatus().state == Network::TransportServiceState::Connected && client->serviceStatus().state == Network::TransportServiceState::Connected;
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+        const bool exchangedAfterRestart = reconnected && exchangeGnsTestMessages( *host, *client );
+        client->shutdown();
+        host->shutdown();
+        return reconnected && exchangedAfterRestart;
+    }
+
     bool testNetworkGnsSmoke( const std::string & mapPath )
     {
         (void)mapPath;
@@ -9738,6 +10047,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.loopback_transport", [&mapPath]() { return testNetworkLoopbackTransport( mapPath ); } },
         { "state.network.connection_diagnostics", [&mapPath]() { return testNetworkConnectionDiagnostics( mapPath ); } },
         { "state.network.port_mapping_protocol", [&mapPath]() { return testNetworkPortMappingProtocol( mapPath ); } },
+        { "state.network.port_mapping_local_router", [&mapPath]() { return testNetworkPortMappingLocalRouter( mapPath ); } },
         { "state.network.reconnect_resume", [&mapPath]() { return testNetworkReconnectResume( mapPath ); } },
         { "state.network.reconnect_pending_decision", [&mapPath]() { return testNetworkReconnectPendingDecision( mapPath ); } },
         { "state.network.reconnect_interactive_battle", [&mapPath]() { return testNetworkReconnectInteractiveBattle( mapPath ); } },
@@ -9780,6 +10090,10 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },
         { "state.network.gns_game_flow", [&mapPath]() { return testNetworkGnsGameFlow( mapPath ); } },
         { "state.network.gns_host_shutdown_message", [&mapPath]() { return testNetworkGnsHostShutdownMessage( mapPath ); } },
+        { "state.network.gns_rendezvous_direct", [&mapPath]() { return testNetworkGnsRendezvousDirect( mapPath ); } },
+        { "state.network.gns_rendezvous_relay", [&mapPath]() { return testNetworkGnsRendezvousRelay( mapPath ); } },
+        { "state.network.gns_rendezvous_disabled_relay", [&mapPath]() { return testNetworkGnsRendezvousDisabledRelay( mapPath ); } },
+        { "state.network.gns_rendezvous_outage", [&mapPath]() { return testNetworkGnsRendezvousOutage( mapPath ); } },
 #endif
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
