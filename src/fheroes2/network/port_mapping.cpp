@@ -917,8 +917,12 @@ namespace Network
         std::string discoverDefaultGatewayIPv4()
         {
 #if defined( _WIN32 )
+            IN_ADDR destination{};
+            if ( InetPtonA( AF_INET, "8.8.8.8", &destination ) != 1 ) {
+                return {};
+            }
             MIB_IPFORWARDROW route{};
-            if ( GetBestRoute( inet_addr( "8.8.8.8" ), 0, &route ) != NO_ERROR ) {
+            if ( GetBestRoute( destination.S_un.S_addr, 0, &route ) != NO_ERROR ) {
                 return {};
             }
             const uint32_t nextHop = route.dwForwardNextHop;
