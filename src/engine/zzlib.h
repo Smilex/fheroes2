@@ -50,6 +50,9 @@ namespace Compression
     // Set isMaximumCompression only when compressing data not during the gameplay.
     std::vector<uint8_t> zipData( const uint8_t * src, const size_t srcSize, const bool isMaximumCompression );
 
+    // Zips the input data using the given zlib compression level (0-9).
+    std::vector<uint8_t> zipDataWithLevel( const uint8_t * src, const size_t srcSize, const int compressionLevel );
+
     // Reads & unzips the zipped chunk from the given input stream and writes it to the given output
     // stream. Returns true on success or false on error.
     bool unzipStream( IStreamBase & inputStream, OStreamBase & outputStream );

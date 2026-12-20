@@ -124,6 +124,17 @@ This checks the protocol and NAT traversal logic without another machine. It doe
 real networks and routers, especially symmetric NAT, CGNAT, and UPnP/NAT-PMP interoperability with specific router
 models.
 
+## Traffic compression
+
+Network protocol version 18 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level
+(`1`) when the compressed result is smaller than the original payload. This primarily reduces the size of full
+world-state snapshots, live AI/world updates, reconnect state, and resolution prompts that embed world state. Small
+messages such as turn orders, live move requests, and battle commands are sent uncompressed. Incompressible payloads
+fall back to the uncompressed form.
+
+The receiver validates the compressed and decompressed sizes against the protocol payload limit before accepting a
+message. GNS encryption and fragmentation still apply to the compressed wire payload.
+
 ## Reconnecting to an in-progress game
 
 If a client loses its connection during a network game, it automatically tries to reconnect and resumes the same

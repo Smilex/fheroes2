@@ -27,12 +27,16 @@
 #include <vector>
 
 #include "color.h"
+#include "zzlib.h"
 
 namespace Network
 {
     namespace
     {
-        constexpr size_t protocolHeaderSize = 4 + 2 + 1 + 4 + 4;
+        constexpr size_t protocolHeaderSize = 4 + 2 + 1 + 1 + 4 + 4 + 4;
+        constexpr size_t protocolCompressionThreshold = 4U * 1024U;
+        constexpr int protocolCompressionLevel = 1;
+        constexpr uint8_t protocolFlagCompressed = 0x01;
 
         void writeU16( std::vector<uint8_t> & out, const uint16_t value )
         {
@@ -127,14 +131,30 @@ namespace Network
             return {};
         }
 
+        bool compressed = false;
+        std::vector<uint8_t> compressedPayload;
+        if ( message.payload.size() >= protocolCompressionThreshold ) {
+            compressedPayload = Compression::zipDataWithLevel( message.payload.data(), message.payload.size(), protocolCompressionLevel );
+            if ( !compressedPayload.empty() && compressedPayload.size() < message.payload.size() ) {
+                compressed = true;
+            }
+        }
+
+        const std::vector<uint8_t> & payload = compressed ? compressedPayload : message.payload;
+        if ( payload.size() > maxProtocolPayloadSize ) {
+            return {};
+        }
+
         std::vector<uint8_t> out;
-        out.reserve( protocolHeaderSize + message.payload.size() );
+        out.reserve( protocolHeaderSize + payload.size() );
         writeU32( out, protocolMagic );
         writeU16( out, protocolVersion );
         out.push_back( static_cast<uint8_t>( message.type ) );
+        out.push_back( compressed ? protocolFlagCompressed : static_cast<uint8_t>( 0 ) );
         writeU32( out, message.sequence );
-        writeU32( out, static_cast<uint32_t>( message.payload.size() ) );
-        out.insert( out.end(), message.payload.begin(), message.payload.end() );
+        writeU32( out, static_cast<uint32_t>( payload.size() ) );
+        writeU32( out, compressed ? static_cast<uint32_t>( message.payload.size() ) : static_cast<uint32_t>( 0 ) );
+        out.insert( out.end(), payload.begin(), payload.end() );
         return out;
     }
 
@@ -148,6 +168,7 @@ namespace Network
         uint16_t version = 0;
         uint32_t sequence = 0;
         uint32_t payloadSize = 0;
+        uint32_t uncompressedSize = 0;
 
         if ( !readU32( data, 0, magic ) || magic != protocolMagic ) {
             return false;
@@ -157,11 +178,12 @@ namespace Network
         }
 
         const uint8_t type = data[6];
-        if ( !isValidMessageType( type ) ) {
+        const uint8_t flags = data[7];
+        if ( !isValidMessageType( type ) || ( flags & static_cast<uint8_t>( ~protocolFlagCompressed ) ) != 0 ) {
             return false;
         }
 
-        if ( !readU32( data, 7, sequence ) || !readU32( data, 11, payloadSize ) ) {
+        if ( !readU32( data, 8, sequence ) || !readU32( data, 12, payloadSize ) || !readU32( data, 16, uncompressedSize ) ) {
             return false;
         }
 
@@ -169,10 +191,27 @@ namespace Network
             return false;
         }
 
+        const bool compressed = ( flags & protocolFlagCompressed ) != 0;
+        if ( !compressed && uncompressedSize != 0 ) {
+            return false;
+        }
+        if ( compressed && ( uncompressedSize == 0 || uncompressedSize > maxProtocolPayloadSize ) ) {
+            return false;
+        }
+
         ProtocolMessage decoded;
         decoded.type = static_cast<MessageType>( type );
         decoded.sequence = sequence;
-        decoded.payload.assign( data.begin() + static_cast<std::ptrdiff_t>( protocolHeaderSize ), data.end() );
+        if ( compressed ) {
+            std::vector<uint8_t> compressedPayload( data.begin() + static_cast<std::ptrdiff_t>( protocolHeaderSize ), data.end() );
+            decoded.payload.resize( uncompressedSize );
+            if ( !Compression::unzipData( compressedPayload.data(), compressedPayload.size(), decoded.payload.data(), decoded.payload.size() ) ) {
+                return false;
+            }
+        }
+        else {
+            decoded.payload.assign( data.begin() + static_cast<std::ptrdiff_t>( protocolHeaderSize ), data.end() );
+        }
         message = std::move( decoded );
         return true;
     }

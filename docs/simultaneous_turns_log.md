@@ -2201,3 +2201,25 @@ no source edits before Step 0 map; no commits on master.
     server during an active connection for the outage test.
 - Verified locally on macOS: script passed all checks; default Make build 99
   passed, 0 failed; GNS ICE-enabled CMake build 106 passed, 0 failed.
+
+## Compress large network payloads
+
+- Protocol version bumped to 18; protocol envelope now carries a flags byte
+  and uncompressed-size field.
+- Payloads >= 4 KiB are compressed with zlib level 1 in
+  `serializeProtocolMessage()` when the compressed result is smaller; otherwise
+  the original payload is sent. This transparently covers `WorldState`, live
+  world updates, reconnect snapshots, and resolution prompts carrying world
+  state. Small control/order/battle messages remain uncompressed.
+- `deserializeProtocolMessage()` validates flags, compressed/decompressed size
+  limits, and exact decompressed size before accepting a payload.
+- Added `Compression::zipDataWithLevel()` and tightened the destination-buffer
+  `Compression::unzipData()` overload to require the exact documented output
+  size.
+- Added `state.network.stream_compression` test: serializes a real map world
+  state, verifies compressed envelope round-trip and size reduction, rejects
+  corrupted/truncated/mismatched compressed payloads, and verifies fallback for
+  incompressible data. Extended protocol envelope malformed-header tests for
+  the new flags/uncompressed-size fields.
+- Verification: default Make build 100 passed, 0 failed; GNS ICE-enabled CMake
+  build 107 passed, 0 failed; local validation script passed.

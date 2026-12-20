@@ -3947,12 +3947,24 @@ return false;
         }
 
         invalid = encoded;
-        invalid[11] = 0x7F;
-        invalid[12] = 0xFF;
+        invalid[7] = 0x02;
+        if ( Network::deserializeProtocolMessage( invalid, decoded ) ) {
+            return false;
+        }
+
+        invalid = encoded;
+        invalid[12] = 0x7F;
         invalid[13] = 0xFF;
         invalid[14] = 0xFF;
+        invalid[15] = 0xFF;
         if ( Network::deserializeProtocolMessage( invalid, decoded ) ) {
-return false;
+            return false;
+        }
+
+        invalid = encoded;
+        invalid[16] = 0x01;
+        if ( Network::deserializeProtocolMessage( invalid, decoded ) ) {
+            return false;
         }
 
         Network::HelloMessage hello;
@@ -4223,6 +4235,73 @@ return false;
         }
 
         host.shutdown();
+        return true;
+    }
+
+    bool testNetworkStreamCompression( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        const std::vector<uint8_t> worldState = Game::SerializeWorldState();
+        if ( worldState.size() < 4096 ) {
+            return false;
+        }
+
+        Network::ProtocolMessage message;
+        message.type = Network::MessageType::WorldState;
+        message.sequence = 17;
+        message.payload = worldState;
+        const std::vector<uint8_t> encoded = Network::serializeProtocolMessage( message );
+        if ( encoded.empty() || encoded.size() >= worldState.size() || ( encoded[7] & 0x01 ) == 0 ) {
+            return false;
+        }
+
+        Network::ProtocolMessage decoded;
+        if ( !Network::deserializeProtocolMessage( encoded, decoded ) || decoded.type != message.type || decoded.sequence != message.sequence
+             || decoded.payload != worldState ) {
+            return false;
+        }
+
+        std::vector<uint8_t> malformed = encoded;
+        malformed[20] ^= 0xFF;
+        if ( Network::deserializeProtocolMessage( malformed, decoded ) ) {
+            return false;
+        }
+
+        malformed = encoded;
+        malformed.pop_back();
+        if ( Network::deserializeProtocolMessage( malformed, decoded ) ) {
+            return false;
+        }
+
+        malformed = encoded;
+        malformed[16] = 0x01;
+        malformed[17] = 0x00;
+        malformed[18] = 0x00;
+        malformed[19] = 0x00;
+        if ( Network::deserializeProtocolMessage( malformed, decoded ) ) {
+            return false;
+        }
+
+        // Large payloads that do not benefit from compression still round-trip.
+        Network::ProtocolMessage incompressible;
+        incompressible.type = Network::MessageType::WorldState;
+        incompressible.sequence = 18;
+        incompressible.payload.resize( 8192 );
+        uint32_t state = 0x12345678U;
+        for ( uint8_t & byte : incompressible.payload ) {
+            state = state * 1664525U + 1013904223U;
+            byte = static_cast<uint8_t>( state >> 24 );
+        }
+        const std::vector<uint8_t> incompressibleEncoded = Network::serializeProtocolMessage( incompressible );
+        if ( incompressibleEncoded.empty() || !Network::deserializeProtocolMessage( incompressibleEncoded, decoded ) || decoded.payload != incompressible.payload ) {
+            return false;
+        }
+
         return true;
     }
 
@@ -10055,6 +10134,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.host_loss_recovery", [&mapPath]() { return testNetworkHostLossRecovery( mapPath ); } },
         { "state.network.connection_fields_persistence", [&mapPath]() { return testNetworkConnectionFieldsPersistence( mapPath ); } },
         { "state.network.protocol_session", [&mapPath]() { return testNetworkProtocolSession( mapPath ); } },
+        { "state.network.stream_compression", [&mapPath]() { return testNetworkStreamCompression( mapPath ); } },
         { "state.network.game_messages", [&mapPath]() { return testNetworkGameMessages( mapPath ); } },
         { "state.network.cli_options", [&mapPath]() { return testNetworkCommandLineOptions( mapPath ); } },
         { "state.network.cheats", [&mapPath]() { return testNetworkCheats( mapPath ); } },

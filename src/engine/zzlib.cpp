@@ -23,6 +23,7 @@
 
 #include "zzlib.h"
 
+#include <algorithm>
 #include <cstring>
 #include <ostream>
 
@@ -123,11 +124,20 @@ bool Compression::unzipData( const uint8_t * src, const size_t srcSize, uint8_t 
         ERROR_LOG( "zlib error: " << ret )
         return false;
     }
+    if ( dstSizeULong != dstSize ) {
+        ERROR_LOG( "Unexpected decompressed data size: " << dstSizeULong << " expected " << dstSize )
+        return false;
+    }
 
     return true;
 }
 
 std::vector<uint8_t> Compression::zipData( const uint8_t * src, const size_t srcSize, const bool isMaximumCompression )
+{
+    return zipDataWithLevel( src, srcSize, isMaximumCompression ? Z_BEST_COMPRESSION : Z_DEFAULT_COMPRESSION );
+}
+
+std::vector<uint8_t> Compression::zipDataWithLevel( const uint8_t * src, const size_t srcSize, const int compressionLevel )
 {
     if ( src == nullptr || srcSize == 0 ) {
         return {};
@@ -147,7 +157,8 @@ std::vector<uint8_t> Compression::zipData( const uint8_t * src, const size_t src
         return {};
     }
 
-    const int ret = compress2( res.data(), &dstSizeULong, src, srcSizeULong, isMaximumCompression ? Z_BEST_COMPRESSION : Z_DEFAULT_COMPRESSION );
+    const int level = std::clamp( compressionLevel, Z_BEST_SPEED, Z_BEST_COMPRESSION );
+    const int ret = compress2( res.data(), &dstSizeULong, src, srcSizeULong, level );
 
     if ( ret != Z_OK ) {
         ERROR_LOG( "zlib error: " << ret )
