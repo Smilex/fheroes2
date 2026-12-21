@@ -461,6 +461,25 @@ namespace Network
         return _connecting;
     }
 
+    void ClientSession::dropConnection()
+    {
+        if ( _hostPeer == INVALID_PEER_ID ) {
+            return;
+        }
+
+        const PeerId peer = _hostPeer;
+        _transport.disconnect( peer );
+        _hostPeer = INVALID_PEER_ID;
+        _connecting = false;
+        _joined = false;
+
+        SessionEvent event;
+        event.type = SessionEventType::Disconnected;
+        event.peer = peer;
+        event.text = "simulated connection drop";
+        _events.push_back( std::move( event ) );
+    }
+
     void ClientSession::shutdown()
     {
         _transport.shutdown();

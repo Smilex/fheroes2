@@ -9343,6 +9343,213 @@ return false;
         host.shutdown();
         return true;
     }
+    bool testNetworkStateHashResyncPendingDecision( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        conf.setBattleAutoResolve( true );
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+
+        const int32_t remoteHeroId = remoteHero->GetID();
+        hostHero->GetPath().Reset();
+        hostHero->SetMove( false );
+        remoteHero->GetPath().Reset();
+        remoteHero->SetMove( false );
+        remoteHero->Move2Dest( runStart );
+        const int32_t targetTile = runStart + 1;
+        currentWorld.getTile( targetTile ).setMainObjectType( MP2::OBJ_ARENA );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+        const int remoteDefenseBefore = remoteHero->GetDefense();
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto rawClientTransport = network.createTransport();
+        if ( !hostTransport || !rawClientTransport ) {
+            return false;
+        }
+        auto clientTransport = std::make_unique<StateCorruptingTransport>( std::move( rawClientTransport ), hostColor );
+
+        Network::HostGameSession host( *hostTransport, "hash-resync-decision-map", humanColors, "HostResyncDecision" );
+        Network::ClientGameSession client( *clientTransport, "hash-resync-decision-map", "ClientResyncDecision", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24717 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 16 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        client.process();
+        host.process();
+        if ( host.stateHashMatches() != 1 || host.stateHashMismatches() != 0 || client.localColor() != remoteColor ) {
+            return false;
+        }
+
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        PlayerOrder actionOrder;
+        actionOrder.type = OrderType::DefaultHeroAction;
+        actionOrder.heroId = remoteHeroId;
+        actionOrder.tileIndex = targetTile;
+        remoteOrders.orders.push_back( actionOrder );
+        if ( !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        clientTransport->corruptionsRemaining = 1;
+        if ( !host.syncWorldState() ) {
+            return false;
+        }
+        client.process();
+
+        bool receivedRequest = false;
+        bool sentResponse = false;
+        ResolutionPromptType requestType = ResolutionPromptType::TextButtons;
+        host.setWaitUiCallback( [&]( const std::string & ) -> bool {
+            for ( int i = 0; i < 16 && !sentResponse; ++i ) {
+                client.process();
+                Network::PendingResolutionDecision request;
+                if ( client.takePendingResolutionDecision( request ) ) {
+                    receivedRequest = true;
+                    requestType = request.prompt.type;
+                    if ( !request.worldState.empty() && !client.applyResolutionPromptWorldState( request.worldState ) ) {
+                        return false;
+                    }
+
+                    DecisionOrder decision;
+                    decision.type = DecisionType::IntegerChoice;
+                    decision.value = Skill::Primary::DEFENSE;
+                    decision.accepted = true;
+                    sentResponse = client.submitResolutionDecision( request.requestId, std::vector<DecisionOrder>{ decision } );
+                }
+            }
+            return true;
+        } );
+
+        std::vector<TurnResolutionResult> results;
+        if ( !host.resolveTurn( results, false, true ) || results.size() != 2 ) {
+            return false;
+        }
+        const uint32_t updatesBefore = client.worldStateUpdates();
+        for ( int i = 0; i < 16 && client.worldStateUpdates() == updatesBefore; ++i ) {
+            client.process();
+            TurnOrders liveMove;
+            while ( client.takePendingLiveMove( liveMove ) ) {
+            }
+            client.applyDeferredWorldStates();
+        }
+        host.process();
+
+        Heroes * resolvedHero = currentWorld.GetHeroes( remoteHeroId );
+        const bool applied = resolvedHero != nullptr && resolvedHero->GetDefense() == remoteDefenseBefore + 1;
+        const bool recovered = host.stateHashMismatches() >= 1 && host.stateResyncsStarted() >= 1 && host.stateResyncFailures() == 0
+                               && client.stateHashMismatchCount() >= 1 && client.stateResyncCompletedCount() >= 1 && !client.isResyncing()
+                               && host.stateHashMatches() >= 2;
+
+        client.shutdown();
+        host.shutdown();
+        return receivedRequest && sentResponse && requestType == ResolutionPromptType::ArenaSkill && applied && recovered;
+    }
+
+    bool testNetworkStateHashResyncSpectator( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        conf.setBattleAutoResolve( true );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        auto rawSpectatorTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport || !rawSpectatorTransport ) {
+            return false;
+        }
+        auto spectatorTransport = std::make_unique<StateCorruptingTransport>( std::move( rawSpectatorTransport ), humanColors[0] );
+        StateCorruptingTransport & fault = *spectatorTransport;
+
+        Network::HostGameSession host( *hostTransport, "hash-resync-spectator-map", humanColors, "HostSpectatorHash" );
+        Network::ClientGameSession client( *clientTransport, "hash-resync-spectator-map", "ClientSpectatorHash", humanColors );
+        Network::ClientGameSession spectator( *spectatorTransport, "hash-resync-spectator-map", "SpectatorHash", humanColors, false, false, true );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24718 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) || !spectator.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 16 && ( !host.allPlayersJoined() || !client.isJoined() || !spectator.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+            spectator.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !spectator.isJoined() || !spectator.isSpectator() || !host.syncWorldState() ) {
+            return false;
+        }
+        client.process();
+        spectator.process();
+        host.process();
+        if ( host.stateHashMatches() < 2 || host.stateHashMismatches() != 0 || !host.allPeersHashVerified() || spectator.lastStateHash() == 0 ) {
+            return false;
+        }
+
+        fault.corruptionsRemaining = 1;
+        if ( !host.syncWorldState() ) {
+            return false;
+        }
+        client.process();
+        spectator.process();
+        host.process();
+        if ( host.stateHashMismatches() != 1 || host.stateResyncsStarted() != 1 || host.stateResyncFailures() != 0 || spectator.stateHashMismatchCount() != 1
+             || !spectator.isResyncing() ) {
+            return false;
+        }
+
+        spectator.process();
+        host.process();
+        if ( !spectator.isWorldSynced() || spectator.isResyncing() || spectator.stateResyncCompletedCount() != 1 || host.stateResyncFailures() != 0
+             || !host.allPeersHashVerified() || spectator.lastStateHash() != client.lastStateHash() ) {
+            return false;
+        }
+
+        spectator.shutdown();
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -10791,6 +10998,54 @@ return false;
         return mode != fheroes2::GameMode::QUIT_GAME && hero->GetMovePoints() == 0 && Game::HashWorldState() != preHash;
     }
 
+    bool testBotManagementOrders( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const PlayerColor color = humanColors[0];
+        Kingdom & kingdom = currentWorld.GetKingdom( color );
+        Castle * target = nullptr;
+        for ( Castle * castle : kingdom.GetCastles() ) {
+            if ( castle != nullptr && castle->GetColor() == color ) {
+                target = castle;
+                break;
+            }
+        }
+        if ( target == nullptr ) {
+            return false;
+        }
+
+        kingdom.AddFundsResource( Funds( 100000, 100000, 100000, 100000, 100000, 100000, 100000 ) );
+        configureCastle( *target, { BUILD_CASTLE, DWELLING_MONSTER1 } );
+        target->ActionNewDay();
+
+        const uint64_t beforeHash = Game::HashAuthoritativeWorldState();
+        TurnOrders orders;
+        Game::Bot::collectOrders( color, orders, 0xABCDEFULL, 1 );
+        if ( Game::HashAuthoritativeWorldState() != beforeHash ) {
+            return false;
+        }
+
+        bool sawBuild = false;
+        bool sawRecruit = false;
+        for ( const PlayerOrder & order : orders.orders ) {
+            if ( order.tileIndex != target->GetIndex() ) {
+                continue;
+            }
+            if ( order.type == OrderType::BuildCastle ) {
+                sawBuild = true;
+            }
+            else if ( order.type == OrderType::RecruitCastleMonster && order.count > 0 && order.objectIndex >= 0 ) {
+                sawRecruit = true;
+            }
+        }
+        return sawBuild && sawRecruit;
+    }
+
     bool testBotPlaytestDeterministic( const std::string & mapPath )
     {
         Game::BotPlayOptions options;
@@ -10880,6 +11135,8 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
         { "state.network.bot_loopback", [&mapPath]() { return testNetworkBotLoopback( mapPath ); } },
         { "state.network.state_hash_resync", [&mapPath]() { return testNetworkStateHashResync( mapPath ); } },
+        { "state.network.state_hash_resync_pending_decision", [&mapPath]() { return testNetworkStateHashResyncPendingDecision( mapPath ); } },
+        { "state.network.state_hash_resync_spectator", [&mapPath]() { return testNetworkStateHashResyncSpectator( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },
         { "state.network.gns_game_flow", [&mapPath]() { return testNetworkGnsGameFlow( mapPath ); } },
@@ -10928,6 +11185,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "simultaneous.hero_artifacts_state_order", [&mapPath]() { return testHeroArtifactsStateOrder( mapPath ); } },
         { "simultaneous.hero_dismiss_order", [&mapPath]() { return testHeroDismissOrder( mapPath ); } },
         { "simultaneous.hero_dig_order", [&mapPath]() { return testHeroDigOrder( mapPath ); } },
+        { "state.bot.management_orders", [&mapPath]() { return testBotManagementOrders( mapPath ); } },
         { "state.bot.playtest_deterministic", [&mapPath]() { return testBotPlaytestDeterministic( mapPath ); } },
     };
 

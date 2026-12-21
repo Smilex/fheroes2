@@ -136,6 +136,9 @@ namespace Network
         bool reconnect();
         void shutdown();
         void process();
+        // Simulates losing the connection while preserving the last endpoint and
+        // reconnect token so the caller can exercise the reconnect flow.
+        void dropConnection();
 
         bool send( MessageType type, const std::vector<uint8_t> & payload, Channel channel = Channel::Control,
                    SendMode mode = SendMode::ReliableOrdered );

@@ -289,6 +289,7 @@ namespace Network
 
         bool connect( const Endpoint & endpoint );
         bool reconnect();
+        void dropConnectionForReconnect();
         void shutdown();
         void process();
 

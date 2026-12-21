@@ -1951,6 +1951,11 @@ namespace Network
         return reconnecting;
     }
 
+    void ClientGameSession::dropConnectionForReconnect()
+    {
+        _session.dropConnection();
+    }
+
     void ClientGameSession::shutdown()
     {
         clearPersistedReconnectSession();

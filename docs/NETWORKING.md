@@ -168,6 +168,14 @@ final state hash across every process:
 python3 script/network/run_bot_players.py --fheroes2 ./fheroes2 --map maps/7_deserts.fh2m --players 2 --days 3
 ```
 
+Client reconnects and fault injection are supported by both the CLI processes and the script:
+
+- `--bot-drop-turn <n>` drops the client transport before submitting orders for turn `n`; the client reconnects with
+  its reserved slot/token and resubmits the orders the host requested on resume.
+- `--bot-drop-decision` drops the client transport before answering its first forwarded resolution prompt; the host
+  resends the pending prompt after the reconnecting client syncs.
+- `--bot-drop-turn` / `--bot-drop-decision` on `run_bot_players.py` apply the corresponding fault to every client.
+
 The host waits for every client to verify each authoritative state hash before starting the next turn; any mismatch
 is reported to the host, triggers the resync path, and makes the runner exit nonzero. This can also be run across
 machines by replacing `127.0.0.1` with the host's address (and forwarding the selected port).
@@ -199,9 +207,14 @@ back to the host.
 - Reconnecting clients receive the wrapped world-state snapshot with revision and hash metadata, so the resume flow
   uses the same verification path.
 
-The protocol version is 19. The headless loopback test `state.network.state_hash_resync` verifies initial matching
-reports, a forced client-world corruption, host-triggered resync recovery, and repeated failure leading to a
-disconnect.
+The protocol version is 19. The headless loopback tests verify:
+- `state.network.state_hash_resync`: initial matching reports, forced client-world corruption, host-triggered resync
+  recovery, and repeated failure leading to a disconnect.
+- `state.network.state_hash_resync_pending_decision`: desync recovery while a resolution dialog is pending.
+- `state.network.state_hash_resync_spectator`: spectator hash reporting and resync recovery.
+
+`script/network/install_gns.sh <prefix>` builds and installs the pinned GameNetworkingSockets source with ICE support
+for local or CI network runs.
 
 ## Reconnecting to an in-progress game
 

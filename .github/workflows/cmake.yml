@@ -45,9 +45,41 @@ jobs:
         cmake -B build -G Ninja -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
                                 -DENABLE_IMAGE=ON -DENABLE_TOOLS=ON ${{ matrix.options }}
         cmake --build build
+    - name: Run headless tests
+      if: ${{ matrix.name != 'macOS SDL2 App Bundle' }}
+      run: |
+        ./fheroes2 --order-tests maps/7_deserts.fh2m
+        ./fheroes2 --bot-play maps/7_deserts.fh2m --bot-days 2 --bot-players 2 --bot-seed 12345
     - name: Install
       run: |
         sudo cmake --install build
+  linux-gns-network:
+    name: CMake (Linux GNS network bot tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install dependencies
+      run: |
+        sudo apt-get -y update
+        sudo apt-get -y install libsdl2-dev libsdl2-mixer-dev libsdl2-image-dev gettext ninja-build \
+                                libprotobuf-dev protobuf-compiler libssl-dev pkg-config
+    - name: Build GameNetworkingSockets
+      run: script/network/install_gns.sh "$RUNNER_TEMP/gns-install"
+    - name: Configure
+      run: |
+        cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
+              -DENABLE_IMAGE=ON -DENABLE_NETWORKING=ON -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/gns-install"
+    - name: Build
+      run: cmake --build build
+    - name: Run headless and network bot tests
+      run: |
+        ./fheroes2 --order-tests maps/7_deserts.fh2m
+        python3 script/network/run_bot_players.py --fheroes2 ./fheroes2 --map maps/7_deserts.fh2m --players 2 --days 3 --seed 12345
+        python3 script/network/run_bot_players.py --fheroes2 ./fheroes2 --map maps/7_deserts.fh2m --players 2 --days 3 --seed 12345 --drop-turn 2 --drop-decision
   cmake-windows:
     name: CMake (Windows SDL2)
     runs-on: windows-latest
@@ -81,3 +113,38 @@ jobs:
     - name: Install
       run: |
         cmake.exe --install build --config Debug
+  cmake-windows-networking:
+    name: CMake (Windows SDL2 networking)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+    - name: Update vcpkg
+      run: |
+        cd "$VCPKG_INSTALLATION_ROOT"
+        git.exe pull origin master
+        bootstrap-vcpkg.bat
+    - name: Prepare vcpkg cache
+      uses: actions/cache@v6
+      with:
+        path: ~/AppData/Local/vcpkg/archives
+        key: cmake-net-vcpkg-cache-${{ github.sha }}
+        restore-keys: |
+          cmake-net-vcpkg-cache-
+    - name: Install dependencies
+      run: |
+        vcpkg.exe --triplet x64-windows install sdl2 sdl2-mixer sdl2-image zlib gamenetworkingsockets
+    - name: Build
+      run: |
+        cmake.exe -B build -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DENABLE_IMAGE=ON \
+                           -DENABLE_NETWORKING=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT\\scripts\\buildsystems\\vcpkg.cmake" \
+                           -DVCPKG_TARGET_TRIPLET=x64-windows
+        cmake.exe --build build --config Debug
+    - name: Run headless tests
+      run: |
+        export PATH="$VCPKG_INSTALLATION_ROOT/installed/x64-windows/debug/bin:$PATH"
+        ./fheroes2.exe --order-tests maps/7_deserts.fh2m
+        ./fheroes2.exe --bot-play maps/7_deserts.fh2m --bot-days 2 --bot-players 2 --bot-seed 12345

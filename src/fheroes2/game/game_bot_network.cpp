@@ -60,7 +60,8 @@ namespace
         return Clock::now() >= deadline;
     }
 
-    void pumpNetworkBotClient( Game::NetworkBotResult & result, Network::ClientGameSession & session, const uint64_t seed, const bool countPrompts )
+    void pumpNetworkBotClient( Game::NetworkBotResult & result, Network::ClientGameSession & session, const Game::NetworkBotOptions & options,
+                               bool & droppedOnDecision )
     {
         session.process();
 
@@ -72,19 +73,53 @@ namespace
         if ( !session.isResyncing() ) {
             Network::PendingResolutionDecision request;
             while ( session.takePendingResolutionDecision( request ) ) {
+                if ( options.dropOnDecision && !droppedOnDecision ) {
+                    droppedOnDecision = true;
+                    session.dropConnectionForReconnect();
+                    session.process();
+                    return;
+                }
                 if ( !request.worldState.empty() && !session.applyResolutionPromptWorldState( request.worldState ) ) {
                     session.submitResolutionDecision( request.requestId, std::vector<DecisionOrder>{} );
                     continue;
                 }
-                const std::vector<DecisionOrder> decisions = Game::Bot::makeDecision( request.prompt, seed ^ request.requestId );
-                if ( countPrompts ) {
-                    ++result.promptResponses;
-                }
+                const std::vector<DecisionOrder> decisions = Game::Bot::makeDecision( request.prompt, options.seed ^ request.requestId );
+                ++result.promptResponses;
                 if ( !session.submitResolutionDecision( request.requestId, decisions ) ) {
                     break;
                 }
             }
         }
+    }
+
+    bool reconnectNetworkBotClient( Game::NetworkBotResult & result, Network::ClientGameSession & session, const Game::NetworkBotOptions & options,
+                                    const Clock::time_point deadline, bool & droppedOnDecision )
+    {
+        if ( !session.reconnect() ) {
+            std::cerr << "Network bot client reconnect request failed." << std::endl;
+            return false;
+        }
+        ++result.reconnects;
+
+        while ( !hasExpired( deadline ) ) {
+            pumpNetworkBotClient( result, session, options, droppedOnDecision );
+            if ( session.isHostShutdown() ) {
+                return false;
+            }
+            if ( session.isJoined() && session.isGameStarted() && session.isWorldSynced() ) {
+                return true;
+            }
+            if ( session.isConnectionFailed() || session.isRejected() ) {
+                if ( !session.reconnect() ) {
+                    return false;
+                }
+                ++result.reconnects;
+            }
+            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+        }
+
+        std::cerr << "Timed out reconnecting network bot client." << std::endl;
+        return false;
     }
 
     bool configureNetworkBotHost( const std::string & mapPath, const uint8_t requestedPlayerCount, std::vector<PlayerColor> & humanColors )
@@ -489,38 +524,69 @@ namespace
 
         Network::ClientGameSession & session = client.gameSession();
         uint32_t processedTurns = 0;
+        uint32_t observedTurnStarts = session.turnStarts();
+        bool orderSubmittedForCurrentTurn = false;
+        bool droppedOnDecision = false;
+        bool droppedOnTurn = false;
         bool success = true;
 
-        while ( session.isJoined() && !session.isHostShutdown() ) {
-            pumpNetworkBotClient( result, session, options.seed, true );
+        while ( !session.isHostShutdown() ) {
+            pumpNetworkBotClient( result, session, options, droppedOnDecision );
             if ( session.isHostShutdown() ) {
                 break;
             }
-            if ( session.isConnectionFailed() ) {
-                std::cerr << "Network bot client lost connection: " << session.connectionFailureReason() << std::endl;
-                success = false;
-                break;
-            }
-            if ( !session.isJoined() ) {
-                success = false;
-                break;
+            if ( session.isConnectionFailed() || !session.isJoined() || !session.isGameStarted() ) {
+                if ( !reconnectNetworkBotClient( result, session, options, deadline, droppedOnDecision ) ) {
+                    if ( session.isHostShutdown() ) {
+                        break;
+                    }
+                    if ( session.isConnectionFailed() ) {
+                        std::cerr << "Network bot client lost connection: " << session.connectionFailureReason() << std::endl;
+                    }
+                    success = false;
+                    break;
+                }
+                continue;
             }
 
-            while ( processedTurns < session.turnStarts() ) {
+            if ( session.hasResumedOrderRequest() ) {
+                session.clearResumedOrderRequest();
+                orderSubmittedForCurrentTurn = false;
+            }
+            if ( session.turnStarts() != observedTurnStarts ) {
+                observedTurnStarts = session.turnStarts();
+                orderSubmittedForCurrentTurn = false;
+            }
+
+            if ( !orderSubmittedForCurrentTurn && observedTurnStarts > 0 ) {
                 while ( session.isResyncing() && !hasExpired( deadline ) ) {
-                    pumpNetworkBotClient( result, session, options.seed, true );
+                    pumpNetworkBotClient( result, session, options, droppedOnDecision );
                     if ( session.isConnectionFailed() || session.isHostShutdown() ) {
                         break;
                     }
                     std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
                 }
                 if ( session.isConnectionFailed() || session.isHostShutdown() ) {
+                    if ( !session.isHostShutdown() ) {
+                        if ( !reconnectNetworkBotClient( result, session, options, deadline, droppedOnDecision ) ) {
+                            success = false;
+                            break;
+                        }
+                        continue;
+                    }
                     break;
                 }
 
-                ++processedTurns;
+                const uint32_t nextTurn = processedTurns + 1;
+                if ( options.dropOnTurn == nextTurn && !droppedOnTurn ) {
+                    droppedOnTurn = true;
+                    session.dropConnectionForReconnect();
+                    session.process();
+                    continue;
+                }
+
                 TurnOrders orders;
-                Game::Bot::collectOrders( session.localColor(), orders, options.seed, processedTurns );
+                Game::Bot::collectOrders( session.localColor(), orders, options.seed, nextTurn );
                 result.ordersSubmitted += static_cast<uint32_t>( orders.orders.size() );
 
                 bool submitted = false;
@@ -528,7 +594,7 @@ namespace
                 while ( !submitted && !hasExpired( submitDeadline ) ) {
                     submitted = session.submitOrders( orders );
                     if ( !submitted ) {
-                        pumpNetworkBotClient( result, session, options.seed, true );
+                        pumpNetworkBotClient( result, session, options, droppedOnDecision );
                         if ( session.isConnectionFailed() || session.isHostShutdown() ) {
                             break;
                         }
@@ -536,14 +602,21 @@ namespace
                     }
                 }
                 if ( !submitted ) {
-                    std::cerr << "Network bot client failed to submit orders for turn " << processedTurns << '.' << std::endl;
-                    success = false;
+                    if ( !session.isHostShutdown() ) {
+                        if ( !reconnectNetworkBotClient( result, session, options, deadline, droppedOnDecision ) ) {
+                            std::cerr << "Network bot client failed to submit orders for turn " << nextTurn << '.' << std::endl;
+                            success = false;
+                            break;
+                        }
+                        continue;
+                    }
                     break;
                 }
+
+                ++processedTurns;
+                orderSubmittedForCurrentTurn = true;
             }
-            if ( !success ) {
-                break;
-            }
+
             if ( hasExpired( deadline ) ) {
                 std::cerr << "Network bot client timed out waiting for the game to finish." << std::endl;
                 success = false;
@@ -560,7 +633,7 @@ namespace
 
         std::cout << "Network bot client '" << playerName << "': day " << result.days << ", orders " << result.ordersSubmitted << ", prompts "
                   << result.promptResponses << ", hash matches " << result.hashMatches << ", mismatches " << result.hashMismatches << ", resyncs "
-                  << result.resyncsCompleted << ", state hash " << result.finalStateHash << '\n';
+                  << result.resyncsCompleted << ", reconnects " << result.reconnects << ", state hash " << result.finalStateHash << '\n';
 
         client.shutdown();
 

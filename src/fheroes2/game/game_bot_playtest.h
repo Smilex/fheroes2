@@ -62,6 +62,7 @@ namespace Game
         uint32_t ordersSubmitted{ 0 };
         uint32_t promptResponses{ 0 };
         uint32_t resolvedBattles{ 0 };
+        uint32_t stalledDays{ 0 };
         bool gameEnded{ false };
     };
 

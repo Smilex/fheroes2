@@ -243,6 +243,18 @@ int main( int argc, char ** argv )
                     }
                     botOptions.timeoutSeconds = static_cast<uint32_t>( timeout );
                 }
+                else if ( parseValue( "--bot-drop-turn", value ) ) {
+                    char * end = nullptr;
+                    const unsigned long turn = std::strtoul( value.c_str(), &end, 10 );
+                    if ( end == value.c_str() || *end != '\0' || turn == 0 ) {
+                        std::cerr << "Invalid --bot-drop-turn value: " << value << std::endl;
+                        return EXIT_FAILURE;
+                    }
+                    botOptions.dropOnTurn = static_cast<uint32_t>( turn );
+                }
+                else if ( arg == "--bot-drop-decision" ) {
+                    botOptions.dropOnDecision = true;
+                }
                 else if ( parseValue( "--bot-name", value ) ) {
                     if ( value.empty() ) {
                         std::cerr << "Invalid empty --bot-name value." << std::endl;

@@ -64,6 +64,8 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=12345, help="Deterministic bot/world seed")
     parser.add_argument("--port", type=int, default=0, help="Network port (0 chooses a free port)")
     parser.add_argument("--timeout", type=int, default=60, help="Per-process timeout in seconds")
+    parser.add_argument("--drop-turn", type=int, default=0, help="Make each client drop connection before submitting orders on this 1-based turn")
+    parser.add_argument("--drop-decision", action="store_true", help="Make each client drop connection before answering its first resolution prompt")
     parser.add_argument("--no-log", action="store_true", help="Do not print full process logs")
     args = parser.parse_args()
     if args.players < 2 or args.players > 6:
@@ -163,6 +165,10 @@ def main():
             "--bot-name",
             "Bot%d" % index,
         ] + common
+        if args.drop_turn > 0:
+            client_command += ["--bot-drop-turn", str(args.drop_turn)]
+        if args.drop_decision:
+            client_command.append("--bot-drop-decision")
         client_log = log_dir / ("%s_bot%d.log" % (run_id, index))
         log_paths.append(client_log)
         client_proc, client_file = start_process(client_command, client_log)

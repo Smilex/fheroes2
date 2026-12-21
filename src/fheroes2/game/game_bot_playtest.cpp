@@ -21,6 +21,7 @@
 #include "game_bot_playtest.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -35,6 +36,7 @@
 #include "battle_arena.h"
 #include "battle_army.h"
 #include "battle_troop.h"
+#include "castle.h"
 #include "dialog.h"
 #include "game.h"
 #include "game_io.h"
@@ -225,6 +227,78 @@ namespace Game
 
                 if ( collectHeroMoveOrder( orders, *hero, destination ) ) {
                     reserved.insert( destination );
+                }
+            }
+
+            static const std::array<uint32_t, 26> buildPriority = { BUILD_CASTLE,
+                                                                    DWELLING_MONSTER1,
+                                                                    BUILD_TAVERN,
+                                                                    BUILD_MARKETPLACE,
+                                                                    BUILD_THIEVESGUILD,
+                                                                    DWELLING_MONSTER2,
+                                                                    BUILD_MAGEGUILD1,
+                                                                    BUILD_CAPTAIN,
+                                                                    BUILD_WELL,
+                                                                    DWELLING_MONSTER3,
+                                                                    BUILD_STATUE,
+                                                                    BUILD_LEFTTURRET,
+                                                                    BUILD_RIGHTTURRET,
+                                                                    BUILD_MAGEGUILD2,
+                                                                    DWELLING_MONSTER4,
+                                                                    BUILD_WEL2,
+                                                                    BUILD_SPEC,
+                                                                    BUILD_MAGEGUILD3,
+                                                                    DWELLING_MONSTER5,
+                                                                    BUILD_MOAT,
+                                                                    BUILD_MAGEGUILD4,
+                                                                    DWELLING_MONSTER6,
+                                                                    BUILD_MAGEGUILD5,
+                                                                    DWELLING_UPGRADE2,
+                                                                    DWELLING_UPGRADE3,
+                                                                    BUILD_SHIPYARD };
+
+            for ( Castle * castle : kingdom.GetCastles() ) {
+                if ( castle == nullptr || castle->GetColor() != color ) {
+                    continue;
+                }
+
+                for ( const uint32_t building : buildPriority ) {
+                    if ( !castle->AllowBuyBuilding( building ) ) {
+                        continue;
+                    }
+
+                    PlayerOrder order;
+                    order.type = OrderType::BuildCastle;
+                    order.tileIndex = castle->GetIndex();
+                    order.objectIndex = static_cast<int32_t>( building );
+                    orders.orders.push_back( std::move( order ) );
+                    break;
+                }
+
+                static const std::array<uint32_t, 6> dwellings = { DWELLING_MONSTER6, DWELLING_MONSTER5, DWELLING_MONSTER4,
+                                                                   DWELLING_MONSTER3, DWELLING_MONSTER2, DWELLING_MONSTER1 };
+                for ( const uint32_t dwelling : dwellings ) {
+                    if ( !castle->isBuild( dwelling ) ) {
+                        continue;
+                    }
+
+                    const Monster monster( castle->GetRace(), castle->GetActualDwelling( dwelling ) );
+                    if ( !monster.isValid() ) {
+                        continue;
+                    }
+
+                    const uint32_t count = castle->getRecruitLimit( monster, kingdom.GetFunds() );
+                    if ( count == 0 ) {
+                        continue;
+                    }
+
+                    PlayerOrder order;
+                    order.type = OrderType::RecruitCastleMonster;
+                    order.tileIndex = castle->GetIndex();
+                    order.objectIndex = monster.GetID();
+                    order.count = count;
+                    orders.orders.push_back( std::move( order ) );
+                    break;
                 }
             }
         }
@@ -425,6 +499,7 @@ namespace Game
 
         for ( uint32_t day = 0; day < options.maxDays; ++day ) {
             currentWorld.NewDay();
+            const uint64_t dayStartHash = Game::HashAuthoritativeWorldState();
 
             mode = gameResult.checkGameOver();
             if ( mode != fheroes2::GameMode::CANCEL ) {
@@ -516,16 +591,22 @@ namespace Game
                 break;
             }
 
+            if ( Game::HashAuthoritativeWorldState() == dayStartHash ) {
+                ++result.stalledDays;
+                std::cerr << "Bot playtest stalled on day " << currentWorld.CountDay() << ": no authoritative state change." << std::endl;
+            }
+
             result.days = currentWorld.CountDay();
         }
 
         result.days = currentWorld.CountDay();
-        result.finalStateHash = Game::HashWorldState();
+        result.finalStateHash = Game::HashAuthoritativeWorldState();
         result.promptResponses = promptResponses;
 
         std::cout << "Bot playtest: day " << result.days << ", orders " << result.ordersSubmitted << ", prompts " << result.promptResponses << ", battles "
-                  << result.resolvedBattles << ", state hash " << result.finalStateHash << ( result.gameEnded ? " (game ended)" : "" ) << '\n';
+                  << result.resolvedBattles << ", stalled days " << result.stalledDays << ", state hash " << result.finalStateHash
+                  << ( result.gameEnded ? " (game ended)" : "" ) << '\n';
 
-        return result.days > 0 && result.finalStateHash != 0;
+        return result.days > 0 && result.finalStateHash != 0 && result.stalledDays == 0;
     }
 }

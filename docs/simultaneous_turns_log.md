@@ -2375,3 +2375,31 @@ no source edits before Step 0 map; no commits on master.
     all four exited 0 with matching hash `16784759657355305299`.
 - Verification: default Make build 106 passed, 0 failed; GNS ICE-enabled CMake
   build 113 passed, 0 failed.
+
+## Bot fault injection, resync edge cases, management orders and CI
+
+- Bot client fault injection:
+  - Added `ClientSession::dropConnection()` / `ClientGameSession::dropConnectionForReconnect()` and automatic bot
+    client reconnect with preserved endpoint/token and host-reserved slot.
+  - `--bot-drop-turn <n>` drops before submitting orders on turn `n`; the host's `GameResume` triggers order
+    resubmission after reconnect.
+  - `--bot-drop-decision` drops before answering the first forwarded resolution prompt; the host resends the prompt
+    after reconnecting.
+  - `run_bot_players.py` exposes `--drop-turn` and `--drop-decision` and accepts both fault paths.
+- Resync edge coverage:
+  - Added `state.network.state_hash_resync_pending_decision` covering forced mismatch followed by host resync and
+    completion of a pending arena prompt.
+  - Added `state.network.state_hash_resync_spectator` covering spectator hash reporting, mismatch resync, and final
+    verification.
+- Expanded bot orders:
+  - Bots now also record legal castle building and monster recruitment orders through the same order types used by
+    the adventure map UI, without mutating the world during order collection.
+  - Added `state.bot.management_orders`.
+  - Added stall detection to local bot playtests when a completed day produces no authoritative state change.
+- CI/test automation:
+  - Make and CMake workflows run headless order tests and a local bot game after builds on Linux/macOS.
+  - Added a Linux GNS CI job that builds pinned GameNetworkingSockets with `script/network/install_gns.sh`, then runs
+    headless tests, multi-process bot games, drop-turn reconnect, and drop-decision reconnect.
+  - Added a Windows CMake networking job using vcpkg `gamenetworkingsockets` with warnings-as-errors and headless tests.
+- Verification: debug GNS build 116 passed, 0 failed; default Make build 109 passed, 0 failed; local `run_bot_players.py`
+  checks passed for normal, drop-turn, and drop-decision runs.

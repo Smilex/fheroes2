@@ -42,6 +42,11 @@ namespace Game
         uint8_t playerCount{ 2 };
         std::string playerName;
         uint32_t timeoutSeconds{ 60 };
+        // Fault injection for join clients: drop before submitting orders for
+        // this 1-based turn, and/or before answering the first resolution
+        // prompt. The client then reconnects using its reserved slot/token.
+        uint32_t dropOnTurn{ 0 };
+        bool dropOnDecision{ false };
     };
 
     struct NetworkBotResult
@@ -56,6 +61,7 @@ namespace Game
         uint32_t resyncsStarted{ 0 };
         uint32_t resyncsCompleted{ 0 };
         uint32_t resyncFailures{ 0 };
+        uint32_t reconnects{ 0 };
         bool gameEnded{ false };
     };
 

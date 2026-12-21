@@ -182,6 +182,11 @@ jobs:
       run: |
         make -j "$(sysctl -n hw.logicalcpu)"
       env: ${{ matrix.env }}
+    - name: Run headless tests
+      if: ${{ contains( matrix.on, github.event_name ) && matrix.name != 'macOS SDL2 App Bundle' }}
+      run: |
+        ./fheroes2 --order-tests maps/7_deserts.fh2m
+        ./fheroes2 --bot-play maps/7_deserts.fh2m --bot-days 2 --bot-players 2 --bot-seed 12345
     - name: Create packages
       if: ${{ contains( matrix.on, github.event_name ) && matrix.package_name != '' && matrix.tools_package_name != '' }}
       run: |
