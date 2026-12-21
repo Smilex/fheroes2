@@ -40,6 +40,27 @@ namespace Network
     std::vector<uint8_t> serializeBattleEventPayload( const Battle::TraceEvent & event );
     bool deserializeBattleEventPayload( const std::vector<uint8_t> & payload, Battle::TraceEvent & event );
 
+    struct WorldStateMessage
+    {
+        uint64_t revision{ 0 };
+        uint64_t stateHash{ 0 };
+        bool fullResync{ false };
+        std::vector<uint8_t> worldState;
+    };
+
+    std::vector<uint8_t> serializeWorldStateMessage( const WorldStateMessage & message );
+    bool deserializeWorldStateMessage( const std::vector<uint8_t> & payload, WorldStateMessage & message );
+
+    struct StateHashReport
+    {
+        uint64_t revision{ 0 };
+        uint64_t stateHash{ 0 };
+        uint32_t day{ 0 };
+    };
+
+    std::vector<uint8_t> serializeStateHashReport( const StateHashReport & report );
+    bool deserializeStateHashReport( const std::vector<uint8_t> & payload, StateHashReport & report );
+
     std::vector<uint8_t> serializeInteractiveBattleStart( uint32_t battleId, uint64_t battleSeed, const Battle::Setup & setup );
     bool deserializeInteractiveBattleStart( const std::vector<uint8_t> & payload, uint32_t & battleId, uint64_t & battleSeed, Battle::Setup & setup );
     std::vector<uint8_t> serializeInteractiveBattleResult( uint32_t battleId, const std::vector<Battle::CommandBatch> & batches );
@@ -84,6 +105,8 @@ namespace Network
     constexpr uint8_t gameResolutionResultFormatVersion = 1;
     constexpr uint8_t gameInteractiveBattleFormatVersion = 2;
     constexpr uint8_t gameResolutionDecisionFormatVersion = 3;
+    constexpr uint8_t gameWorldStateFormatVersion = 1;
+    constexpr uint8_t gameStateHashReportFormatVersion = 1;
     constexpr uint32_t maxGameMessageCollectionSize = 100000U;
     constexpr uint32_t maxGameMessagePayloadSize = 16U * 1024U * 1024U;
 }

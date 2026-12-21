@@ -2318,3 +2318,24 @@ no source edits before Step 0 map; no commits on master.
 - Headless game-over handling now suppresses victory/defeat dialogs, videos, and audio calls so bot runs can end
   naturally without a display.
 - Verification: GNS ICE-enabled CMake build 112 passed, 0 failed.
+
+## State hash reports and resync
+
+- Protocol version bumped to 19; added `StateHashReport` message plus codecs for wrapped `WorldStateMessage`
+  (revision, state hash, full-resync flag, snapshot) and `StateHashReport` (revision, state hash, day).
+- Added `Game::HashAuthoritativeWorldState()` which excludes local presentation state (current player and per-player
+  focus) so host and client hashes are comparable.
+- Clients compute their canonical state hash after applying each authoritative snapshot and report it to the host.
+  Host keeps per-peer expected revision/hash, counts matches/mismatches, logs mismatches, and ignores stale reports.
+- Host-driven in-session resync:
+  - A mismatch triggers a unicast full-resync snapshot for that peer; pending decision/battle-turn requests are
+    re-armed so the host can resend them after recovery.
+  - While resyncing, the client blocks orders, live moves, decisions, battle commands, and battle settings, clears
+    pending live-move previews and deferred snapshots, applies the snapshot, and reports the new hash.
+  - After three consecutive mismatches the host records a failure and disconnects the peer through the existing
+    reconnect/reserved-slot path.
+- Added `HostSession::disconnectPeer()` to synthesize the normal disconnected event when resync recovery fails.
+- Added `state.network.state_hash_resync` covering initial hash matches, forced client corruption, resync recovery,
+  and repeated corruption leading to disconnect. Extended `state.network.game_messages` codec round-trip and
+  malformed-input checks.
+- Verification: GNS ICE-enabled CMake build 113 passed, 0 failed.

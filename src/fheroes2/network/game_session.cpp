@@ -40,6 +40,7 @@
 #include "heroes.h"
 #include "kingdom.h"
 #include "localevent.h"
+#include "logging.h"
 #include "maps.h"
 #include "players.h"
 #include "protocol.h"
@@ -65,15 +66,7 @@ namespace Network
             return humanColors[slot];
         }
 
-        uint64_t hashStateBytes( const std::vector<uint8_t> & state )
-        {
-            uint64_t hash = 14695981039346656037ULL;
-            for ( const uint8_t byte : state ) {
-                hash ^= byte;
-                hash *= 1099511628211ULL;
-            }
-            return hash;
-        }
+        constexpr uint32_t maxStateResyncAttempts{ 2 };
 
         bool splitLiveMoveOrders( const TurnOrders & orders, PlayerColor & color, std::vector<PlayerOrder> & prefix, PlayerOrder & moveOrder )
         {
@@ -492,17 +485,91 @@ namespace Network
         return true;
     }
 
+    bool HostGameSession::broadcastWorldStatePayload( const std::vector<uint8_t> & state, const uint64_t stateHash )
+    {
+        if ( state.empty() ) {
+            return false;
+        }
+
+        ++_worldStateRevision;
+        WorldStateMessage message;
+        message.revision = _worldStateRevision;
+        message.stateHash = stateHash;
+        message.fullResync = false;
+        message.worldState = state;
+
+        const std::vector<uint8_t> payload = serializeWorldStateMessage( message );
+        if ( payload.empty() || !_session.broadcast( MessageType::WorldState, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
+            return false;
+        }
+
+        _lastWorldStateHash = stateHash;
+        _lastWorldStatePayload = state;
+        for ( const PeerId peer : _session.joinedPeers() ) {
+            _peerStateExpectations[peer] = StateHashExpectation{ _worldStateRevision, stateHash };
+        }
+        return true;
+    }
+
     bool HostGameSession::broadcastWorldState()
     {
         const std::vector<uint8_t> state = Game::SerializeWorldState();
         if ( state.empty() ) {
             return false;
         }
-        if ( !_session.broadcast( MessageType::WorldState, state, Channel::Control, SendMode::ReliableOrdered ) ) {
+        return broadcastWorldStatePayload( state, Game::HashAuthoritativeWorldState() );
+    }
+
+    bool HostGameSession::sendWorldStateToPeer( const PeerId peer, const std::vector<uint8_t> & state, const uint64_t revision, const uint64_t stateHash,
+                                                const bool fullResync )
+    {
+        if ( peer == INVALID_PEER_ID || state.empty() ) {
             return false;
         }
-        _lastWorldStateHash = hashStateBytes( state );
+
+        WorldStateMessage message;
+        message.revision = revision;
+        message.stateHash = stateHash;
+        message.fullResync = fullResync;
+        message.worldState = state;
+
+        const std::vector<uint8_t> payload = serializeWorldStateMessage( message );
+        if ( payload.empty() || !_session.send( peer, MessageType::WorldState, payload, Channel::Control, SendMode::ReliableOrdered ) ) {
+            return false;
+        }
+
+        _peerStateExpectations[peer] = StateHashExpectation{ revision, stateHash };
         return true;
+    }
+
+    uint32_t HostGameSession::stateHashMatches() const
+    {
+        return _stateHashMatches;
+    }
+
+    uint32_t HostGameSession::stateHashMismatches() const
+    {
+        return _stateHashMismatches;
+    }
+
+    uint32_t HostGameSession::stateResyncsStarted() const
+    {
+        return _stateResyncsStarted;
+    }
+
+    uint32_t HostGameSession::stateResyncFailures() const
+    {
+        return _stateResyncFailures;
+    }
+
+    uint64_t HostGameSession::lastWorldStateRevision() const
+    {
+        return _worldStateRevision;
+    }
+
+    const std::string & HostGameSession::lastStateMismatch() const
+    {
+        return _lastStateMismatch;
     }
 
     bool HostGameSession::broadcastLiveMoveStart( const PlayerColor color, const PlayerOrder & order )
@@ -528,15 +595,11 @@ namespace Network
         if ( state.empty() ) {
             return false;
         }
-        const uint64_t stateHash = hashStateBytes( state );
+        const uint64_t stateHash = Game::HashAuthoritativeWorldState();
         if ( stateHash == _lastWorldStateHash ) {
             return true;
         }
-        if ( !_session.broadcast( MessageType::WorldState, state, Channel::Control, SendMode::ReliableOrdered ) ) {
-            return false;
-        }
-        _lastWorldStateHash = stateHash;
-        return true;
+        return broadcastWorldStatePayload( state, stateHash );
     }
 
     bool HostGameSession::broadcastLobbyState( const LobbyStateMessage & state )
@@ -635,9 +698,13 @@ namespace Network
         const bool orderRequested = _orderingPhase && color != PlayerColor::NONE && color != _localColor && _remoteOrders.find( color ) == _remoteOrders.end();
         _session.send( peer, MessageType::GameResume, { static_cast<uint8_t>( orderRequested ? 1 : 0 ) }, Channel::Control, SendMode::ReliableOrdered );
 
-        const std::vector<uint8_t> state = !_turnStartState.empty() ? _turnStartState : Game::SerializeWorldState();
+        std::vector<uint8_t> state = _lastWorldStatePayload;
+        if ( state.empty() ) {
+            state = !_turnStartState.empty() ? _turnStartState : Game::SerializeWorldState();
+        }
         if ( !state.empty() ) {
-            _session.send( peer, MessageType::WorldState, state, Channel::Control, SendMode::ReliableOrdered );
+            const uint64_t stateHash = ( state == _lastWorldStatePayload ) ? _lastWorldStateHash : Game::HashAuthoritativeWorldState();
+            sendWorldStateToPeer( peer, state, _worldStateRevision, stateHash, true );
         }
 
         if ( _orderingPhase ) {
@@ -1009,6 +1076,8 @@ namespace Network
                 }
                 _peerColors.erase( iter );
             }
+            _peerStateExpectations.erase( event.peer );
+            _peerResyncAttempts.erase( event.peer );
             break;
         }
         case SessionEventType::ConnectionFailed:
@@ -1053,6 +1122,61 @@ namespace Network
                 break;
             }
             if ( event.message.type == MessageType::LobbyStart ) {
+                break;
+            }
+            if ( event.message.type == MessageType::StateHashReport ) {
+                StateHashReport report;
+                const auto expectationIter = _peerStateExpectations.find( event.peer );
+                if ( expectationIter == _peerStateExpectations.end() || !deserializeStateHashReport( event.message.payload, report ) ) {
+                    break;
+                }
+                if ( report.revision != expectationIter->second.revision ) {
+                    break;
+                }
+                if ( report.stateHash == expectationIter->second.stateHash ) {
+                    ++_stateHashMatches;
+                    _peerResyncAttempts.erase( event.peer );
+                    break;
+                }
+
+                ++_stateHashMismatches;
+                _lastStateMismatch = "peer " + std::to_string( event.peer ) + " revision " + std::to_string( report.revision ) + " day "
+                                     + std::to_string( report.day ) + " expected " + std::to_string( expectationIter->second.stateHash ) + " actual "
+                                     + std::to_string( report.stateHash );
+                ERROR_LOG( "Network state hash mismatch: " << _lastStateMismatch )
+
+                const uint32_t attempts = ++_peerResyncAttempts[event.peer];
+                if ( attempts > maxStateResyncAttempts ) {
+                    ++_stateResyncFailures;
+                    _peerStateExpectations.erase( event.peer );
+                    _peerResyncAttempts.erase( event.peer );
+                    _session.disconnectPeer( event.peer );
+                    break;
+                }
+
+                if ( event.peer == _pendingDecisionPeer ) {
+                    _pendingDecisionPeer = INVALID_PEER_ID;
+                }
+                if ( event.peer == _pendingBattleTurnPeer ) {
+                    _pendingBattleTurnPeer = INVALID_PEER_ID;
+                    _pendingBattleTurnValid = false;
+                    _pendingBattleTurnReady = false;
+                }
+
+                std::vector<uint8_t> resyncState = _lastWorldStatePayload;
+                uint64_t resyncRevision = _worldStateRevision;
+                uint64_t resyncHash = _lastWorldStateHash;
+                if ( resyncState.empty() ) {
+                    resyncState = Game::SerializeWorldState();
+                    resyncRevision = ++_worldStateRevision;
+                    resyncHash = Game::HashAuthoritativeWorldState();
+                }
+                if ( resyncState.empty() || !sendWorldStateToPeer( event.peer, resyncState, resyncRevision, resyncHash, true ) ) {
+                    ++_stateResyncFailures;
+                    _session.disconnectPeer( event.peer );
+                    break;
+                }
+                ++_stateResyncsStarted;
                 break;
             }
 
@@ -1807,6 +1931,13 @@ namespace Network
         _turnStatus = TurnStatusMessage{};
         _lastChangedAIHeroId = -1;
         _lastAppliedWorldState.clear();
+        _pendingLiveMoves.clear();
+        _deferredWorldStates.clear();
+        _latestWorldStateMessage = WorldStateMessage{};
+        _hasLatestWorldState = false;
+        _resyncing = false;
+        _lastStateHash = 0;
+        _lastStateRevision = 0;
         _allyBattleStream.reset();
         _interactiveBattleSession.reset();
         _pendingInteractiveBattles.clear();
@@ -1969,6 +2100,31 @@ namespace Network
         return _worldStateUpdates;
     }
 
+    bool ClientGameSession::isResyncing() const
+    {
+        return _resyncing;
+    }
+
+    uint32_t ClientGameSession::stateHashMismatchCount() const
+    {
+        return _stateHashMismatches;
+    }
+
+    uint32_t ClientGameSession::stateResyncCompletedCount() const
+    {
+        return _stateResyncsCompleted;
+    }
+
+    uint64_t ClientGameSession::lastStateHash() const
+    {
+        return _lastStateHash;
+    }
+
+    uint64_t ClientGameSession::lastStateRevision() const
+    {
+        return _lastStateRevision;
+    }
+
     uint32_t ClientGameSession::turnStarts() const
     {
         return _turnStarts;
@@ -1986,7 +2142,7 @@ namespace Network
 
     bool ClientGameSession::submitBattleSettings()
     {
-        if ( !_joined || _spectator || _localColor == PlayerColor::NONE ) {
+        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || _resyncing ) {
             return false;
         }
 
@@ -2014,7 +2170,7 @@ namespace Network
 
     bool ClientGameSession::submitOrders( const TurnOrders & orders )
     {
-        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || orders.color != _localColor ) {
+        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || _resyncing || orders.color != _localColor ) {
             return false;
         }
 
@@ -2035,7 +2191,8 @@ namespace Network
         PlayerColor color = PlayerColor::NONE;
         std::vector<PlayerOrder> prefix;
         PlayerOrder moveOrder;
-        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || !splitLiveMoveOrders( orders, color, prefix, moveOrder ) || color != _localColor ) {
+        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || _resyncing || !splitLiveMoveOrders( orders, color, prefix, moveOrder )
+             || color != _localColor ) {
             return false;
         }
 
@@ -2052,7 +2209,7 @@ namespace Network
 
     bool ClientGameSession::submitLiveMove( const PlayerOrder & order )
     {
-        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || order.type != OrderType::MoveHero ) {
+        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || _resyncing || order.type != OrderType::MoveHero ) {
             return false;
         }
 
@@ -2170,7 +2327,7 @@ namespace Network
 
     bool ClientGameSession::submitBattleTurnResponse( const uint32_t battleId, const Battle::CommandBatch & batch )
     {
-        if ( !_joined || _spectator ) {
+        if ( !_joined || _spectator || _resyncing ) {
             return false;
         }
         BattleTurnResponse response;
@@ -2198,12 +2355,12 @@ namespace Network
         if ( payload.empty() ) {
             return false;
         }
-        return applyWorldStatePayload( payload );
+        return applyWorldStatePayload( payload, false, 0, 0, false );
     }
 
     bool ClientGameSession::submitResolutionDecision( const uint32_t requestId, const std::vector<DecisionOrder> & decisions )
     {
-        if ( !_joined || _spectator ) {
+        if ( !_joined || _spectator || _resyncing ) {
             return false;
         }
         const std::vector<uint8_t> payload = serializeResolutionDecisionResponse( requestId, decisions );
@@ -2223,7 +2380,7 @@ namespace Network
 
     bool ClientGameSession::submitInteractiveBattleResult( const uint32_t battleId, const std::vector<Battle::CommandBatch> & batches )
     {
-        if ( !_joined || _spectator ) {
+        if ( !_joined || _spectator || _resyncing ) {
             return false;
         }
         const std::vector<uint8_t> payload = serializeInteractiveBattleResult( battleId, batches );
@@ -2235,7 +2392,7 @@ namespace Network
 
     bool ClientGameSession::submitInteractiveBattleEvent( const uint32_t battleId, const Battle::TraceEvent & event )
     {
-        if ( !_joined || _spectator ) {
+        if ( !_joined || _spectator || _resyncing ) {
             return false;
         }
         const std::vector<uint8_t> payload = serializeRelayedBattleEvent( battleId, event );
@@ -2259,7 +2416,8 @@ namespace Network
         return true;
     }
 
-    bool ClientGameSession::applyWorldStatePayload( const std::vector<uint8_t> & payload )
+    bool ClientGameSession::applyWorldStatePayload( const std::vector<uint8_t> & payload, const bool reportHash, const uint64_t revision,
+                                                    const uint64_t expectedHash, const bool fullResync )
     {
         _lastChangedAIHeroId = -1;
 
@@ -2275,6 +2433,13 @@ namespace Network
         }
 
         if ( !Game::DeserializeWorldState( payload ) ) {
+            if ( reportHash ) {
+                ++_stateHashMismatches;
+                _resyncing = true;
+                _lastStateRevision = revision;
+                _lastStateHash = Game::HashAuthoritativeWorldState();
+                sendStateHashReport();
+            }
             return false;
         }
 
@@ -2299,7 +2464,50 @@ namespace Network
         _lastAppliedWorldState = payload;
         _worldSynced = true;
         ++_worldStateUpdates;
+
+        if ( reportHash ) {
+            _lastStateRevision = revision;
+            _lastStateHash = Game::HashAuthoritativeWorldState();
+            if ( _lastStateHash == expectedHash ) {
+                if ( _resyncing || fullResync ) {
+                    if ( _resyncing ) {
+                        ++_stateResyncsCompleted;
+                    }
+                }
+                _resyncing = false;
+            }
+            else {
+                ++_stateHashMismatches;
+                _resyncing = true;
+            }
+            sendStateHashReport();
+        }
         return true;
+    }
+
+    void ClientGameSession::applyWorldStateMessage( const WorldStateMessage & message )
+    {
+        if ( message.fullResync ) {
+            _pendingLiveMoves.clear();
+            _deferredWorldStates.clear();
+        }
+        applyWorldStatePayload( message.worldState, true, message.revision, message.stateHash, message.fullResync );
+    }
+
+    void ClientGameSession::sendStateHashReport()
+    {
+        if ( !_joined ) {
+            return;
+        }
+
+        StateHashReport report;
+        report.revision = _lastStateRevision;
+        report.stateHash = _lastStateHash;
+        report.day = world.CountDay();
+        const std::vector<uint8_t> payload = serializeStateHashReport( report );
+        if ( !payload.empty() ) {
+            _session.send( MessageType::StateHashReport, payload, Channel::Control, SendMode::ReliableOrdered );
+        }
     }
 
     const std::vector<uint8_t> & ClientGameSession::lastAppliedWorldState() const
@@ -2336,9 +2544,10 @@ namespace Network
             return false;
         }
 
-        std::vector<uint8_t> payload = std::move( _deferredWorldStates.front() );
+        WorldStateMessage message = std::move( _deferredWorldStates.front() );
         _deferredWorldStates.pop_front();
-        return applyWorldStatePayload( payload );
+        applyWorldStateMessage( message );
+        return true;
     }
 
     void ClientGameSession::applyDeferredWorldStates()
@@ -2375,7 +2584,7 @@ namespace Network
         _session.process();
         const std::vector<SessionEvent> events = _session.takeEvents();
         _hasLatestWorldState = false;
-        _latestWorldStatePayload.clear();
+        _latestWorldStateMessage = WorldStateMessage{};
         for ( const SessionEvent & event : events ) {
             handleSessionEvent( event );
         }
@@ -2383,14 +2592,14 @@ namespace Network
             clearPersistedReconnectSession();
         }
         if ( _hasLatestWorldState ) {
-            if ( !_pendingLiveMoves.empty() ) {
-                _deferredWorldStates.push_back( std::move( _latestWorldStatePayload ) );
+            if ( !_latestWorldStateMessage.fullResync && !_pendingLiveMoves.empty() ) {
+                _deferredWorldStates.push_back( std::move( _latestWorldStateMessage ) );
             }
             else {
-                applyWorldStatePayload( _latestWorldStatePayload );
+                applyWorldStateMessage( _latestWorldStateMessage );
             }
             _hasLatestWorldState = false;
-            _latestWorldStatePayload.clear();
+            _latestWorldStateMessage = WorldStateMessage{};
         }
     }
 
@@ -2413,8 +2622,11 @@ namespace Network
             _lastAppliedWorldState.clear();
             _pendingLiveMoves.clear();
             _deferredWorldStates.clear();
-            _latestWorldStatePayload.clear();
+            _latestWorldStateMessage = WorldStateMessage{};
             _hasLatestWorldState = false;
+            _resyncing = false;
+            _lastStateHash = 0;
+            _lastStateRevision = 0;
             _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
             if ( _spectatorStream ) {
@@ -2449,8 +2661,11 @@ namespace Network
             _lastChangedAIHeroId = -1;
             _pendingLiveMoves.clear();
             _deferredWorldStates.clear();
-            _latestWorldStatePayload.clear();
+            _latestWorldStateMessage = WorldStateMessage{};
             _hasLatestWorldState = false;
+            _resyncing = false;
+            _lastStateHash = 0;
+            _lastStateRevision = 0;
             _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
             if ( _spectatorStream ) {
@@ -2483,8 +2698,11 @@ namespace Network
             _lastChangedAIHeroId = -1;
             _pendingLiveMoves.clear();
             _deferredWorldStates.clear();
-            _latestWorldStatePayload.clear();
+            _latestWorldStateMessage = WorldStateMessage{};
             _hasLatestWorldState = false;
+            _resyncing = false;
+            _lastStateHash = 0;
+            _lastStateRevision = 0;
             _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
             if ( _spectatorStream ) {
@@ -2511,6 +2729,11 @@ namespace Network
             _localReady = false;
             _turnStatus = TurnStatusMessage{};
             _lastChangedAIHeroId = -1;
+            _pendingLiveMoves.clear();
+            _deferredWorldStates.clear();
+            _latestWorldStateMessage = WorldStateMessage{};
+            _hasLatestWorldState = false;
+            _resyncing = false;
             _allyBattleStream.reset();
             if ( _spectatorStream ) {
                 _spectatorStream->reset();
@@ -2524,12 +2747,15 @@ namespace Network
             break;
         case SessionEventType::MessageReceived: {
             if ( event.message.type == MessageType::WorldState ) {
-                if ( !_pendingLiveMoves.empty() ) {
-                    _deferredWorldStates.push_back( event.message.payload );
-                }
-                else {
-                    _latestWorldStatePayload = event.message.payload;
-                    _hasLatestWorldState = true;
+                WorldStateMessage stateMessage;
+                if ( deserializeWorldStateMessage( event.message.payload, stateMessage ) ) {
+                    if ( !stateMessage.fullResync && !_pendingLiveMoves.empty() ) {
+                        _deferredWorldStates.push_back( std::move( stateMessage ) );
+                    }
+                    else {
+                        _latestWorldStateMessage = std::move( stateMessage );
+                        _hasLatestWorldState = true;
+                    }
                 }
             }
             else if ( event.message.type == MessageType::LiveMoveStart ) {

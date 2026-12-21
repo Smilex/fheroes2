@@ -4886,6 +4886,50 @@ return false;
             return false;
         }
 
+        Network::WorldStateMessage worldStateMessage;
+        worldStateMessage.revision = 42;
+        worldStateMessage.stateHash = 0x123456789ABCDEF0ULL;
+        worldStateMessage.fullResync = true;
+        worldStateMessage.worldState = { 1, 2, 3, 4 };
+        const std::vector<uint8_t> worldStatePayload = Network::serializeWorldStateMessage( worldStateMessage );
+        Network::WorldStateMessage decodedWorldStateMessage;
+        if ( worldStatePayload.empty() || !Network::deserializeWorldStateMessage( worldStatePayload, decodedWorldStateMessage )
+             || decodedWorldStateMessage.revision != worldStateMessage.revision || decodedWorldStateMessage.stateHash != worldStateMessage.stateHash
+             || !decodedWorldStateMessage.fullResync || decodedWorldStateMessage.worldState != worldStateMessage.worldState ) {
+            return false;
+        }
+        std::vector<uint8_t> malformedWorldState = worldStatePayload;
+        malformedWorldState.push_back( 0 );
+        if ( Network::deserializeWorldStateMessage( malformedWorldState, decodedWorldStateMessage )
+             || Network::deserializeWorldStateMessage( std::vector<uint8_t>( worldStatePayload.begin(), worldStatePayload.end() - 1 ),
+                                                       decodedWorldStateMessage ) ) {
+            return false;
+        }
+        Network::WorldStateMessage emptyWorldState = worldStateMessage;
+        emptyWorldState.worldState.clear();
+        if ( !Network::serializeWorldStateMessage( emptyWorldState ).empty() ) {
+            return false;
+        }
+
+        Network::StateHashReport stateHashReport;
+        stateHashReport.revision = 99;
+        stateHashReport.stateHash = 0x0FEDCBA987654321ULL;
+        stateHashReport.day = 7;
+        const std::vector<uint8_t> stateHashPayload = Network::serializeStateHashReport( stateHashReport );
+        Network::StateHashReport decodedStateHashReport;
+        if ( stateHashPayload.empty() || !Network::deserializeStateHashReport( stateHashPayload, decodedStateHashReport )
+             || decodedStateHashReport.revision != stateHashReport.revision || decodedStateHashReport.stateHash != stateHashReport.stateHash
+             || decodedStateHashReport.day != stateHashReport.day ) {
+            return false;
+        }
+        std::vector<uint8_t> malformedStateHash = stateHashPayload;
+        malformedStateHash.push_back( 0 );
+        if ( Network::deserializeStateHashReport( malformedStateHash, decodedStateHashReport )
+             || Network::deserializeStateHashReport( std::vector<uint8_t>( stateHashPayload.begin(), stateHashPayload.end() - 1 ),
+                                                     decodedStateHashReport ) ) {
+            return false;
+        }
+
         client.shutdown();
         host.shutdown();
         return true;
@@ -9101,6 +9145,204 @@ return false;
         return totalOrders > 0;
     }
 
+    class StateCorruptingTransport final : public Network::Transport
+    {
+    public:
+        StateCorruptingTransport( std::unique_ptr<Network::Transport> inner, const PlayerColor color )
+            : _inner( std::move( inner ) )
+            , _color( color )
+        {}
+
+        uint32_t corruptionsRemaining{ 0 };
+
+        bool listen( const Network::Endpoint & endpoint ) override
+        {
+            return _inner->listen( endpoint );
+        }
+
+        bool connect( const Network::Endpoint & endpoint ) override
+        {
+            return _inner->connect( endpoint );
+        }
+
+        void shutdown() override
+        {
+            _inner->shutdown();
+        }
+
+        void poll() override
+        {
+            _inner->poll();
+        }
+
+        bool send( const Network::PeerId peer, const Network::Channel channel, const Network::SendMode mode, const std::vector<uint8_t> & payload ) override
+        {
+            return _inner->send( peer, channel, mode, payload );
+        }
+
+        bool broadcast( const Network::Channel channel, const Network::SendMode mode, const std::vector<uint8_t> & payload,
+                        const Network::PeerId exceptPeer = Network::INVALID_PEER_ID ) override
+        {
+            return _inner->broadcast( channel, mode, payload, exceptPeer );
+        }
+
+        void disconnect( const Network::PeerId peer ) override
+        {
+            _inner->disconnect( peer );
+        }
+
+        std::vector<Network::Event> takeEvents() override
+        {
+            std::vector<Network::Event> events = _inner->takeEvents();
+            if ( corruptionsRemaining == 0 ) {
+                return events;
+            }
+
+            for ( Network::Event & event : events ) {
+                if ( event.type != Network::Event::Type::MessageReceived ) {
+                    continue;
+                }
+
+                Network::ProtocolMessage protocolMessage;
+                if ( !Network::deserializeProtocolMessage( event.message.payload, protocolMessage )
+                     || protocolMessage.type != Network::MessageType::WorldState ) {
+                    continue;
+                }
+
+                Network::WorldStateMessage worldStateMessage;
+                if ( !Network::deserializeWorldStateMessage( protocolMessage.payload, worldStateMessage )
+                     || !Game::DeserializeWorldState( worldStateMessage.worldState ) ) {
+                    continue;
+                }
+
+                World::Get().GetKingdom( _color ).AddFundsResource( Funds( Resource::GOLD, 77 ) );
+                worldStateMessage.worldState = Game::SerializeWorldState();
+                protocolMessage.payload = Network::serializeWorldStateMessage( worldStateMessage );
+                if ( protocolMessage.payload.empty() ) {
+                    continue;
+                }
+                const std::vector<uint8_t> encodedMessage = Network::serializeProtocolMessage( protocolMessage );
+                if ( encodedMessage.empty() ) {
+                    continue;
+                }
+
+                event.message.payload = encodedMessage;
+                --corruptionsRemaining;
+                break;
+            }
+            return events;
+        }
+
+        std::vector<Network::PeerId> peers() const override
+        {
+            return _inner->peers();
+        }
+
+        Network::ConnectionDiagnostics connectionDiagnostics( const Network::PeerId peer ) const override
+        {
+            return _inner->connectionDiagnostics( peer );
+        }
+
+        Network::TransportServiceStatus serviceStatus() const override
+        {
+            return _inner->serviceStatus();
+        }
+
+        Network::PortMappingResult portMappingResult() const override
+        {
+            return _inner->portMappingResult();
+        }
+
+    private:
+        std::unique_ptr<Network::Transport> _inner;
+        PlayerColor _color{ PlayerColor::NONE };
+    };
+
+    bool testNetworkStateHashResync( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        conf.setBattleAutoResolve( true );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto rawClientTransport = network.createTransport();
+        if ( !hostTransport || !rawClientTransport ) {
+            return false;
+        }
+        auto clientTransport = std::make_unique<StateCorruptingTransport>( std::move( rawClientTransport ), humanColors[0] );
+        StateCorruptingTransport & fault = *clientTransport;
+
+        Network::HostGameSession host( *hostTransport, "hash-resync-map", humanColors, "HostHash" );
+        Network::ClientGameSession client( *clientTransport, "hash-resync-map", "ClientHash", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24706 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 16 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() ) {
+            return false;
+        }
+
+        if ( !host.syncWorldState() ) {
+            return false;
+        }
+        client.process();
+        host.process();
+        if ( host.stateHashMatches() != 1 || host.stateHashMismatches() != 0 || host.stateResyncsStarted() != 0 || client.stateHashMismatchCount() != 0
+             || !client.isWorldSynced() || client.lastStateHash() == 0 ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> expectedState = Game::SerializeWorldState();
+        const uint64_t expectedHash = Game::HashAuthoritativeWorldState();
+        fault.corruptionsRemaining = 1;
+        if ( !host.syncWorldState() ) {
+            return false;
+        }
+        client.process();
+        if ( !Game::DeserializeWorldState( expectedState ) ) {
+            return false;
+        }
+        host.process();
+        if ( client.stateHashMismatchCount() != 1 || !client.isResyncing() || host.stateHashMismatches() != 1 || host.stateResyncsStarted() != 1
+             || host.lastStateMismatch().empty() ) {
+            return false;
+        }
+
+        client.process();
+        if ( client.isResyncing() || client.stateResyncCompletedCount() != 1 || client.lastStateHash() != expectedHash ) {
+            return false;
+        }
+        host.process();
+        if ( host.stateResyncFailures() != 0 || host.stateHashMatches() < 2 ) {
+            return false;
+        }
+
+        fault.corruptionsRemaining = 10;
+        if ( !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !client.isConnectionFailed(); ++i ) {
+            client.process();
+            host.process();
+        }
+        if ( host.stateResyncFailures() == 0 || !client.isConnectionFailed() ) {
+            return false;
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return true;
+    }
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -10637,6 +10879,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.remote_reward_chest", [&mapPath]() { return testNetworkRemoteRewardChest( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
         { "state.network.bot_loopback", [&mapPath]() { return testNetworkBotLoopback( mapPath ); } },
+        { "state.network.state_hash_resync", [&mapPath]() { return testNetworkStateHashResync( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },
         { "state.network.gns_game_flow", [&mapPath]() { return testNetworkGnsGameFlow( mapPath ); } },

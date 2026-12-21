@@ -32,6 +32,7 @@
 
 #include "battle.h"
 #include "color.h"
+#include "game_messages.h"
 #include "game_network.h"
 #include "game_turn_orders.h"
 #include "session.h"
@@ -130,6 +131,12 @@ namespace Network
 
         bool syncWorldState();
         bool syncWorldStateIfChanged();
+        uint32_t stateHashMatches() const;
+        uint32_t stateHashMismatches() const;
+        uint32_t stateResyncsStarted() const;
+        uint32_t stateResyncFailures() const;
+        uint64_t lastWorldStateRevision() const;
+        const std::string & lastStateMismatch() const;
         bool broadcastLobbyState( const LobbyStateMessage & state );
         bool broadcastAITurnStart( PlayerColor color );
         bool broadcastAITurnEnd();
@@ -175,6 +182,8 @@ namespace Network
         bool sendTurnStatusToPeer( PeerId peer, TurnStatusState state, const std::vector<PlayerColor> & colors = {} );
         void sendReconnectResume( PeerId peer, PlayerColor color );
         bool broadcastWorldState();
+        bool broadcastWorldStatePayload( const std::vector<uint8_t> & state, uint64_t stateHash );
+        bool sendWorldStateToPeer( PeerId peer, const std::vector<uint8_t> & state, uint64_t revision, uint64_t stateHash, bool fullResync );
         bool broadcastLiveMoveStart( PlayerColor color, const PlayerOrder & order );
         bool broadcastBattleEvent( const Battle::TraceEvent & event, PeerId exceptPeer = INVALID_PEER_ID );
         bool broadcastBattleView( uint8_t attackerColor, uint8_t defenderColor, bool interactive );
@@ -197,7 +206,21 @@ namespace Network
         TurnOrders _localOrders;
         bool _hasLocalOrders{ false };
         std::vector<uint8_t> _turnStartState;
+        std::vector<uint8_t> _lastWorldStatePayload;
         uint64_t _lastWorldStateHash{ 0 };
+        uint64_t _worldStateRevision{ 0 };
+        struct StateHashExpectation
+        {
+            uint64_t revision{ 0 };
+            uint64_t stateHash{ 0 };
+        };
+        std::map<PeerId, StateHashExpectation> _peerStateExpectations;
+        std::map<PeerId, uint32_t> _peerResyncAttempts;
+        uint32_t _stateHashMatches{ 0 };
+        uint32_t _stateHashMismatches{ 0 };
+        uint32_t _stateResyncsStarted{ 0 };
+        uint32_t _stateResyncFailures{ 0 };
+        std::string _lastStateMismatch;
         uint64_t _battleSeed{ 0 };
         std::vector<Game::NetworkCheat> _activeCheats;
         struct PendingLiveMove
@@ -301,6 +324,12 @@ namespace Network
         void clearResumedOrderRequest();
         void promoteResumedOrderRequest();
 
+        bool isResyncing() const;
+        uint32_t stateHashMismatchCount() const;
+        uint32_t stateResyncCompletedCount() const;
+        uint64_t lastStateHash() const;
+        uint64_t lastStateRevision() const;
+
         bool submitOrders( const TurnOrders & orders );
         bool submitLiveMove( const TurnOrders & orders );
         bool submitLiveMove( const PlayerOrder & order );
@@ -331,7 +360,9 @@ namespace Network
 
     private:
         void handleSessionEvent( const SessionEvent & event );
-        bool applyWorldStatePayload( const std::vector<uint8_t> & payload );
+        bool applyWorldStatePayload( const std::vector<uint8_t> & payload, bool reportHash, uint64_t revision, uint64_t expectedHash, bool fullResync );
+        void applyWorldStateMessage( const WorldStateMessage & message );
+        void sendStateHashReport();
         void loadPersistedReconnectSession( const Endpoint & endpoint );
         void persistReconnectSession();
         void clearPersistedReconnectSession();
@@ -368,10 +399,15 @@ namespace Network
         bool _interactiveBattleIncoming{ false };
         uint32_t _interactiveBattleId{ 0 };
         std::deque<PendingResolutionDecision> _pendingDecisionRequests;
-        std::deque<std::vector<uint8_t>> _deferredWorldStates;
-        std::vector<uint8_t> _latestWorldStatePayload;
+        std::deque<WorldStateMessage> _deferredWorldStates;
+        WorldStateMessage _latestWorldStateMessage;
         std::vector<uint8_t> _lastAppliedWorldState;
         bool _hasLatestWorldState{ false };
+        bool _resyncing{ false };
+        uint32_t _stateHashMismatches{ 0 };
+        uint32_t _stateResyncsCompleted{ 0 };
+        uint64_t _lastStateHash{ 0 };
+        uint64_t _lastStateRevision{ 0 };
         std::unique_ptr<BattleSpectatorStream> _spectatorStream;
         std::unique_ptr<BattleSpectatorStream> _allyBattleStream;
     };

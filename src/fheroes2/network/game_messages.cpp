@@ -59,6 +59,23 @@ namespace Network
             }
         }
 
+        void writeU64( OStreamBase & stream, const uint64_t value )
+        {
+            stream.put32( static_cast<uint32_t>( value >> 32 ) );
+            stream.put32( static_cast<uint32_t>( value & 0xFFFFFFFFULL ) );
+        }
+
+        bool readU64( IStreamBase & stream, uint64_t & value )
+        {
+            const uint32_t high = stream.get32();
+            const uint32_t low = stream.get32();
+            if ( stream.fail() ) {
+                return false;
+            }
+            value = ( static_cast<uint64_t>( high ) << 32 ) | static_cast<uint64_t>( low );
+            return true;
+        }
+
         bool readString( IStreamBase & stream, std::string & value )
         {
             const uint32_t size = stream.get32();
@@ -285,6 +302,90 @@ namespace Network
     bool deserializeBattleEventPayload( const std::vector<uint8_t> & payload, Battle::TraceEvent & event )
     {
         return Battle::deserializeTraceEvent( payload, event );
+    }
+
+    std::vector<uint8_t> serializeWorldStateMessage( const WorldStateMessage & message )
+    {
+        if ( message.worldState.empty() || message.worldState.size() > maxGameMessagePayloadSize ) {
+            return {};
+        }
+
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameWorldStateFormatVersion;
+        writeU64( stream, message.revision );
+        writeU64( stream, message.stateHash );
+        stream << static_cast<uint8_t>( message.fullResync ? 1U : 0U );
+        writeBytes( stream, message.worldState );
+        if ( stream.fail() ) {
+            return {};
+        }
+        return stream.getRaw( 0 );
+    }
+
+    bool deserializeWorldStateMessage( const std::vector<uint8_t> & payload, WorldStateMessage & message )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        uint8_t version = 0;
+        uint8_t fullResync = 0;
+        WorldStateMessage decoded;
+        stream >> version;
+        if ( stream.fail() || version != gameWorldStateFormatVersion || !readU64( stream, decoded.revision ) || !readU64( stream, decoded.stateHash )
+             || stream.fail() ) {
+            return false;
+        }
+        stream >> fullResync;
+        if ( stream.fail() || fullResync > 1 || !readBytes( stream, decoded.worldState ) || decoded.worldState.empty() || stream.fail()
+             || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+        decoded.fullResync = ( fullResync != 0 );
+        message = std::move( decoded );
+        return true;
+    }
+
+    std::vector<uint8_t> serializeStateHashReport( const StateHashReport & report )
+    {
+        RWStreamBuf stream;
+        stream.setBigendian( true );
+        stream << gameStateHashReportFormatVersion;
+        writeU64( stream, report.revision );
+        writeU64( stream, report.stateHash );
+        stream << report.day;
+        if ( stream.fail() ) {
+            return {};
+        }
+        return stream.getRaw( 0 );
+    }
+
+    bool deserializeStateHashReport( const std::vector<uint8_t> & payload, StateHashReport & report )
+    {
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        ROStreamBuf stream( payload );
+        stream.setBigendian( true );
+
+        uint8_t version = 0;
+        StateHashReport decoded;
+        stream >> version;
+        if ( stream.fail() || version != gameStateHashReportFormatVersion || !readU64( stream, decoded.revision ) || !readU64( stream, decoded.stateHash )
+             || stream.fail() ) {
+            return false;
+        }
+        stream >> decoded.day;
+        if ( stream.fail() || !stream.getRaw( 0 ).empty() ) {
+            return false;
+        }
+        report = decoded;
+        return true;
     }
 
     std::vector<uint8_t> serializeRelayedBattleEvent( const uint32_t battleId, const Battle::TraceEvent & event )

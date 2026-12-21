@@ -91,6 +91,8 @@ namespace Network
         // Permanently discards any reserved reconnect token for the given slot
         // so a disconnected player cannot reclaim it later.
         void revokeReservedSlot( uint32_t slot );
+        // Disconnects a joined peer and queues the matching Disconnected event.
+        void disconnectPeer( PeerId peer );
 
     private:
         struct PeerState

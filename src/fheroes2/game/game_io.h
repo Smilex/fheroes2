@@ -77,6 +77,10 @@ namespace Game
     std::vector<uint8_t> SerializeWorldState();
     bool DeserializeWorldState( const std::vector<uint8_t> & buffer );
     uint64_t HashWorldState();
+    // Hashes authoritative game state while excluding local presentation fields
+    // (current selection and per-player focus) that may legitimately differ
+    // between host and clients.
+    uint64_t HashAuthoritativeWorldState();
 
     // Headless test entry point used by `--order-tests` and the legacy
     // `--state-hash-selftest` / `--simultaneous-turns-selftest` flags.

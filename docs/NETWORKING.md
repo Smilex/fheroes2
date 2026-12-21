@@ -147,7 +147,7 @@ host/client turn with bot orders and forwarded decisions.
 
 ## Traffic compression
 
-Network protocol version 18 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level
+Network protocol version 19 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level
 (`1`) when the compressed result is smaller than the original payload. This primarily reduces the size of full
 world-state snapshots, live AI/world updates, reconnect state, and resolution prompts that embed world state. Small
 messages such as turn orders, live move requests, and battle commands are sent uncompressed. Incompressible payloads
@@ -155,6 +155,26 @@ fall back to the uncompressed form.
 
 The receiver validates the compressed and decompressed sizes against the protocol payload limit before accepting a
 message. GNS encryption and fragmentation still apply to the compressed wire payload.
+
+## State hash verification and resync
+
+Every authoritative `WorldState` message carries a monotonic revision and a hash of the authoritative game state.
+The hash excludes local presentation fields such as the selected player and focus so host and clients can compare the
+same canonical state. After applying a snapshot, each client computes its local hash and sends a `StateHashReport`
+back to the host.
+
+- Matching reports are counted and stale revisions are ignored.
+- A mismatch is logged by the host and triggers an in-session full-resync snapshot to that client only.
+- The client enters a resyncing state that blocks new orders, live moves, decisions, and battle commands, clears
+  pending live-move previews and deferred snapshots, applies the authoritative snapshot, and reports its new hash.
+- After three consecutive mismatches for the same peer, the host records a resync failure and disconnects that peer
+  through the normal reconnect/reserved-slot path.
+- Reconnecting clients receive the wrapped world-state snapshot with revision and hash metadata, so the resume flow
+  uses the same verification path.
+
+The protocol version is 19. The headless loopback test `state.network.state_hash_resync` verifies initial matching
+reports, a forced client-world corruption, host-triggered resync recovery, and repeated failure leading to a
+disconnect.
 
 ## Reconnecting to an in-progress game
 

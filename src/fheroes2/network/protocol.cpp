@@ -114,7 +114,7 @@ namespace Network
 
         bool isValidMessageType( const uint8_t type )
         {
-            return type <= static_cast<uint8_t>( MessageType::GameResume );
+            return type <= static_cast<uint8_t>( MessageType::StateHashReport );
         }
 
         bool isValidLobbyColor( const uint8_t color )

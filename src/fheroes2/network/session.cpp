@@ -179,6 +179,22 @@ namespace Network
         }
     }
 
+    void HostSession::disconnectPeer( const PeerId peer )
+    {
+        if ( peer == INVALID_PEER_ID || !isJoined( peer ) ) {
+            return;
+        }
+
+        reserveAndErasePeer( peer );
+        _transport.disconnect( peer );
+
+        SessionEvent event;
+        event.type = SessionEventType::Disconnected;
+        event.peer = peer;
+        event.text = "state resync failed";
+        _events.push_back( std::move( event ) );
+    }
+
     uint64_t HostSession::generateReconnectToken() const
     {
         std::random_device randomDevice;

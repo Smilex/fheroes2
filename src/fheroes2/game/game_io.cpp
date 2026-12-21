@@ -614,6 +614,32 @@ uint64_t Game::HashWorldState()
     return hash;
 }
 
+uint64_t Game::HashAuthoritativeWorldState()
+{
+    Players & players = Settings::Get().GetPlayers();
+    const PlayerColor previousColor = players.getCurrentColor();
+
+    std::vector<std::pair<Player *, Focus>> focusStates;
+    focusStates.reserve( players.size() );
+    for ( Player * player : players ) {
+        if ( player == nullptr ) {
+            continue;
+        }
+        focusStates.emplace_back( player, player->GetFocus() );
+        player->GetFocus().Reset();
+    }
+
+    players.setCurrentColor( PlayerColor::NONE );
+    const uint64_t hash = HashWorldState();
+    players.setCurrentColor( previousColor );
+
+    for ( const auto & [player, focus] : focusStates ) {
+        player->GetFocus() = focus;
+    }
+
+    return hash;
+}
+
 std::string Game::GetSaveFileBaseName()
 {
     std::string baseName = Settings::Get().getCurrentMapInfo().name;
