@@ -26,5 +26,7 @@
 	<string>public.app-category.strategy-games</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 </dict>
 </plist>

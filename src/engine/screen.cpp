@@ -1196,6 +1196,13 @@ namespace
 #endif
 
             uint32_t flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+#if defined( __APPLE__ ) && !defined( __IPHONEOS__ )
+            // Request a native-resolution drawable on Retina displays. Without this flag macOS creates a
+            // point-resolution backing surface and upscales it in the window server, which blurs the
+            // pixel-art game texture. SDL's renderer will scale the logical game image onto the drawable
+            // using the selected scaling filter, and mouse events are mapped back to logical coordinates.
+            flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
             if ( isFullScreen ) {
 #if defined( _WIN32 )
                 // We force fullscreen at desktop resolution for nearest scaling to disable hardware scaling of game resolution by the monitor.

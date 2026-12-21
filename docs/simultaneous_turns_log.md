@@ -2449,3 +2449,13 @@ no source edits before Step 0 map; no commits on master.
     creates a nested Arena.
   - `state.network.pvp_battle_turn_exchange`: confirms interactive manual battles do not queue duplicate summaries.
 - Verification: GNS debug build 119 passed, 0 failed; default Make build 112 passed, 0 failed.
+
+## macOS Retina HiDPI rendering
+
+- Enabled `SDL_WINDOW_ALLOW_HIGHDPI` for desktop macOS windows so SDL creates a native-resolution drawable instead of a
+  point-resolution backing surface upscaled by the window server. The renderer still scales the logical game image using
+  the selected screen scaling filter, and SDL maps mouse events back to logical coordinates.
+- Added `NSHighResolutionCapable` to the macOS `Info.plist` template used by both CMake and Make app bundles.
+- Verified on Retina hardware with an SDL probe that a 1280x800 window produces a 2560x1600 drawable surface and that
+  logical mouse coordinates remain correct. Rebuilt `fheroes2.app` contains `NSHighResolutionCapable = true`.
+- Verification: GNS debug build 119 passed, 0 failed; default Make build 112 passed, 0 failed.
