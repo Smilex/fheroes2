@@ -2416,3 +2416,13 @@ no source edits before Step 0 map; no commits on master.
 - Added `state.network.bot_manual_pvp_policy` covering a human-vs-human battle (interactive requested and completed)
   and a human-vs-neutral monster battle (auto-resolved, no interactive request).
 - Verification: debug GNS build 117 passed, 0 failed; default Make build 110 passed, 0 failed.
+
+## macOS share bundle SDL3 runtime fix
+
+- Homebrew's SDL2 is `sdl2-compat`, which dynamically loads SDL3 at runtime; because that is a `dlopen()`
+  dependency, `dylibbundler` did not copy it and the shared app bundle aborted at startup on a clean machine.
+- `script/macos/create_share_bundle.sh` now detects the `sdl2-compat` SDL2 runtime and bundles `libSDL3.dylib`
+  inside `fheroes2.app/Contents/libs` with a bundle-relative install name before signing.
+- Rebuilt and verified the arm64 share ZIP: extracted app passes strict codesign verification, contains 120 bundled
+  libraries plus SDL3, has no `/opt/homebrew` or `/usr/local` runtime references, passes all 117 headless order tests,
+  and runs a two-process GNS bot game with matching final state hashes.

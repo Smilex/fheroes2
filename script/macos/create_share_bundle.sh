@@ -261,6 +261,42 @@ if [[ ! -d "${APP_PATH}/Contents/libs" ]] || [[ -z "$(ls -A "${APP_PATH}/Content
     exit 1
 fi
 
+# Homebrew's SDL2 may be sdl2-compat, which dlopen()s SDL3 at runtime. Since
+# dlopen dependencies are invisible to dylibbundler, bundle SDL3 explicitly.
+SDL2_BUNDLED="${APP_PATH}/Contents/libs/libSDL2-2.0.0.dylib"
+if [[ -f "${SDL2_BUNDLED}" ]] && [[ "$(strings "${SDL2_BUNDLED}" 2>/dev/null)" == *"Failed loading SDL3 library"* ]]; then
+    SDL3_LIB=""
+    if command -v brew >/dev/null 2>&1; then
+        for candidate in \
+            "$(brew --prefix sdl3 2>/dev/null || true)/lib/libSDL3.dylib" \
+            "$(brew --prefix sdl3 2>/dev/null || true)/lib/libSDL3.0.dylib" \
+            "$(brew --prefix 2>/dev/null || true)/lib/libSDL3.dylib"; do
+            if [[ -n "${candidate}" && -f "${candidate}" ]]; then
+                SDL3_LIB="${candidate}"
+                break
+            fi
+        done
+    fi
+    if [[ -z "${SDL3_LIB}" ]]; then
+        for candidate in /opt/homebrew/lib/libSDL3.dylib /usr/local/lib/libSDL3.dylib; do
+            if [[ -f "${candidate}" ]]; then
+                SDL3_LIB="${candidate}"
+                break
+            fi
+        done
+    fi
+    if [[ -z "${SDL3_LIB}" ]]; then
+        echo "The bundled SDL2 uses sdl2-compat, but SDL3 was not found to bundle."
+        echo "Install SDL3 with: brew install sdl3"
+        exit 1
+    fi
+
+    echo "=== Bundling SDL3 runtime for sdl2-compat ==="
+    cp -L "${SDL3_LIB}" "${APP_PATH}/Contents/libs/libSDL3.dylib"
+    chmod u+w "${APP_PATH}/Contents/libs/libSDL3.dylib"
+    install_name_tool -id "@executable_path/../libs/libSDL3.dylib" "${APP_PATH}/Contents/libs/libSDL3.dylib"
+fi
+
 echo "=== Signing app bundle (${SIGN_IDENTITY}) ==="
 if [[ -d "${APP_PATH}/Contents/libs" ]]; then
     find "${APP_PATH}/Contents/libs" -type f -name '*.dylib' -exec codesign --force --sign "${SIGN_IDENTITY}" {} \;
