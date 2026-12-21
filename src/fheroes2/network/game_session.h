@@ -160,6 +160,7 @@ namespace Network
         std::vector<PlayerColor> missingOrderColors() const;
 
         bool resolveTurn( std::vector<TurnResolutionResult> & results, bool interactive = false, bool broadcastFinalState = true );
+        bool lastResolutionEndedGame() const;
 
         // Applies a host-authoritative cheat immediately and keeps it applied
         // across the pre-turn snapshot restore done for turn resolution.
@@ -253,6 +254,7 @@ namespace Network
         bool _gameStarted{ false };
         bool _orderingPhase{ false };
         bool _playerDisconnectedFlag{ false };
+        bool _lastResolutionEndedGame{ false };
         std::map<PlayerColor, JoinedPlayerInfo> _disconnectedPlayers;
         std::set<PlayerColor> _aiReplacedPlayers;
         bool _hostEndGameRequested{ false };

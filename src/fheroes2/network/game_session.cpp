@@ -1707,6 +1707,7 @@ namespace Network
 
         results.clear();
         results.reserve( _humanColors.size() );
+        _lastResolutionEndedGame = false;
         _orderingPhase = false;
 
         // Authoritative host resolution must not open local battle or decision
@@ -1811,7 +1812,8 @@ namespace Network
             const BattleTraceObserverScope observerScope( &_battleObserver );
             const HeroMoveObserverScope heroMoveObserverScope( &_heroMoveObserver );
             const fheroes2::GameMode mode = Game::ResolveTurnOrders( *orders, result, interactive );
-            if ( mode != fheroes2::GameMode::CANCEL ) {
+            const bool endedGame = ( mode != fheroes2::GameMode::CANCEL && mode != fheroes2::GameMode::QUIT_GAME );
+            if ( mode != fheroes2::GameMode::CANCEL && !endedGame ) {
                 return false;
             }
 
@@ -1821,6 +1823,14 @@ namespace Network
             }
 
             results.push_back( std::move( result ) );
+
+            if ( endedGame ) {
+                _lastResolutionEndedGame = true;
+                if ( broadcastFinalState && !broadcastWorldState() ) {
+                    return false;
+                }
+                return false;
+            }
         }
 
         if ( _hostEndGameRequested ) {
@@ -1828,6 +1838,11 @@ namespace Network
         }
 
         return broadcastFinalState ? broadcastWorldState() : true;
+    }
+
+    bool HostGameSession::lastResolutionEndedGame() const
+    {
+        return _lastResolutionEndedGame;
     }
 
     const Battle::TraceObserver & HostGameSession::battleObserver() const

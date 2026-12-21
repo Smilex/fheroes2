@@ -333,20 +333,30 @@ namespace
             }
 
             std::vector<TurnResolutionResult> results;
+            bool resolved = false;
             {
                 const ResolutionPromptRequesterScope promptScope( &promptRequester );
-                if ( !session.resolveTurn( results, false, true ) ) {
+                resolved = session.resolveTurn( results, false, true );
+            }
+            for ( const TurnResolutionResult & resolution : results ) {
+                result.resolvedBattles += static_cast<uint32_t>( resolution.battles.size() );
+            }
+            if ( !resolved ) {
+                if ( session.lastResolutionEndedGame() ) {
+                    result.gameEnded = true;
+                }
+                else {
                     std::cerr << "Host turn resolution failed." << std::endl;
                     success = false;
                     break;
                 }
             }
-            for ( const TurnResolutionResult & resolution : results ) {
-                result.resolvedBattles += static_cast<uint32_t>( resolution.battles.size() );
-            }
 
             players = sortedNetworkBotPlayers();
             for ( const Player * player : players ) {
+                if ( result.gameEnded ) {
+                    break;
+                }
                 if ( player == nullptr || player->GetControl() == CONTROL_HUMAN ) {
                     continue;
                 }

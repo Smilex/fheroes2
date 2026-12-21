@@ -2357,3 +2357,21 @@ no source edits before Step 0 map; no commits on master.
   matching final state hash and zero hash mismatches.
 - Verification: default Make build 106 passed, 0 failed; GNS ICE-enabled CMake build 113 passed, 0 failed;
   `run_bot_players.py --players 2 --days 3` passed with matching host/client hashes.
+
+## Network bot game-over resolution
+
+- `HostGameSession::resolveTurn()` now distinguishes an authoritative resolution
+  that ended the game from a real protocol/order failure. If `ResolveTurnOrders`
+  returns a game-over mode, the host still broadcasts the resolution result and
+  final world state, records `lastResolutionEndedGame()`, and returns failure to
+  preserve existing host-loop control flow.
+- The multi-process bot host treats that condition as a completed game, waits
+  for clients to verify the final state hash, shuts down cleanly, and exits
+  successfully instead of reporting resolution failure.
+- Verified locally with separate GNS processes on real maps:
+  - 3 players, `maps/Good,_Bad,_Magne.fh2m`, 2 days, game ended naturally:
+    host and both clients exited 0 with matching hash `18369026275723377918`.
+  - 4 players, `maps/4_dimensions.fh2m`, 1 day:
+    all four exited 0 with matching hash `16784759657355305299`.
+- Verification: default Make build 106 passed, 0 failed; GNS ICE-enabled CMake
+  build 113 passed, 0 failed.
