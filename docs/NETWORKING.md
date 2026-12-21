@@ -145,6 +145,33 @@ world state hash. The same run with the same options must produce the same hash.
 `state.bot.playtest_deterministic` and `state.network.bot_loopback` exercise the local bot flow and a loopback
 host/client turn with bot orders and forwarded decisions.
 
+### Multi-process network bot players
+
+A GNS-enabled build can also run each player as a separate process over the real network transport. Start a headless
+host and one client process per additional player on the same or different machines:
+
+```shell
+./fheroes2 --bot-host maps/7_deserts.fh2m --bot-port 24567 --bot-players 2 \
+    --bot-days 3 --bot-seed 12345 --bot-name HostBot
+
+./fheroes2 --bot-join 127.0.0.1 --bot-port 24567 --bot-days 3 --bot-seed 12345 --bot-name Bot2
+```
+
+Host options include `--bot-players <count>` (up to the map player count), while clients use `--bot-join
+<host[:port]>`. Both support `--bot-days`, `--bot-seed`, `--bot-name`, `--bot-timeout` and `--bot-port`. For 3 or 4
+players, launch one host and two or three clients with the matching `--bot-players` count.
+
+The runner script automates local multi-process checks, prints all logs, verifies zero exit codes and compares the
+final state hash across every process:
+
+```shell
+python3 script/network/run_bot_players.py --fheroes2 ./fheroes2 --map maps/7_deserts.fh2m --players 2 --days 3
+```
+
+The host waits for every client to verify each authoritative state hash before starting the next turn; any mismatch
+is reported to the host, triggers the resync path, and makes the runner exit nonzero. This can also be run across
+machines by replacing `127.0.0.1` with the host's address (and forwarding the selected port).
+
 ## Traffic compression
 
 Network protocol version 19 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level

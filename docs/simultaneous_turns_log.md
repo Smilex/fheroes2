@@ -2339,3 +2339,21 @@ no source edits before Step 0 map; no commits on master.
   and repeated corruption leading to disconnect. Extended `state.network.game_messages` codec round-trip and
   malformed-input checks.
 - Verification: GNS ICE-enabled CMake build 113 passed, 0 failed.
+
+## Multi-process network bot runner
+
+- Added headless network bot processes:
+  - `--bot-host <map>` hosts a real GNS game, plays the local bot color, waits for remote orders, drives AI
+    colors, and waits for every joined client to verify the latest authoritative state hash each day.
+  - `--bot-join <host[:port]>` joins a host, handles lobby ready/start, answers forwarded resolution prompts,
+    drains live-move snapshots, submits bot orders for each `TurnStart`, and reports state hashes.
+  - Both accept `--bot-days`, `--bot-seed`, `--bot-port`, `--bot-name`, `--bot-timeout`, and host
+    `--bot-players`.
+- Host waits for `HostGameSession::allPeersHashVerified()` at turn boundaries; clients fail if their local
+  state hash diverges. Host logs and fails the run after any mismatch or resync failure.
+- Added `script/network/run_bot_players.py` to launch one host and N-1 clients over localhost, collect logs,
+  enforce exit codes, and verify all processes report the same final state hash.
+- Verified locally with two separate GNS processes on `maps/7_deserts.fh2m`: both exited successfully with
+  matching final state hash and zero hash mismatches.
+- Verification: default Make build 106 passed, 0 failed; GNS ICE-enabled CMake build 113 passed, 0 failed;
+  `run_bot_players.py --players 2 --days 3` passed with matching host/client hashes.

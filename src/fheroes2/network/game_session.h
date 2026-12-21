@@ -137,6 +137,7 @@ namespace Network
         uint32_t stateResyncFailures() const;
         uint64_t lastWorldStateRevision() const;
         const std::string & lastStateMismatch() const;
+        bool allPeersHashVerified() const;
         bool broadcastLobbyState( const LobbyStateMessage & state );
         bool broadcastAITurnStart( PlayerColor color );
         bool broadcastAITurnEnd();
@@ -215,6 +216,7 @@ namespace Network
             uint64_t stateHash{ 0 };
         };
         std::map<PeerId, StateHashExpectation> _peerStateExpectations;
+        std::map<PeerId, StateHashExpectation> _peerVerifiedStates;
         std::map<PeerId, uint32_t> _peerResyncAttempts;
         uint32_t _stateHashMatches{ 0 };
         uint32_t _stateHashMismatches{ 0 };
@@ -325,6 +327,7 @@ namespace Network
         void promoteResumedOrderRequest();
 
         bool isResyncing() const;
+        uint32_t stateHashMatchCount() const;
         uint32_t stateHashMismatchCount() const;
         uint32_t stateResyncCompletedCount() const;
         uint64_t lastStateHash() const;
@@ -404,6 +407,7 @@ namespace Network
         std::vector<uint8_t> _lastAppliedWorldState;
         bool _hasLatestWorldState{ false };
         bool _resyncing{ false };
+        uint32_t _stateHashMatches{ 0 };
         uint32_t _stateHashMismatches{ 0 };
         uint32_t _stateResyncsCompleted{ 0 };
         uint64_t _lastStateHash{ 0 };

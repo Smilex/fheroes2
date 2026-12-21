@@ -507,6 +507,7 @@ namespace Network
         _lastWorldStatePayload = state;
         for ( const PeerId peer : _session.joinedPeers() ) {
             _peerStateExpectations[peer] = StateHashExpectation{ _worldStateRevision, stateHash };
+            _peerVerifiedStates.erase( peer );
         }
         return true;
     }
@@ -539,6 +540,7 @@ namespace Network
         }
 
         _peerStateExpectations[peer] = StateHashExpectation{ revision, stateHash };
+        _peerVerifiedStates.erase( peer );
         return true;
     }
 
@@ -570,6 +572,22 @@ namespace Network
     const std::string & HostGameSession::lastStateMismatch() const
     {
         return _lastStateMismatch;
+    }
+
+    bool HostGameSession::allPeersHashVerified() const
+    {
+        for ( const PeerId peer : _session.joinedPeers() ) {
+            const auto expectationIter = _peerStateExpectations.find( peer );
+            if ( expectationIter == _peerStateExpectations.end() ) {
+                return false;
+            }
+            const auto verifiedIter = _peerVerifiedStates.find( peer );
+            if ( verifiedIter == _peerVerifiedStates.end() || verifiedIter->second.revision != expectationIter->second.revision
+                 || verifiedIter->second.stateHash != expectationIter->second.stateHash ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     bool HostGameSession::broadcastLiveMoveStart( const PlayerColor color, const PlayerOrder & order )
@@ -1077,6 +1095,7 @@ namespace Network
                 _peerColors.erase( iter );
             }
             _peerStateExpectations.erase( event.peer );
+            _peerVerifiedStates.erase( event.peer );
             _peerResyncAttempts.erase( event.peer );
             break;
         }
@@ -1135,11 +1154,13 @@ namespace Network
                 }
                 if ( report.stateHash == expectationIter->second.stateHash ) {
                     ++_stateHashMatches;
+                    _peerVerifiedStates[event.peer] = expectationIter->second;
                     _peerResyncAttempts.erase( event.peer );
                     break;
                 }
 
                 ++_stateHashMismatches;
+                _peerVerifiedStates.erase( event.peer );
                 _lastStateMismatch = "peer " + std::to_string( event.peer ) + " revision " + std::to_string( report.revision ) + " day "
                                      + std::to_string( report.day ) + " expected " + std::to_string( expectationIter->second.stateHash ) + " actual "
                                      + std::to_string( report.stateHash );
@@ -1149,6 +1170,7 @@ namespace Network
                 if ( attempts > maxStateResyncAttempts ) {
                     ++_stateResyncFailures;
                     _peerStateExpectations.erase( event.peer );
+                    _peerVerifiedStates.erase( event.peer );
                     _peerResyncAttempts.erase( event.peer );
                     _session.disconnectPeer( event.peer );
                     break;
@@ -2105,6 +2127,11 @@ namespace Network
         return _resyncing;
     }
 
+    uint32_t ClientGameSession::stateHashMatchCount() const
+    {
+        return _stateHashMatches;
+    }
+
     uint32_t ClientGameSession::stateHashMismatchCount() const
     {
         return _stateHashMismatches;
@@ -2469,12 +2496,12 @@ namespace Network
             _lastStateRevision = revision;
             _lastStateHash = Game::HashAuthoritativeWorldState();
             if ( _lastStateHash == expectedHash ) {
-                if ( _resyncing || fullResync ) {
-                    if ( _resyncing ) {
-                        ++_stateResyncsCompleted;
-                    }
+                ++_stateHashMatches;
+                if ( _resyncing ) {
+                    ++_stateResyncsCompleted;
                 }
                 _resyncing = false;
+                (void)fullResync;
             }
             else {
                 ++_stateHashMismatches;
