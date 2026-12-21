@@ -2459,3 +2459,13 @@ no source edits before Step 0 map; no commits on master.
 - Verified on Retina hardware with an SDL probe that a 1280x800 window produces a 2560x1600 drawable surface and that
   logical mouse coordinates remain correct. Rebuilt `fheroes2.app` contains `NSHighResolutionCapable = true`.
 - Verification: GNS debug build 119 passed, 0 failed; default Make build 112 passed, 0 failed.
+
+## Network host live-move action dialogs
+
+- Fixed local network host live moves forcing headless mode when battle auto-resolve was enabled.
+  That silently auto-answered map-object dialogs (for example Hut of the Magi); the local host now keeps
+  interactive UI for its own live moves while still honoring its battle auto-resolve setting. Remote clients
+  continue to receive forwarded resolution dialogs from the host.
+- Added `state.orders.move_into_action_triggers` verifying a `MoveHero` order into a Hut of the Magi tile
+  executes the action and marks the object visited.
+- Verification: default Make build 113 passed, 0 failed; GNS debug build 120 passed, 0 failed.

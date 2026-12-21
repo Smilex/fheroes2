@@ -2072,13 +2072,16 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     const bool previousPreviewMode = Game::isNetworkPreviewMode();
     const fheroes2::Point cameraBefore = _gameArea.getCurrentCenterInPixels();
 
-    const bool hostLocalManualBattle = Game::isNetworkHost() && color == viewerColor && !previousAutoResolve;
+    // The local host resolves its own live moves authoritatively. Keep its UI
+    // interactive even when battles are auto-resolved, otherwise dialogs from
+    // map objects (for example Hut of the Magi) are silently auto-answered.
+    const bool localHostMove = Game::isNetworkHost() && color == viewerColor;
     Game::setNetworkPreviewMode( !Game::isNetworkHost() );
 
     if ( !aiControlled ) {
         conf.SetCurrentColor( color );
     }
-    if ( !hostLocalManualBattle ) {
+    if ( !localHostMove ) {
         Game::setHeadlessMode( true );
         conf.setBattleAutoResolve( true );
     }

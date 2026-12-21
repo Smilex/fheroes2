@@ -1638,6 +1638,39 @@ namespace
         return Game::ResolveTurnOrders( orders, replayResult, false ) == fheroes2::GameMode::CANCEL && Game::HashWorldState() == postHash;
     }
 
+    bool testMoveIntoActionObjectTriggersAction( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( runStart < 0 || hero == nullptr || !Maps::isValidAbsIndex( runStart + 1 ) ) {
+            return false;
+        }
+
+        hero->GetPath().Reset();
+        hero->Move2Dest( runStart );
+        const int32_t targetTile = runStart + 1;
+        currentWorld.getTile( targetTile ).setMainObjectType( MP2::OBJ_HUT_OF_MAGI );
+        currentWorld.ClearFog( hero->GetColor() );
+        currentWorld.resetPathfinder();
+
+        TurnOrders orders;
+        orders.color = hero->GetColor();
+        if ( !collectHeroMoveOrder( orders, *hero, targetTile ) || orders.orders.size() != 1 || orders.orders.front().type != OrderType::MoveHero ) {
+            return false;
+        }
+
+        TurnResolutionResult result;
+        const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
+        return mode == fheroes2::GameMode::CANCEL && hero->GetIndex() == targetTile
+               && currentWorld.GetKingdom( hero->GetColor() ).isVisited( MP2::OBJ_HUT_OF_MAGI );
+    }
+
     bool testCastleArmyBarChangeHook( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -11350,6 +11383,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.serialization_invalid_inputs", [&mapPath]() { return testSerializationInvalidInputs( mapPath ); } },
         { "state.orders.failure_paths", [&mapPath]() { return testOrderFailurePaths( mapPath ); } },
         { "state.orders.headless_ui_guards", [&mapPath]() { return testHeadlessActionUiGuards( mapPath ); } },
+        { "state.orders.move_into_action_triggers", [&mapPath]() { return testMoveIntoActionObjectTriggersAction( mapPath ); } },
         { "state.orders.sequence_and_replacement", [&mapPath]() { return testOrderSequenceAndReplacement( mapPath ); } },
         { "state.orders.replay_determinism", [&mapPath]() { return testOrderReplayDeterminism( mapPath ); } },
         { "state.battle.trace_replay", [&mapPath]() { return testBattleTraceReplay( mapPath ); } },
