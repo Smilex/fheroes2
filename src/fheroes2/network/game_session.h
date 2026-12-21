@@ -151,6 +151,11 @@ namespace Network
         using WaitUiCallback = std::function<bool( const std::string & playerName )>;
         void setWaitUiCallback( WaitUiCallback callback );
         void setHostUiEnabled( bool enabled );
+        // Bots use interactive/manual battles only when both sides are human
+        // controlled players (for example a player hero attacking another
+        // player's hero or castle). Battles against AI players or neutral
+        // monsters remain auto-resolved.
+        void setManualPvpBattlesOnly( bool enable );
         bool isHostWatchingBattle() const;
         bool isHostWaitingForDecision() const;
         bool isHostWaitingForBattleTurn() const;
@@ -261,6 +266,7 @@ namespace Network
         Battle::Setup _activeBattleSetup;
         std::vector<Battle::TraceEntry> _activeBattleEntries;
         bool _hostUiEnabled{ false };
+        bool _manualPvpOnly{ false };
         bool _waitingForDecision{ false };
         bool _waitingForBattleTurn{ false };
         uint32_t _nextDecisionRequestId{ 0 };

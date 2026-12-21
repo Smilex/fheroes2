@@ -180,6 +180,10 @@ The host waits for every client to verify each authoritative state hash before s
 is reported to the host, triggers the resync path, and makes the runner exit nonzero. This can also be run across
 machines by replacing `127.0.0.1` with the host's address (and forwarding the selected port).
 
+Bot hosts enable a PvP-only manual battle policy: battles are interactive/manual only when both the attacker and the
+defender are human-controlled players (for example a player hero attacking another player's hero or castle). Battles
+against AI players or neutral monsters are auto-resolved. Tested by `state.network.bot_manual_pvp_policy`.
+
 ## Traffic compression
 
 Network protocol version 19 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level

@@ -2403,3 +2403,16 @@ no source edits before Step 0 map; no commits on master.
   - Added a Windows CMake networking job using vcpkg `gamenetworkingsockets` with warnings-as-errors and headless tests.
 - Verification: debug GNS build 116 passed, 0 failed; default Make build 109 passed, 0 failed; local `run_bot_players.py`
   checks passed for normal, drop-turn, and drop-decision runs.
+
+## Bot PvP-only manual battles
+
+- Added `HostGameSession::setManualPvpBattlesOnly()` for bot hosts.
+- In PvP-only mode, a battle is interactive/manual only when both attacker and defender colors are human-controlled
+  players and at least one is the active resolving color. Human-vs-AI and human-vs-neutral battles stay auto-resolved.
+- When interactive, both human participants are marked as manual battle colors so remote bot clients receive
+  `BattleInteractiveStart` and per-turn requests; bot clients drive the interactive session headlessly.
+- Bot host enables this policy automatically; bot clients process pending interactive battle turns during their
+  normal pump loop.
+- Added `state.network.bot_manual_pvp_policy` covering a human-vs-human battle (interactive requested and completed)
+  and a human-vs-neutral monster battle (auto-resolved, no interactive request).
+- Verification: debug GNS build 117 passed, 0 failed; default Make build 110 passed, 0 failed.

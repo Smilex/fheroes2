@@ -70,6 +70,10 @@ namespace
         }
         session.applyDeferredWorldStates();
 
+        if ( session.isInteractiveBattleActive() ) {
+            session.processLocalInteractiveBattle();
+        }
+
         if ( !session.isResyncing() ) {
             Network::PendingResolutionDecision request;
             while ( session.takePendingResolutionDecision( request ) ) {
@@ -304,6 +308,7 @@ namespace
         }
 
         Network::HostGameSession & session = host.gameSession();
+        session.setManualPvpBattlesOnly( true );
         GameOver::Result & gameResult = GameOver::Result::Get();
 
         ResolutionPromptRequester promptRequester = [&result, &options]( const ResolutionPrompt & prompt ) -> std::optional<std::vector<DecisionOrder>> {

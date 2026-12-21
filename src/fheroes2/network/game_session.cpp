@@ -1240,6 +1240,11 @@ namespace Network
         }
     }
 
+    void HostGameSession::setManualPvpBattlesOnly( const bool enable )
+    {
+        _manualPvpOnly = enable;
+    }
+
     bool HostGameSession::isManualBattleColor( const PlayerColor color ) const
     {
         if ( color == PlayerColor::NONE || isPlayerReplacedByAI( color ) ) {
@@ -1280,18 +1285,26 @@ namespace Network
         _interactiveBattlePeers.clear();
         _hostBattleStream.reset();
 
-        const bool interactiveBattle = _activeResolutionColor != PlayerColor::NONE && isManualBattleColor( _activeResolutionColor );
+        const auto isHumanPlayerColor = [this]( const PlayerColor color ) {
+            if ( color == PlayerColor::NONE || color == PlayerColor::UNUSED || isPlayerReplacedByAI( color ) ) {
+                return false;
+            }
+            const Player * player = Players::Get( color );
+            return player != nullptr && player->isControlHuman();
+        };
+
+        const bool pvpBattle = isHumanPlayerColor( setup.attackerColor ) && isHumanPlayerColor( setup.defenderColor );
+        const bool interactiveBattle
+            = _activeResolutionColor != PlayerColor::NONE
+              && ( _manualPvpOnly ? ( pvpBattle && ( setup.attackerColor == _activeResolutionColor || setup.defenderColor == _activeResolutionColor ) )
+                                  : isManualBattleColor( _activeResolutionColor ) );
         if ( interactiveBattle ) {
             for ( const PlayerColor color : { setup.attackerColor, setup.defenderColor } ) {
-                if ( color == PlayerColor::NONE || color == PlayerColor::UNUSED ) {
-                    continue;
-                }
-                const Player * player = Players::Get( color );
-                if ( player == nullptr || !player->isControlHuman() ) {
+                if ( !isHumanPlayerColor( color ) ) {
                     continue;
                 }
                 _interactiveBattleHumanColors.insert( color );
-                if ( isManualBattleColor( color ) ) {
+                if ( _manualPvpOnly || isManualBattleColor( color ) ) {
                     _interactiveBattleManualColors.insert( color );
                 }
             }

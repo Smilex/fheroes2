@@ -9343,6 +9343,171 @@ return false;
         host.shutdown();
         return true;
     }
+    bool testNetworkBotManualPvpPolicy( const std::string & mapPath )
+    {
+        const auto runScenario = [&mapPath]( const bool pvpBattle, bool & sawInteractiveBattle, bool & battleResolved ) -> bool {
+            std::vector<PlayerColor> humanColors;
+            if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+                return false;
+            }
+
+            Settings & conf = Settings::Get();
+            conf.SetGameType( Game::TYPE_NETWORK );
+            conf.setBattleAutoResolve( true );
+
+            World & currentWorld = World::Get();
+            const int32_t runStart = findOpenHorizontalRun();
+            const PlayerColor hostColor = humanColors[0];
+            const PlayerColor remoteColor = humanColors[1];
+            Heroes * hostHero = findHeroForColor( hostColor );
+            Heroes * remoteHero = findHeroForColor( remoteColor );
+            if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+                return false;
+            }
+
+            hostHero->GetPath().Reset();
+            hostHero->SetMove( false );
+            remoteHero->GetPath().Reset();
+            remoteHero->SetMove( false );
+            hostHero->GetArmy().Clean();
+            hostHero->GetArmy().JoinTroop( Monster( Monster::PEASANT ), 8, false );
+            remoteHero->GetArmy().Clean();
+            remoteHero->GetArmy().JoinTroop( Monster( Monster::ARCHER ), 6, false );
+
+            int32_t targetTile = -1;
+            if ( pvpBattle ) {
+                hostHero->Move2Dest( runStart + 1 );
+                remoteHero->Move2Dest( runStart );
+                targetTile = hostHero->GetIndex();
+            }
+            else {
+                hostHero->Move2Dest( runStart + 3 );
+                remoteHero->Move2Dest( runStart );
+                targetTile = runStart + 1;
+                Maps::Tile & monsterTile = currentWorld.getTile( targetTile );
+                Maps::setMonsterOnTile( monsterTile, Monster( Monster::PEASANT ), 2 );
+                Maps::setMonsterOnTileJoinCondition( monsterTile, Monster::JOIN_CONDITION_SKIP );
+            }
+            currentWorld.ClearFog( hostColor );
+            currentWorld.ClearFog( remoteColor );
+            currentWorld.resetPathfinder();
+
+            TurnOrders remoteOrders;
+            remoteOrders.color = remoteColor;
+            if ( !collectHeroActionOrder( remoteOrders, *remoteHero, OrderType::DefaultHeroAction, targetTile ) ) {
+                return false;
+            }
+
+            Network::LoopbackNetwork network;
+            auto hostTransport = network.createTransport();
+            auto clientTransport = network.createTransport();
+            if ( !hostTransport || !clientTransport ) {
+                return false;
+            }
+
+            Network::HostGameSession host( *hostTransport, "bot-pvp-policy-map", humanColors, "HostPvP" );
+            host.setManualPvpBattlesOnly( true );
+            Network::ClientGameSession client( *clientTransport, "bot-pvp-policy-map", "RemotePvP", humanColors );
+            const Network::Endpoint endpoint{ "127.0.0.1", 24719 };
+            if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+                return false;
+            }
+            for ( int i = 0; i < 16 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+                host.process();
+                client.process();
+            }
+            if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+                return false;
+            }
+            client.process();
+            host.process();
+            if ( !client.submitOrders( remoteOrders ) ) {
+                return false;
+            }
+
+            host.beginTurn();
+            TurnOrders hostOrders;
+            hostOrders.color = hostColor;
+            if ( !host.submitLocalOrders( hostOrders ) ) {
+                return false;
+            }
+            for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+                host.process();
+            }
+            if ( !host.allOrdersReady() ) {
+                return false;
+            }
+
+            sawInteractiveBattle = false;
+            int callbacks = 0;
+            int battleResponses = 0;
+            host.setWaitUiCallback( [&]( const std::string & ) -> bool {
+                if ( ++callbacks > 2000 ) {
+                    return false;
+                }
+                for ( int i = 0; i < 8; ++i ) {
+                    client.process();
+                    Network::PendingResolutionDecision decisionRequest;
+                    if ( client.takePendingResolutionDecision( decisionRequest ) ) {
+                        if ( !decisionRequest.worldState.empty() ) {
+                            client.applyResolutionPromptWorldState( decisionRequest.worldState );
+                        }
+                        const std::vector<DecisionOrder> decisions = Game::Bot::makeDecision( decisionRequest.prompt, 0x1234ULL );
+                        client.submitResolutionDecision( decisionRequest.requestId, decisions );
+                    }
+                    Network::PendingInteractiveBattle start;
+                    if ( client.takePendingInteractiveBattle( start ) ) {
+                        sawInteractiveBattle = true;
+                    }
+                    Network::PendingInteractiveBattleTurn turn;
+                    if ( client.takePendingInteractiveBattleTurn( turn ) ) {
+                        Battle::CommandBatch batch;
+                        batch.turnNumber = turn.turnNumber;
+                        batch.unitUid = turn.unitUid;
+                        batch.commands.emplace_back( Battle::Command::RETREAT );
+                        if ( client.submitBattleTurnResponse( turn.battleId, batch ) ) {
+                            ++battleResponses;
+                        }
+                    }
+                }
+                return true;
+            } );
+
+            std::vector<TurnResolutionResult> results;
+            host.resolveTurn( results, false, false );
+            for ( int i = 0; i < 16; ++i ) {
+                client.process();
+            }
+
+            battleResolved = false;
+            for ( const TurnResolutionResult & result : results ) {
+                if ( !result.battles.empty() ) {
+                    battleResolved = true;
+                }
+            }
+            if ( ( pvpBattle && battleResponses == 0 ) || ( !pvpBattle && battleResponses != 0 ) ) {
+                battleResolved = false;
+            }
+            client.shutdown();
+            host.shutdown();
+            return battleResolved;
+        };
+
+        bool pvpInteractive = false;
+        bool pvpResolved = false;
+        if ( !runScenario( true, pvpInteractive, pvpResolved ) || !pvpInteractive || !pvpResolved ) {
+            return false;
+        }
+
+        bool neutralInteractive = false;
+        bool neutralResolved = false;
+        if ( !runScenario( false, neutralInteractive, neutralResolved ) || neutralInteractive || !neutralResolved ) {
+            return false;
+        }
+
+        return true;
+    }
+
     bool testNetworkStateHashResyncPendingDecision( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -11135,6 +11300,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
         { "state.network.bot_loopback", [&mapPath]() { return testNetworkBotLoopback( mapPath ); } },
         { "state.network.state_hash_resync", [&mapPath]() { return testNetworkStateHashResync( mapPath ); } },
+        { "state.network.bot_manual_pvp_policy", [&mapPath]() { return testNetworkBotManualPvpPolicy( mapPath ); } },
         { "state.network.state_hash_resync_pending_decision", [&mapPath]() { return testNetworkStateHashResyncPendingDecision( mapPath ); } },
         { "state.network.state_hash_resync_spectator", [&mapPath]() { return testNetworkStateHashResyncSpectator( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
