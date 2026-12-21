@@ -211,6 +211,12 @@ back to the host.
 - Reconnecting clients receive the wrapped world-state snapshot with revision and hash metadata, so the resume flow
   uses the same verification path.
 
+Network battle results are also forwarded for auto-resolved battles: the owning client receives the streamed battle
+trace and result, replays them locally and shows the standard battle summary dialog. Planned hero move previews are
+re-anchored to the authoritative hero position whenever a world snapshot or live move advances that hero while the
+local player is still collecting orders. Allied hosts watch an authoritative remote battle through the single active
+battle Arena rather than creating a second spectator Arena.
+
 The protocol version is 19. The headless loopback tests verify:
 - `state.network.state_hash_resync`: initial matching reports, forced client-world corruption, host-triggered resync
   recovery, and repeated failure leading to a disconnect.

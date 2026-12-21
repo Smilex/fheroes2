@@ -358,6 +358,15 @@ bool collectHeroActionOrder( TurnOrders & orders, const Heroes & hero, const Ord
 
 bool removeHeroMoveOrder( TurnOrders & orders, const int32_t heroId );
 
+// Returns true if the planned move order path starts at the hero's current
+// position and forms a continuous route to its stored destination.
+bool isHeroMoveOrderPathValid( const Heroes & hero, const PlayerOrder & order );
+
+// Recomputes or removes active hero move orders whose stored path no longer
+// starts at the hero's current position (for example after an authoritative
+// live move or another world-state update). Non-movement orders are untouched.
+void refreshHeroMoveOrders( TurnOrders & orders );
+
 bool isSimultaneousTurnMode( const Settings & conf );
 
 struct SimultaneousTurnSessionCallbacks

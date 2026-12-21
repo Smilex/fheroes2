@@ -125,6 +125,30 @@ namespace
         return status == Network::ClientInteractiveBattleStatus::Active || session.isInteractiveBattleActive();
     }
 
+    void processClientBattleResults( Network::ClientGameSession & session )
+    {
+        // Raw battle events are consumed by other subsystems; keep this queue
+        // bounded while collecting order-window updates.
+        (void)session.takeBattleEvents();
+
+        if ( session.isInteractiveBattleActive() || session.isWatchingAllyBattle() || session.isResyncing() || Game::isHeadlessMode() ) {
+            return;
+        }
+
+        const std::vector<Network::LocalBattleResult> results = session.takeLocalBattleResults();
+        if ( results.empty() ) {
+            return;
+        }
+
+        for ( const Network::LocalBattleResult & battle : results ) {
+            if ( battle.trace.setup.tileIndex < 0 ) {
+                continue;
+            }
+            Battle::ShowBattleSummary( battle.trace, battle.result, false );
+            redrawAdventureMapAfterBattle();
+        }
+    }
+
     void captureClientDialogDecisions( std::vector<DecisionOrder> & decisions, const std::function<void()> & showDialog )
     {
         TurnResolutionResult result;
@@ -2193,6 +2217,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                 lastClientWaitText.clear();
             }
             processClientInteractiveDecision( *session );
+            processClientBattleResults( *session );
             if ( allyBattleClosed || animatedUpdate || session->worldStateUpdates() != updatesBefore || session->activeAITurnColor() != aiTurnBefore ) {
                 Settings::Get().SetCurrentColor( isSpectator ? PlayerColor::NONE : session->localColor() );
                 if ( !isSpectator ) {
@@ -2535,6 +2560,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 if ( networkSession->isWatchingAllyBattle() ) {
                     continue;
                 }
+                processClientBattleResults( *networkSession );
                 if ( networkSession->turnStatus().state == Network::TurnStatusState::Battle ) {
                     const std::string waitText = clientWaitingText( *networkSession );
                     bool shouldRender = ( waitText != lastNetworkWaitOverlay );
@@ -2556,7 +2582,9 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 if ( allyBattleClosed || animateUpdate || networkSession->worldStateUpdates() != updatesBefore ) {
                     // The host applied an authoritative update (a cheat or live
                     // movement) while this client was collecting orders. Rebuild
-                    // the local view state.
+                    // the local view state and re-anchor planned paths to the
+                    // heroes' authoritative positions.
+                    refreshHeroMoveOrders( orders );
                     Settings::Get().SetCurrentColor( networkSession->localColor() );
                     Interface::GameArea::updateMapFogDirections();
                     reset();
@@ -2588,6 +2616,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     animateNetworkLiveMove( color, order, networkSession->localColor() );
                 };
                 if ( networkSession->processPendingLiveMove( animator ) ) {
+                    refreshHeroMoveOrders( orders );
                     Settings::Get().SetCurrentColor( networkSession->localColor() );
                     Interface::GameArea::updateMapFogDirections();
                     reset();

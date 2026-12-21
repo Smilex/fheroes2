@@ -2426,3 +2426,26 @@ no source edits before Step 0 map; no commits on master.
 - Rebuilt and verified the arm64 share ZIP: extracted app passes strict codesign verification, contains 120 bundled
   libraries plus SDL3, has no `/opt/homebrew` or `/usr/local` runtime references, passes all 117 headless order tests,
   and runs a two-process GNS bot game with matching final state hashes.
+
+## Network path refresh, remote battle summaries and allied host battle viewing
+
+- Planned hero move paths are now validated against the hero's current position and refreshed after authoritative
+  world-state updates during network order collection. Stale preview arrows no longer remain anchored at a previous
+  tile after a live move (for example when a hero stops because it cannot walk any further).
+- Network clients now collect completed battle traces for their own auto-resolved battles from the host's streamed
+  `BattleEvent` setup/entry/result frames and show the normal battle summary dialog via
+  `Battle::ShowBattleSummary()`. Interactive manual battles remain owned by `Battle::InteractiveSession` and do not
+  produce a duplicate summary.
+- Removed the host's temporary `BattleSpectatorStream` arena during allied remote battles. Creating it inside
+  `Battle::Loader`'s setup callback collided with the global `Battle::Arena` singleton and triggered
+  `assert( arena == nullptr )`; the host now watches the authoritative Arena through the normal battle interface
+  when running with a UI.
+- Added regression tests:
+  - `state.orders.planned_path_refresh`: verifies stale planned paths are re-anchored after an authoritative move and
+    removed once the hero reaches the destination.
+  - `state.network.remote_battle_monster_removed`: also verifies the remote client receives the auto-resolved battle
+    trace/result and safely replays it for the summary.
+  - `state.network.host_ally_battle_watch`: verifies a host allied to a remote manual battle participant no longer
+    creates a nested Arena.
+  - `state.network.pvp_battle_turn_exchange`: confirms interactive manual battles do not queue duplicate summaries.
+- Verification: GNS debug build 119 passed, 0 failed; default Make build 112 passed, 0 failed.

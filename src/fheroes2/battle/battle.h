@@ -127,6 +127,11 @@ namespace Battle
     // command input is processed, and UI-only commands are skipped.
     Result Replay( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const Trace & trace, const bool showInterface = false );
     Result Replay( const Trace & trace, const bool showInterface = false );
+    // Replays a recorded trace and shows the battle summary dialog. Used by
+    // network clients to present the outcome of an auto-resolved battle that
+    // was executed on the authoritative host. Returns true only if the caller
+    // requested a manual restart via the dialog.
+    bool ShowBattleSummary( const Trace & trace, const Result & result, const bool allowToRestart = false );
     // Runs a battle interactively from a setup snapshot. Used by a network
     // client to play its own manual battle while recording command batches for
     // deterministic replay on the authoritative host.

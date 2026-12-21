@@ -671,6 +671,66 @@ bool removeHeroMoveOrder( TurnOrders & orders, const int32_t heroId )
     return false;
 }
 
+bool isHeroMoveOrderPathValid( const Heroes & hero, const PlayerOrder & order )
+{
+    if ( order.type != OrderType::MoveHero || order.path.empty() || !Maps::isValidAbsIndex( order.tileIndex ) ) {
+        return false;
+    }
+
+    int32_t currentIndex = hero.GetIndex();
+    if ( currentIndex < 0 ) {
+        return false;
+    }
+
+    for ( const Route::Step & step : order.path ) {
+        if ( step.GetFrom() != currentIndex || !Maps::isValidAbsIndex( step.GetIndex() ) ) {
+            return false;
+        }
+        currentIndex = step.GetIndex();
+    }
+
+    return currentIndex == order.tileIndex;
+}
+
+void refreshHeroMoveOrders( TurnOrders & orders )
+{
+    World & currentWorld = World::Get();
+
+    for ( auto iter = orders.orders.begin(); iter != orders.orders.end(); ) {
+        if ( iter->type != OrderType::MoveHero ) {
+            ++iter;
+            continue;
+        }
+
+        Heroes * hero = currentWorld.GetHeroes( iter->heroId );
+        if ( hero == nullptr || hero->GetColor() != orders.color || !hero->isActive() ) {
+            iter = orders.orders.erase( iter );
+            continue;
+        }
+
+        if ( isHeroMoveOrderPathValid( *hero, *iter ) ) {
+            ++iter;
+            continue;
+        }
+
+        if ( !Maps::isValidAbsIndex( iter->tileIndex ) || iter->tileIndex == hero->GetIndex() ) {
+            iter = orders.orders.erase( iter );
+            continue;
+        }
+
+        std::list<Route::Step> path = currentWorld.getPath( *hero, iter->tileIndex );
+        Route::Path preview( *hero );
+        preview.setPath( path );
+        if ( path.empty() || !preview.isValidForMovement() ) {
+            iter = orders.orders.erase( iter );
+            continue;
+        }
+
+        iter->path = std::move( path );
+        ++iter;
+    }
+}
+
 namespace
 {
     TurnOrders * activeOrders = nullptr;

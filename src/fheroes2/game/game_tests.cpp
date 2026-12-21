@@ -2668,18 +2668,22 @@ namespace
         allyPlayer->SetFriends( static_cast<PlayerColorsSet>( hostColor ) | allyColor );
         struct FriendsRestorer
         {
-            Player * host;
-            Player * ally;
+            PlayerColor hostColor;
+            PlayerColor allyColor;
             PlayerColorsSet hostFriends;
             PlayerColorsSet allyFriends;
 
             ~FriendsRestorer()
             {
-                host->SetFriends( hostFriends );
-                ally->SetFriends( allyFriends );
+                if ( Player * host = Players::Get( hostColor ) ) {
+                    host->SetFriends( hostFriends );
+                }
+                if ( Player * ally = Players::Get( allyColor ) ) {
+                    ally->SetFriends( allyFriends );
+                }
             }
         };
-        const FriendsRestorer friendsRestorer{ hostPlayer, allyPlayer, hostFriendsBefore, allyFriendsBefore };
+        const FriendsRestorer friendsRestorer{ hostColor, allyColor, hostFriendsBefore, allyFriendsBefore };
 
         Network::LoopbackNetwork network;
         auto hostTransport = network.createTransport();
@@ -7383,7 +7387,7 @@ return false;
         return true;
     }
 
-    bool testNetworkRemoteManualBattleRequest( const std::string & mapPath )
+    bool testNetworkRemoteManualBattleRequest( const std::string & mapPath, const bool hostUiAlly = false )
     {
         std::vector<PlayerColor> humanColors;
         if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
@@ -7414,6 +7418,36 @@ return false;
             return false;
         }
 
+        Player * hostPlayer = Players::Get( hostColor );
+        Player * remotePlayer = Players::Get( remoteColor );
+        if ( hostPlayer == nullptr || remotePlayer == nullptr ) {
+            return false;
+        }
+        const PlayerColorsSet hostFriendsBefore = hostPlayer->GetFriends();
+        const PlayerColorsSet remoteFriendsBefore = remotePlayer->GetFriends();
+        if ( hostUiAlly ) {
+            hostPlayer->SetFriends( static_cast<PlayerColorsSet>( hostColor ) | remoteColor );
+            remotePlayer->SetFriends( static_cast<PlayerColorsSet>( hostColor ) | remoteColor );
+        }
+        struct FriendsRestorer
+        {
+            PlayerColor hostColor;
+            PlayerColor remoteColor;
+            PlayerColorsSet hostFriends;
+            PlayerColorsSet remoteFriends;
+
+            ~FriendsRestorer()
+            {
+                if ( Player * host = Players::Get( hostColor ) ) {
+                    host->SetFriends( hostFriends );
+                }
+                if ( Player * remote = Players::Get( remoteColor ) ) {
+                    remote->SetFriends( remoteFriends );
+                }
+            }
+        };
+        const FriendsRestorer friendsRestorer{ hostColor, remoteColor, hostFriendsBefore, remoteFriendsBefore };
+
         const int32_t remoteHeroId = remoteHero->GetID();
         relocateHeroesToOpenRun( *remoteHero, *hostHero, runStart );
         remoteHero->GetArmy().Clean();
@@ -7434,6 +7468,9 @@ return false;
 
         Network::HostGameSession host( *hostTransport, "remote-manual-battle-map", humanColors, "HostManual" );
         Network::ClientGameSession client( *clientTransport, "remote-manual-battle-map", "RemoteManual", humanColors );
+        if ( hostUiAlly ) {
+            host.setHostUiEnabled( true );
+        }
         const Network::Endpoint endpoint{ "127.0.0.1", 24701 };
         if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
             return false;
@@ -7785,10 +7822,12 @@ return false;
             }
         }
 
+        const bool noDuplicateAutoResult = client.takeLocalBattleResults().empty();
+
         client.shutdown();
         host.shutdown();
         return receivedStart && sentResponse && interactiveBattleId != 0 && startOwnerColor == remoteColor && requestedTurnNumber >= 1 && requestedUnitUid != 0
-               && waitingName == "RemotePvP" && sawResultEvent && retreatRecorded;
+               && waitingName == "RemotePvP" && sawResultEvent && retreatRecorded && noDuplicateAutoResult;
     }
 
     bool testNetworkRemoteResolutionDialog( const std::string & mapPath )
@@ -9449,9 +9488,6 @@ return false;
                     client.process();
                     Network::PendingResolutionDecision decisionRequest;
                     if ( client.takePendingResolutionDecision( decisionRequest ) ) {
-                        if ( !decisionRequest.worldState.empty() ) {
-                            client.applyResolutionPromptWorldState( decisionRequest.worldState );
-                        }
                         const std::vector<DecisionOrder> decisions = Game::Bot::makeDecision( decisionRequest.prompt, 0x1234ULL );
                         client.submitResolutionDecision( decisionRequest.requestId, decisions );
                     }
@@ -10737,6 +10773,54 @@ return false;
                && !remainderResult.isPathBlocked( hero0Id ) && partialHero->GetIndex() == partialDestination;
     }
 
+    bool testPlannedPathRefreshAfterAuthoritativeMove( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        Heroes * hero0 = findHeroForColor( humanColors[0] );
+        Heroes * hero1 = findHeroForColor( humanColors[1] );
+        if ( runStart < 0 || hero0 == nullptr || hero1 == nullptr ) {
+            return false;
+        }
+
+        relocateHeroesToOpenRun( *hero0, *hero1, runStart );
+        const int32_t destination = runStart + 3;
+        TurnOrders orders;
+        orders.color = hero0->GetColor();
+        if ( !collectHeroMoveOrder( orders, *hero0, destination ) ) {
+            return false;
+        }
+        PlayerOrder * order = orders.findHeroMove( hero0->GetID() );
+        if ( order == nullptr || !isHeroMoveOrderPathValid( *hero0, *order ) || order->path.front().GetFrom() != runStart ) {
+            return false;
+        }
+
+        // Simulate an authoritative live move advancing the hero by one tile.
+        hero0->Move2Dest( runStart + 1 );
+        currentWorld.resetPathfinder();
+        if ( isHeroMoveOrderPathValid( *hero0, *order ) ) {
+            return false;
+        }
+
+        refreshHeroMoveOrders( orders );
+        order = orders.findHeroMove( hero0->GetID() );
+        if ( order == nullptr || !isHeroMoveOrderPathValid( *hero0, *order ) || order->path.size() != 2
+             || order->path.front().GetFrom() != runStart + 1 || order->path.back().GetIndex() != destination || !order->pathShown ) {
+            return false;
+        }
+
+        // Once the hero reaches the planned destination, the stale order is dropped.
+        hero0->Move2Dest( destination );
+        currentWorld.resetPathfinder();
+        refreshHeroMoveOrders( orders );
+        return orders.findHeroMove( hero0->GetID() ) == nullptr;
+    }
+
     bool testRemoteBattleMonsterRemoved( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -10835,17 +10919,41 @@ return false;
 
         bool battleRecorded = false;
         bool remoteHeroWon = false;
+        Battle::Result hostBattleResult;
         for ( const TurnResolutionResult & result : results ) {
             for ( const ResolvedBattle & battle : result.battles ) {
                 if ( battle.initiatingHeroId == remoteHeroId ) {
                     battleRecorded = true;
                     remoteHeroWon = remoteHeroWon || battle.result.isAttackerWin();
+                    hostBattleResult = battle.result;
                 }
             }
         }
         if ( !battleRecorded || !remoteHeroWon ) {
             return false;
         }
+
+        // The remote player owns this auto-resolved battle and must receive
+        // the recorded trace/result so the client can show the summary dialog.
+        std::vector<Network::LocalBattleResult> localResults;
+        for ( int i = 0; i < 16 && localResults.empty(); ++i ) {
+            client.process();
+            const std::vector<Network::LocalBattleResult> received = client.takeLocalBattleResults();
+            localResults.insert( localResults.end(), received.begin(), received.end() );
+        }
+        const bool localResultForwarded
+            = localResults.size() == 1 && localResults.front().trace.setup.tileIndex == targetTile
+              && ( localResults.front().trace.setup.attackerColor == remoteColor || localResults.front().trace.setup.defenderColor == remoteColor )
+              && localResults.front().result.attacker == hostBattleResult.attacker && localResults.front().result.defender == hostBattleResult.defender
+              && localResults.front().result.attackerExperience == hostBattleResult.attackerExperience
+              && localResults.front().result.defenderExperience == hostBattleResult.defenderExperience && !localResults.front().trace.entries.empty();
+        if ( !localResultForwarded ) {
+            return false;
+        }
+
+        // Replaying the forwarded trace to build the summary must be safe and
+        // must respect the headless guard without opening UI.
+        const bool summaryHeadlessSafe = !Battle::ShowBattleSummary( localResults.front().trace, localResults.front().result, false );
 
         Heroes * resolvedHero = currentWorld.GetHeroes( remoteHeroId );
         if ( resolvedHero == nullptr || !resolvedHero->isActive() ) {
@@ -10881,7 +10989,7 @@ return false;
 
         client.shutdown();
         host.shutdown();
-        return movedOntoTile;
+        return movedOntoTile && summaryHeadlessSafe;
     }
 
     bool testMultiHeroOrders( const std::string & mapPath )
@@ -11291,6 +11399,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.camera_sleep_state", [&mapPath]() { return testNetworkCameraSleepState( mapPath ); } },
         { "state.network.client_focus_and_battle_settings", [&mapPath]() { return testNetworkClientFocusAndBattleSettings( mapPath ); } },
         { "state.network.remote_manual_battle_request", [&mapPath]() { return testNetworkRemoteManualBattleRequest( mapPath ); } },
+        { "state.network.host_ally_battle_watch", [&mapPath]() { return testNetworkRemoteManualBattleRequest( mapPath, true ); } },
         { "state.battle.interactive_session_turns", [&mapPath]() { return testBattleInteractiveSessionTurns( mapPath ); } },
         { "state.network.pvp_battle_turn_exchange", [&mapPath]() { return testNetworkRemotePvpBattleTurnExchange( mapPath ); } },
         { "state.network.remote_resolution_dialog", [&mapPath]() { return testNetworkRemoteResolutionDialog( mapPath ); } },
@@ -11312,6 +11421,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.gns_rendezvous_disabled_relay", [&mapPath]() { return testNetworkGnsRendezvousDisabledRelay( mapPath ); } },
         { "state.network.gns_rendezvous_outage", [&mapPath]() { return testNetworkGnsRendezvousOutage( mapPath ); } },
 #endif
+        { "state.orders.planned_path_refresh", [&mapPath]() { return testPlannedPathRefreshAfterAuthoritativeMove( mapPath ); } },
         { "state.orders.castle_build", [&mapPath]() { return testCastleBuildOrder( mapPath ); } },
         { "state.orders.castle_recruit_monster", [&mapPath]() { return testCastleRecruitMonsterOrder( mapPath ); } },
         { "state.orders.castle_recruit_hero", [&mapPath]() { return testCastleRecruitHeroOrder( mapPath ); } },

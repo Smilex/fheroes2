@@ -176,21 +176,16 @@ namespace Network
             event.type = Battle::TraceEventType::Entry;
             event.battleSeed = _battleSeed;
             event.entry = entry;
-            if ( _hostBattleStream ) {
-                _hostBattleStream->feed( event );
-            }
             broadcastBattleEvent( event );
         };
         _battleObserver.onResult = [this]( const Battle::Result & result ) {
             _battleInProgress = false;
+            _hostWatchingBattle = false;
             _waitingForBattleTurn = false;
             Battle::TraceEvent event;
             event.type = Battle::TraceEventType::Result;
             event.battleSeed = _battleSeed;
             event.result = result;
-            if ( _hostBattleStream ) {
-                _hostBattleStream->feed( event );
-            }
             broadcastBattleEvent( event );
             if ( !_orderingPhase && _activeResolutionColor != PlayerColor::NONE ) {
                 broadcastTurnStatus( TurnStatusState::Resolving, { _activeResolutionColor } );
@@ -207,6 +202,7 @@ namespace Network
 
     void HostGameSession::shutdown()
     {
+        _hostWatchingBattle = false;
         _session.shutdown();
     }
 
@@ -862,7 +858,7 @@ namespace Network
 
     bool HostGameSession::isHostWatchingBattle() const
     {
-        return _hostBattleStream != nullptr && _hostBattleStream->isActive() && !_hostBattleStream->hasResult();
+        return _hostWatchingBattle && _battleInProgress;
     }
 
     bool HostGameSession::isHostWaitingForDecision() const
@@ -1283,7 +1279,7 @@ namespace Network
         _interactiveBattleHumanColors.clear();
         _interactiveBattleManualColors.clear();
         _interactiveBattlePeers.clear();
-        _hostBattleStream.reset();
+        _hostWatchingBattle = false;
 
         const auto isHumanPlayerColor = [this]( const PlayerColor color ) {
             if ( color == PlayerColor::NONE || color == PlayerColor::UNUSED || isPlayerReplacedByAI( color ) ) {
@@ -1316,11 +1312,16 @@ namespace Network
             Game::setBattleInterfaceOverride( true );
         }
 
-        if ( interactiveBattle && _hostUiEnabled && _localColor != PlayerColor::NONE
+        // Hosts allied to a battle participant watch the authoritative Arena
+        // itself through the normal battle interface. Creating a separate
+        // spectator Arena here would collide with the global Arena singleton
+        // that Battle::Loader is about to construct.
+        if ( interactiveBattle && _hostUiEnabled && _allowHostBattleInterfaceOverride && _localColor != PlayerColor::NONE
              && _interactiveBattleHumanColors.find( _localColor ) == _interactiveBattleHumanColors.end()
              && ( Players::isFriends( _localColor, static_cast<PlayerColorsSet>( setup.attackerColor ) )
                   || Players::isFriends( _localColor, static_cast<PlayerColorsSet>( setup.defenderColor ) ) ) ) {
-            _hostBattleStream = std::make_unique<BattleSpectatorStream>( true );
+            _hostWatchingBattle = true;
+            Game::setBattleInterfaceOverride( true );
         }
 
         broadcastBattleView( static_cast<uint8_t>( setup.attackerColor ), static_cast<uint8_t>( setup.defenderColor ), interactiveBattle );
@@ -1355,9 +1356,6 @@ namespace Network
             }
         }
 
-        if ( _hostBattleStream ) {
-            _hostBattleStream->feed( event );
-        }
         broadcastBattleEvent( event );
     }
 
@@ -2000,6 +1998,10 @@ namespace Network
         _interactiveBattleEvents.clear();
         _interactiveBattleIncoming = false;
         _interactiveBattleId = 0;
+        _localBattleResults.clear();
+        _currentBattleTrace = Battle::Trace{};
+        _hasCurrentBattleTrace = false;
+        _currentBattleInteractiveParticipant = false;
     }
 
     bool ClientGameSession::isJoined() const
@@ -2634,6 +2636,13 @@ namespace Network
         return events;
     }
 
+    std::vector<LocalBattleResult> ClientGameSession::takeLocalBattleResults()
+    {
+        std::vector<LocalBattleResult> results;
+        results.swap( _localBattleResults );
+        return results;
+    }
+
     const BattleSpectatorStream * ClientGameSession::spectatorStream() const
     {
         return _spectatorStream.get();
@@ -2689,6 +2698,9 @@ namespace Network
             _lastStateRevision = 0;
             _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
+            _currentBattleTrace = Battle::Trace{};
+            _hasCurrentBattleTrace = false;
+            _currentBattleInteractiveParticipant = false;
             if ( _spectatorStream ) {
                 _spectatorStream->reset();
             }
@@ -2737,6 +2749,10 @@ namespace Network
             _interactiveBattleEvents.clear();
             _interactiveBattleIncoming = false;
             _interactiveBattleId = 0;
+            _localBattleResults.clear();
+            _currentBattleTrace = Battle::Trace{};
+            _hasCurrentBattleTrace = false;
+            _currentBattleInteractiveParticipant = false;
             if ( !_hostShutdown ) {
                 _connectionFailed = true;
                 _connectionFailureReason = event.text.empty() ? "Connection to host lost." : event.text;
@@ -2774,6 +2790,10 @@ namespace Network
             _interactiveBattleEvents.clear();
             _interactiveBattleIncoming = false;
             _interactiveBattleId = 0;
+            _localBattleResults.clear();
+            _currentBattleTrace = Battle::Trace{};
+            _hasCurrentBattleTrace = false;
+            _currentBattleInteractiveParticipant = false;
             break;
         case SessionEventType::HostShutdown:
             clearPersistedReconnectSession();
@@ -2804,6 +2824,10 @@ namespace Network
             _interactiveBattleEvents.clear();
             _interactiveBattleIncoming = false;
             _interactiveBattleId = 0;
+            _localBattleResults.clear();
+            _currentBattleTrace = Battle::Trace{};
+            _hasCurrentBattleTrace = false;
+            _currentBattleInteractiveParticipant = false;
             break;
         case SessionEventType::MessageReceived: {
             if ( event.message.type == MessageType::WorldState ) {
@@ -2872,6 +2896,7 @@ namespace Network
                 PendingInteractiveBattle request;
                 if ( deserializeInteractiveBattleStart( event.message.payload, request.battleId, request.battleSeed, request.setup ) ) {
                     request.ownerColor = _localColor;
+                    _currentBattleInteractiveParticipant = true;
                     _interactiveBattleSession.reset();
                     _pendingInteractiveBattles.clear();
                     _pendingInteractiveBattleTurns.clear();
@@ -2928,6 +2953,9 @@ namespace Network
                 BattleViewMessage view;
                 if ( deserializeBattleView( event.message.payload, view ) ) {
                     _allyBattleStream.reset();
+                    _currentBattleTrace = Battle::Trace{};
+                    _hasCurrentBattleTrace = false;
+                    _currentBattleInteractiveParticipant = false;
                     if ( view.interactive ) {
                         bool watch = false;
                         if ( _spectator ) {
@@ -2951,6 +2979,29 @@ namespace Network
             else if ( event.message.type == MessageType::BattleEvent ) {
                 Battle::TraceEvent battleEvent;
                 if ( deserializeBattleEventPayload( event.message.payload, battleEvent ) ) {
+                    if ( battleEvent.type == Battle::TraceEventType::Setup ) {
+                        _currentBattleTrace = Battle::Trace{};
+                        _currentBattleTrace.battleSeed = battleEvent.battleSeed;
+                        _currentBattleTrace.setup = battleEvent.setup;
+                        _hasCurrentBattleTrace = true;
+                    }
+                    else if ( battleEvent.type == Battle::TraceEventType::Entry && _hasCurrentBattleTrace ) {
+                        _currentBattleTrace.entries.push_back( battleEvent.entry );
+                    }
+                    else if ( battleEvent.type == Battle::TraceEventType::Result && _hasCurrentBattleTrace ) {
+                        const bool localParticipant
+                            = !_spectator && _localColor != PlayerColor::NONE
+                              && ( _currentBattleTrace.setup.attackerColor == _localColor || _currentBattleTrace.setup.defenderColor == _localColor );
+                        if ( localParticipant && !_currentBattleInteractiveParticipant ) {
+                            LocalBattleResult localResult;
+                            localResult.trace = std::move( _currentBattleTrace );
+                            localResult.result = battleEvent.result;
+                            _localBattleResults.push_back( std::move( localResult ) );
+                        }
+                        _currentBattleTrace = Battle::Trace{};
+                        _hasCurrentBattleTrace = false;
+                    }
+
                     if ( _spectatorStream ) {
                         _spectatorStream->feed( battleEvent );
                     }

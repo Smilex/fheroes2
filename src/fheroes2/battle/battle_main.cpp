@@ -733,6 +733,21 @@ Battle::Result Battle::Replay( const Trace & trace, const bool showInterface )
     return result;
 }
 
+bool Battle::ShowBattleSummary( const Trace & trace, const Result & result, const bool allowToRestart )
+{
+    LoadedBattleSetup loaded;
+    if ( !loaded.load( trace.setup ) ) {
+        return false;
+    }
+
+    Rand::PCG32 randomGenerator( trace.battleSeed );
+    Arena arena( *loaded.attackingArmy, *loaded.defendingArmy, trace.setup.tileIndex, false, randomGenerator, loaded.castle.get() );
+    arena.setSpectatorMode( true );
+    arena.replayTrace( trace );
+
+    return arena.DialogBattleSummary( result, {}, allowToRestart );
+}
+
 Battle::Result Battle::RunInteractiveSnapshot( const Trace & setupTrace, std::vector<CommandBatch> & batches, const PlayerColor ownerColor,
                                                const TraceObserver * observer )
 {

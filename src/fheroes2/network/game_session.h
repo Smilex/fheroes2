@@ -82,6 +82,12 @@ namespace Network
         std::vector<uint8_t> worldState;
     };
 
+    struct LocalBattleResult
+    {
+        Battle::Trace trace;
+        Battle::Result result;
+    };
+
     // Host-authoritative gameplay coordinator built on HostSession and the
     // existing turn-order / world-state / battle-trace serialization.
     // The host is assumed to control the first human color; joined clients are
@@ -275,7 +281,7 @@ namespace Network
         std::vector<DecisionOrder> _pendingDecisionDecisions;
         bool _pendingDecisionReady{ false };
         bool _pendingDecisionResponseValid{ false };
-        std::unique_ptr<BattleSpectatorStream> _hostBattleStream;
+        bool _hostWatchingBattle{ false };
         std::string _lastWaitingStatus;
         WaitUiCallback _waitUiCallback;
     };
@@ -367,6 +373,9 @@ namespace Network
 
         std::vector<TurnResolutionResult> takeResolutionResults();
         std::vector<Battle::TraceEvent> takeBattleEvents();
+        // Completed battles involving the local player that were resolved
+        // authoritatively without interactive participation (auto-resolve).
+        std::vector<LocalBattleResult> takeLocalBattleResults();
 
         const BattleSpectatorStream * spectatorStream() const;
 
@@ -403,6 +412,10 @@ namespace Network
         uint32_t _turnStarts{ 0 };
         std::vector<TurnResolutionResult> _resolutionResults;
         std::vector<Battle::TraceEvent> _battleEvents;
+        std::vector<LocalBattleResult> _localBattleResults;
+        Battle::Trace _currentBattleTrace;
+        bool _hasCurrentBattleTrace{ false };
+        bool _currentBattleInteractiveParticipant{ false };
         std::deque<TurnOrders> _pendingLiveMoves;
         std::deque<PendingInteractiveBattle> _pendingInteractiveBattles;
         std::deque<PendingInteractiveBattleTurn> _pendingInteractiveBattleTurns;

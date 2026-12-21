@@ -249,7 +249,8 @@ void Interface::ButtonsPanel::_setButtonStatus()
 
     bool hasActiveOrderPath = false;
     if ( currentHero != nullptr ) {
-        if ( const PlayerOrder * order = Interface::AdventureMap::Get().findActivePlayerOrder( *currentHero ); order != nullptr && !order->path.empty() ) {
+        if ( const PlayerOrder * order = Interface::AdventureMap::Get().findActivePlayerOrder( *currentHero );
+             order != nullptr && isHeroMoveOrderPathValid( *currentHero, *order ) ) {
             Route::Path previewPath( *currentHero );
             previewPath.setPath( order->path );
             hasActiveOrderPath = previewPath.isValidForMovement();
