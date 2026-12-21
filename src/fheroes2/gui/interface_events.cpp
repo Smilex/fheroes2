@@ -89,29 +89,7 @@ void Interface::AdventureMap::ShowPathOrStartMoveHero( Heroes * hero, const int3
         const PlayerOrder * existing = _activeOrders->findHeroMove( hero->GetID() );
         if ( existing != nullptr && existing->tileIndex == destinationIdx ) {
             if ( _ordersAreDeferred ) {
-                if ( Settings::Get().IsGameType( Game::TYPE_NETWORK ) && hero->MayStillMove( true, true ) ) {
-                    const PlayerOrder orderCopy = *existing;
-                    TurnOrders liveOrders;
-                    liveOrders.color = _activeOrders->color;
-                    for ( const PlayerOrder & queued : _activeOrders->orders ) {
-                        if ( queued.type != OrderType::MoveHero ) {
-                            liveOrders.orders.push_back( queued );
-                        }
-                    }
-                    liveOrders.orders.push_back( orderCopy );
-
-                    if ( Game::requestNetworkLiveMove( liveOrders ) ) {
-                        _activeOrders->orders.erase( std::remove_if( _activeOrders->orders.begin(), _activeOrders->orders.end(),
-                                                                     [&orderCopy]( const PlayerOrder & queued ) {
-                                                                         return queued.type != OrderType::MoveHero
-                                                                                || ( queued.heroId == orderCopy.heroId
-                                                                                     && queued.tileIndex == orderCopy.tileIndex );
-                                                                     } ),
-                                                      _activeOrders->orders.end() );
-                        _gameArea.SetRedraw();
-                        _buttonsPanel.setRedraw();
-                    }
-                }
+                submitActiveNetworkLiveMove( *hero );
             }
             else if ( !existing->path.empty() && hero->MayStillMove( false, true ) ) {
                 _resolveOrdersRequested = true;
@@ -179,6 +157,42 @@ void Interface::AdventureMap::_startHeroMove( Heroes & hero )
     Game::passAnimationDelay( Game::DelayType::CURRENT_HERO_DELAY );
 }
 
+bool Interface::AdventureMap::submitActiveNetworkLiveMove( Heroes & hero )
+{
+    if ( _activeOrders == nullptr || !Settings::Get().IsGameType( Game::TYPE_NETWORK ) || !hero.MayStillMove( true, true ) ) {
+        return false;
+    }
+
+    const PlayerOrder * existing = _activeOrders->findHeroMove( hero.GetID() );
+    if ( existing == nullptr || existing->path.empty() ) {
+        return false;
+    }
+
+    const PlayerOrder orderCopy = *existing;
+    TurnOrders liveOrders;
+    liveOrders.color = _activeOrders->color;
+    for ( const PlayerOrder & queued : _activeOrders->orders ) {
+        if ( queued.type != OrderType::MoveHero ) {
+            liveOrders.orders.push_back( queued );
+        }
+    }
+    liveOrders.orders.push_back( orderCopy );
+
+    if ( !Game::requestNetworkLiveMove( liveOrders ) ) {
+        return false;
+    }
+
+    _activeOrders->orders.erase( std::remove_if( _activeOrders->orders.begin(), _activeOrders->orders.end(),
+                                                 [&orderCopy]( const PlayerOrder & queued ) {
+                                                     return queued.type != OrderType::MoveHero
+                                                            || ( queued.heroId == orderCopy.heroId && queued.tileIndex == orderCopy.tileIndex );
+                                                 } ),
+                                  _activeOrders->orders.end() );
+    _gameArea.SetRedraw();
+    _buttonsPanel.setRedraw();
+    return true;
+}
+
 void Interface::AdventureMap::EventSwitchFocusedHero( const int32_t tileIndex )
 {
     Heroes * selectedHero = world.getTile( tileIndex ).getHero();
@@ -234,8 +248,10 @@ fheroes2::GameMode Interface::AdventureMap::EventHeroMovement()
             const PlayerOrder * order = _activeOrders->findHeroMove( hero->GetID() );
             if ( order != nullptr && !order->path.empty() ) {
                 if ( _ordersAreDeferred ) {
-                    // The order is already queued and will be resolved after the order collection phase.
-                    setRedraw( REDRAW_GAMEAREA | REDRAW_BUTTONS );
+                    if ( !submitActiveNetworkLiveMove( *hero ) ) {
+                        // The order remains queued for end-of-turn resolution.
+                        setRedraw( REDRAW_GAMEAREA | REDRAW_BUTTONS );
+                    }
                 }
                 else if ( hero->MayStillMove( false, true ) ) {
                     _resolveOrdersRequested = true;

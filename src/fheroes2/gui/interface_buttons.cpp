@@ -188,6 +188,11 @@ fheroes2::GameMode Interface::ButtonsPanel::queueEventProcessing()
                   const Heroes * currentHero = GetFocusHeroes();
                   assert( currentHero != nullptr );
 
+                  if ( const PlayerOrder * order = Interface::AdventureMap::Get().findActivePlayerOrder( *currentHero );
+                       order != nullptr && !order->path.empty() ) {
+                      return true;
+                  }
+
                   return currentHero->GetPath().isValidForMovement();
               }()
               && le.MouseLongPressLeft( _heroMovementRect ) ) {

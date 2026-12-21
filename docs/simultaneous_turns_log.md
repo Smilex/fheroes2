@@ -2469,3 +2469,13 @@ no source edits before Step 0 map; no commits on master.
 - Added `state.orders.move_into_action_triggers` verifying a `MoveHero` order into a Hut of the Magi tile
   executes the action and marks the object visited.
 - Verification: default Make build 113 passed, 0 failed; GNS debug build 120 passed, 0 failed.
+
+## Network movement button starts queued paths
+
+- Fixed the adventure-map hero movement button doing nothing during network order collection. Clicking the
+  button now submits the focused hero's queued path as a host-authoritative live move, matching double-click
+  behavior, while keeping other queued orders intact. The queued non-move prefix orders are sent and cleared
+  exactly as in the double-click path.
+- Fixed press-and-hold path reset on the movement button when the path is stored as an active move order rather
+  than in `Heroes::GetPath()`.
+- Verification: default Make build 113 passed, 0 failed; GNS debug build 120 passed, 0 failed.
