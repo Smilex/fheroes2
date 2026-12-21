@@ -2302,3 +2302,19 @@ no source edits before Step 0 map; no commits on master.
   session fields and rejoin configuration helpers.
 - Verification: default Make build 103 passed, 0 failed; GNS ICE-enabled CMake
   build 110 passed, 0 failed; local validation script passed.
+
+## Automatic player bot
+
+- Added headless `--bot-play [map]` runner with `--bot-days`, `--bot-players`, and `--bot-seed` options.
+- Human-controlled colors collect legal orders through `collectHeroMoveOrder` using only tile visibility
+  available to the player; decisions are answered through the normal `ResolutionPrompt` path, and human battles
+  submit commands through `Battle::CommandProvider`.
+- Added deterministic bot tests:
+  - `state.bot.playtest_deterministic` runs the same seed twice and checks matching order/prompt/battle counts
+    and final state hash.
+  - `state.network.bot_loopback` runs host and client bot orders through a loopback session, forwards remote
+    resolution prompts to the client bot, drains pending live moves and deferred world updates, and verifies
+    authoritative state delivery.
+- Headless game-over handling now suppresses victory/defeat dialogs, videos, and audio calls so bot runs can end
+  naturally without a display.
+- Verification: GNS ICE-enabled CMake build 112 passed, 0 failed.

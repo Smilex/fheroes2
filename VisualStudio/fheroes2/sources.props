@@ -132,6 +132,7 @@
     <ClCompile Include="src\fheroes2\game\game.cpp" />
     <ClCompile Include="src\fheroes2\game\game_assets.cpp" />
     <ClCompile Include="src\fheroes2\game\game_auto_playtest.cpp" />
+    <ClCompile Include="src\fheroes2\game\game_bot_playtest.cpp" />
     <ClCompile Include="src\fheroes2\game\game_campaign.cpp" />
     <ClCompile Include="src\fheroes2\game\game_credits.cpp" />
     <ClCompile Include="src\fheroes2\game\game_delays.cpp" />
@@ -359,6 +360,7 @@
     <ClInclude Include="src\fheroes2\game\game.h" />
     <ClInclude Include="src\fheroes2\game\game_assets.h" />
     <ClInclude Include="src\fheroes2\game\game_auto_playtest.h" />
+    <ClInclude Include="src\fheroes2\game\game_bot_playtest.h" />
     <ClInclude Include="src\fheroes2\game\game_credits.h" />
     <ClInclude Include="src\fheroes2\game\game_delays.h" />
     <ClInclude Include="src\fheroes2\game\game_exit.h" />

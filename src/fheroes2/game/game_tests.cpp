@@ -47,6 +47,7 @@
 #include "dialog.h"
 #include "direction.h"
 #include "game.h"
+#include "game_bot_playtest.h"
 #include "game_io.h"
 #include "game_messages.h"
 #include "game_network.h"
@@ -8987,6 +8988,119 @@ return false;
         return true;
     }
 
+    bool testNetworkBotLoopback( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        conf.setBattleAutoResolve( true );
+        for ( const PlayerColor color : { PlayerColor::BLUE, PlayerColor::GREEN, PlayerColor::RED, PlayerColor::YELLOW, PlayerColor::ORANGE,
+                                          PlayerColor::PURPLE } ) {
+            World::Get().GetKingdom( color ).PuzzleMaps().resetTileOrder();
+        }
+        World::Get().NewDay();
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "bot-loopback-map", humanColors, "HostBot" );
+        Network::ClientGameSession client( *clientTransport, "bot-loopback-map", "ClientBot", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24705 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 16 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || client.localColor() != humanColors[1] || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() == 0 ) {
+            return false;
+        }
+
+        host.setWaitUiCallback( [&client]( const std::string & ) -> bool {
+            for ( int i = 0; i < 8; ++i ) {
+                client.process();
+                Network::PendingResolutionDecision request;
+                if ( !client.takePendingResolutionDecision( request ) ) {
+                    break;
+                }
+                const std::vector<DecisionOrder> decisions = Game::Bot::makeDecision( request.prompt, 0xB07B07ULL ^ request.requestId );
+                if ( !client.submitResolutionDecision( request.requestId, decisions ) ) {
+                    return false;
+                }
+            }
+            return true;
+        } );
+
+        uint32_t totalOrders = 0;
+        for ( uint32_t day = 0; day < 2; ++day ) {
+            if ( day > 0 ) {
+                World::Get().NewDay();
+                if ( !host.syncWorldState() ) {
+                    return false;
+                }
+                for ( int i = 0; i < 8; ++i ) {
+                    client.process();
+                }
+            }
+
+            host.beginTurn();
+            TurnOrders hostOrders;
+            Game::Bot::collectOrders( host.localColor(), hostOrders, 0xB07B07ULL, day + 1 );
+            TurnOrders clientOrders;
+            Game::Bot::collectOrders( client.localColor(), clientOrders, 0xB07B07ULL, day + 1 );
+            totalOrders += static_cast<uint32_t>( hostOrders.orders.size() + clientOrders.orders.size() );
+            if ( !host.submitLocalOrders( hostOrders ) || !client.submitOrders( clientOrders ) ) {
+                return false;
+            }
+            for ( int i = 0; i < 16 && !host.allOrdersReady(); ++i ) {
+                host.process();
+                client.process();
+            }
+            if ( !host.allOrdersReady() ) {
+                return false;
+            }
+
+            const uint32_t updatesBefore = client.worldStateUpdates();
+            std::vector<TurnResolutionResult> results;
+            if ( !host.resolveTurn( results, false, true ) || results.size() != 2 ) {
+                client.shutdown();
+                host.shutdown();
+                return false;
+            }
+            for ( int i = 0; i < 16 && client.worldStateUpdates() == updatesBefore; ++i ) {
+                client.process();
+                TurnOrders pendingMove;
+                while ( client.takePendingLiveMove( pendingMove ) ) {
+                }
+                client.applyDeferredWorldStates();
+            }
+            if ( client.worldStateUpdates() == updatesBefore ) {
+                client.shutdown();
+                host.shutdown();
+                return false;
+            }
+        }
+
+        client.shutdown();
+        host.shutdown();
+        return totalOrders > 0;
+    }
+
     bool testMarketplaceTradeHelper( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -10434,6 +10548,25 @@ return false;
         const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
         return mode != fheroes2::GameMode::QUIT_GAME && hero->GetMovePoints() == 0 && Game::HashWorldState() != preHash;
     }
+
+    bool testBotPlaytestDeterministic( const std::string & mapPath )
+    {
+        Game::BotPlayOptions options;
+        options.mapPath = mapPath;
+        options.maxDays = 3;
+        options.seed = 0x123456789ABCDEFULL;
+        options.playerCount = 2;
+
+        Game::BotPlayResult first;
+        Game::BotPlayResult second;
+        if ( !Game::RunBotPlaytest( options, first ) || !Game::RunBotPlaytest( options, second ) ) {
+            return false;
+        }
+
+        return first.days == 3 && first.days == second.days && first.ordersSubmitted > 0 && first.ordersSubmitted == second.ordersSubmitted
+               && first.promptResponses == second.promptResponses && first.resolvedBattles == second.resolvedBattles && first.finalStateHash != 0
+               && first.finalStateHash == second.finalStateHash;
+    }
 }
 
 bool Game::RunOrderTests( const std::string & mapPath, const std::string & filter )
@@ -10503,6 +10636,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.remote_custom_resolution_dialog", [&mapPath]() { return testNetworkRemoteCustomResolutionDialog( mapPath ); } },
         { "state.network.remote_reward_chest", [&mapPath]() { return testNetworkRemoteRewardChest( mapPath ); } },
         { "state.network.game_flow", [&mapPath]() { return testNetworkGameFlow( mapPath ); } },
+        { "state.network.bot_loopback", [&mapPath]() { return testNetworkBotLoopback( mapPath ); } },
 #ifdef FHEROES2_WITH_GAMENETWORKINGSOCKETS
         { "state.network.gns_smoke", [&mapPath]() { return testNetworkGnsSmoke( mapPath ); } },
         { "state.network.gns_game_flow", [&mapPath]() { return testNetworkGnsGameFlow( mapPath ); } },
@@ -10551,6 +10685,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "simultaneous.hero_artifacts_state_order", [&mapPath]() { return testHeroArtifactsStateOrder( mapPath ); } },
         { "simultaneous.hero_dismiss_order", [&mapPath]() { return testHeroDismissOrder( mapPath ); } },
         { "simultaneous.hero_dig_order", [&mapPath]() { return testHeroDigOrder( mapPath ); } },
+        { "state.bot.playtest_deterministic", [&mapPath]() { return testBotPlaytestDeterministic( mapPath ); } },
     };
 
     return runTestCases( tests, filter );

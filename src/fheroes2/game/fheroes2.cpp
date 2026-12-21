@@ -51,6 +51,7 @@
 #include "component_base.h"
 #include "exception.h"
 #include "game.h"
+#include "game_bot_playtest.h"
 #include "game_init.h"
 #include "game_invalid_assets.h"
 #include "game_io.h"
@@ -101,6 +102,70 @@ int main( int argc, char ** argv )
 
             Game::setHeadlessMode( true );
             return Game::RunOrderTests( mapPath, filter ) ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
+
+        if ( firstArg == "--bot-play" ) {
+            Game::BotPlayOptions botOptions;
+            botOptions.mapPath = "maps/7_deserts.fh2m";
+
+            for ( int i = 2; i < argc; ++i ) {
+                const std::string arg = argv[i];
+                const auto parseValue = [&]( const std::string & option, std::string & value ) -> bool {
+                    if ( arg == option ) {
+                        if ( i + 1 >= argc ) {
+                            std::cerr << "Missing value for " << option << std::endl;
+                            return false;
+                        }
+                        value = argv[++i];
+                        return true;
+                    }
+                    if ( arg.rfind( option + "=", 0 ) == 0 ) {
+                        value = arg.substr( option.size() + 1 );
+                        return true;
+                    }
+                    return false;
+                };
+
+                std::string value;
+                if ( parseValue( "--bot-days", value ) ) {
+                    char * end = nullptr;
+                    const unsigned long days = std::strtoul( value.c_str(), &end, 10 );
+                    if ( end == value.c_str() || *end != '\0' || days == 0 ) {
+                        std::cerr << "Invalid --bot-days value: " << value << std::endl;
+                        return EXIT_FAILURE;
+                    }
+                    botOptions.maxDays = static_cast<uint32_t>( days );
+                }
+                else if ( parseValue( "--bot-seed", value ) ) {
+                    char * end = nullptr;
+                    const unsigned long long seed = std::strtoull( value.c_str(), &end, 10 );
+                    if ( end == value.c_str() || *end != '\0' ) {
+                        std::cerr << "Invalid --bot-seed value: " << value << std::endl;
+                        return EXIT_FAILURE;
+                    }
+                    botOptions.seed = static_cast<uint64_t>( seed );
+                }
+                else if ( parseValue( "--bot-players", value ) ) {
+                    char * end = nullptr;
+                    const unsigned long count = std::strtoul( value.c_str(), &end, 10 );
+                    if ( end == value.c_str() || *end != '\0' || count > 6 ) {
+                        std::cerr << "Invalid --bot-players value: " << value << std::endl;
+                        return EXIT_FAILURE;
+                    }
+                    botOptions.playerCount = static_cast<uint8_t>( count );
+                }
+                else if ( !arg.empty() && arg[0] != '-' ) {
+                    botOptions.mapPath = arg;
+                }
+                else {
+                    std::cerr << "Unknown option: " << arg << std::endl;
+                    return EXIT_FAILURE;
+                }
+            }
+
+            Game::setHeadlessMode( true );
+            Game::BotPlayResult botResult;
+            return Game::RunBotPlaytest( botOptions, botResult ) ? EXIT_SUCCESS : EXIT_FAILURE;
         }
 
         Game::NetworkLaunchOptions networkOptions;

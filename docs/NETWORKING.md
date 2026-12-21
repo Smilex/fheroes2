@@ -124,6 +124,27 @@ This checks the protocol and NAT traversal logic without another machine. It doe
 real networks and routers, especially symmetric NAT, CGNAT, and UPnP/NAT-PMP interoperability with specific router
 models.
 
+## Automatic player bot
+
+The headless bot runner plays a map through the same order collection, resolution prompt, and battle command paths used
+by human players. It does not mutate the world to produce actions. Run it without original game assets:
+
+```shell
+./fheroes2 --bot-play maps/7_deserts.fh2m --bot-days 3 --bot-players 2 --bot-seed 12345
+```
+
+Options:
+
+- `--bot-play [map]` starts a headless game; the default map is `maps/7_deserts.fh2m`.
+- `--bot-days <count>` sets how many game days to simulate.
+- `--bot-players <count>` sets how many playable colors are controlled by human bots; the remaining colors are AI.
+- `--bot-seed <number>` seeds world generation, bot choices, and prompt answers for repeatable state hashes.
+
+The runner prints the simulated day, submitted order count, answered prompt count, resolved battle count, and final
+world state hash. The same run with the same options must produce the same hash. The regression tests
+`state.bot.playtest_deterministic` and `state.network.bot_loopback` exercise the local bot flow and a loopback
+host/client turn with bot orders and forwarded decisions.
+
 ## Traffic compression
 
 Network protocol version 18 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level

@@ -70,6 +70,10 @@ namespace
 {
     void DialogWins( const uint32_t cond )
     {
+        if ( Game::isHeadlessMode() ) {
+            return;
+        }
+
         const Settings & conf = Settings::Get();
         const fheroes2::SupportedLanguage gameLanguage = fheroes2::getLanguageFromAbbreviation( conf.getGameLanguage() );
 
@@ -156,6 +160,10 @@ namespace
 
     void DialogLoss( const uint32_t cond )
     {
+        if ( Game::isHeadlessMode() ) {
+            return;
+        }
+
         const Settings & conf = Settings::Get();
         const fheroes2::SupportedLanguage gameLanguage = fheroes2::getLanguageFromAbbreviation( conf.getGameLanguage() );
 
@@ -536,12 +544,14 @@ fheroes2::GameMode GameOver::Result::checkGameOver()
             if ( result != GameOver::COND_NONE ) {
                 // Don't show the loss dialog if player's kingdom has been vanquished due to the expired countdown of days since the loss of the last town.
                 // This case was already handled at the end of the Interface::AdventureMap::HumanTurn().
-                if ( result != GameOver::LOSS_ALL || !kingdom.GetCastles().empty() || kingdom.GetLostTownDays() != 0 ) {
-                    DialogLoss( result );
-                }
+                if ( !Game::isHeadlessMode() ) {
+                    if ( result != GameOver::LOSS_ALL || !kingdom.GetCastles().empty() || kingdom.GetLostTownDays() != 0 ) {
+                        DialogLoss( result );
+                    }
 
-                AudioManager::ResetAudio();
-                Video::ShowVideo( { { "LOSE.SMK", Video::VideoControl::PLAY_CUTSCENE_LOOP } } );
+                    AudioManager::ResetAudio();
+                    Video::ShowVideo( { { "LOSE.SMK", Video::VideoControl::PLAY_CUTSCENE_LOOP } } );
+                }
 
                 return fheroes2::GameMode::MAIN_MENU;
             }
@@ -549,17 +559,23 @@ fheroes2::GameMode GameOver::Result::checkGameOver()
             result = world.CheckKingdomWins( kingdom );
 
             if ( result != GameOver::COND_NONE ) {
-                DialogWins( result );
+                if ( !Game::isHeadlessMode() ) {
+                    DialogWins( result );
+
+                    if ( conf.isCampaignGameType() ) {
+                        return fheroes2::GameMode::COMPLETE_CAMPAIGN_SCENARIO;
+                    }
+
+                    AudioManager::ResetAudio();
+                    Video::ShowVideo( { { "WIN.SMK", Video::VideoControl::PLAY_CUTSCENE_WAIT } }, { standardGameResults() }, true );
+
+                    // AudioManager::PlayMusic is run here in order to start playing before displaying the high score.
+                    AudioManager::PlayMusicAsync( MUS::VICTORY, Music::PlaybackMode::REWIND_AND_PLAY_INFINITE );
+                }
 
                 if ( conf.isCampaignGameType() ) {
                     return fheroes2::GameMode::COMPLETE_CAMPAIGN_SCENARIO;
                 }
-
-                AudioManager::ResetAudio();
-                Video::ShowVideo( { { "WIN.SMK", Video::VideoControl::PLAY_CUTSCENE_WAIT } }, { standardGameResults() }, true );
-
-                // AudioManager::PlayMusic is run here in order to start playing before displaying the high score.
-                AudioManager::PlayMusicAsync( MUS::VICTORY, Music::PlaybackMode::REWIND_AND_PLAY_INFINITE );
 
                 return fheroes2::GameMode::HIGHSCORES_STANDARD;
             }
@@ -656,9 +672,11 @@ fheroes2::GameMode GameOver::Result::checkGameOver()
             }
 
             if ( endGame ) {
-                AudioManager::ResetAudio();
-                if ( !isAutoPlaytest ) {
-                    Video::ShowVideo( { { "LOSE.SMK", Video::VideoControl::PLAY_CUTSCENE_LOOP } } );
+                if ( !Game::isHeadlessMode() ) {
+                    AudioManager::ResetAudio();
+                    if ( !isAutoPlaytest ) {
+                        Video::ShowVideo( { { "LOSE.SMK", Video::VideoControl::PLAY_CUTSCENE_LOOP } } );
+                    }
                 }
 
                 return fheroes2::GameMode::MAIN_MENU;
@@ -669,9 +687,11 @@ fheroes2::GameMode GameOver::Result::checkGameOver()
                 DialogWins( result );
             }
 
-            AudioManager::ResetAudio();
-            if ( !isAutoPlaytest ) {
-                Video::ShowVideo( { { "WIN.SMK", Video::VideoControl::PLAY_CUTSCENE_WAIT } }, { standardGameResults() }, true );
+            if ( !Game::isHeadlessMode() ) {
+                AudioManager::ResetAudio();
+                if ( !isAutoPlaytest ) {
+                    Video::ShowVideo( { { "WIN.SMK", Video::VideoControl::PLAY_CUTSCENE_WAIT } }, { standardGameResults() }, true );
+                }
             }
 
             return fheroes2::GameMode::HIGHSCORES_STANDARD;
