@@ -10344,6 +10344,18 @@ return false;
         const bool moveAsActionRejected = !collectHeroActionOrder( collectionOrders, *hero, OrderType::MoveHero );
         const bool removeMissingRejected = !removeHeroMoveOrder( collectionOrders, 999999 );
 
+        TurnOrders stripOrders;
+        PlayerOrder moveToStrip;
+        moveToStrip.type = OrderType::MoveHero;
+        moveToStrip.heroId = hero->GetID();
+        stripOrders.orders.push_back( moveToStrip );
+        PlayerOrder sleepToKeep;
+        sleepToKeep.type = OrderType::ToggleSleep;
+        sleepToKeep.heroId = hero->GetID();
+        stripOrders.orders.push_back( sleepToKeep );
+        removeAllHeroMoveOrders( stripOrders );
+        const bool moveOrdersStripped = stripOrders.orders.size() == 1 && stripOrders.orders.front().type == OrderType::ToggleSleep;
+
         const uint64_t initialHash = Game::HashWorldState();
 
         TurnOrders invalidOrders;
@@ -10378,8 +10390,8 @@ return false;
         TurnResolutionResult result;
         const fheroes2::GameMode mode = Game::ResolveTurnOrders( invalidOrders, result, false );
         const bool unchanged = ( Game::HashWorldState() == initialHash );
-        if ( !invalidDestinationRejected || !wrongColorActionRejected || !moveAsActionRejected || !removeMissingRejected || mode != fheroes2::GameMode::CANCEL
-             || !unchanged || !result.isPathBlocked( hero->GetID() ) ) {
+        if ( !invalidDestinationRejected || !wrongColorActionRejected || !moveAsActionRejected || !removeMissingRejected || !moveOrdersStripped
+             || mode != fheroes2::GameMode::CANCEL || !unchanged || !result.isPathBlocked( hero->GetID() ) ) {
             return false;
         }
 

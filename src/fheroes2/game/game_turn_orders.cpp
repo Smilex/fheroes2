@@ -671,6 +671,13 @@ bool removeHeroMoveOrder( TurnOrders & orders, const int32_t heroId )
     return false;
 }
 
+void removeAllHeroMoveOrders( TurnOrders & orders )
+{
+    orders.orders.erase( std::remove_if( orders.orders.begin(), orders.orders.end(),
+                                         []( const PlayerOrder & order ) { return order.type == OrderType::MoveHero; } ),
+                         orders.orders.end() );
+}
+
 bool isHeroMoveOrderPathValid( const Heroes & hero, const PlayerOrder & order )
 {
     if ( order.type != OrderType::MoveHero || order.path.empty() || !Maps::isValidAbsIndex( order.tileIndex ) ) {

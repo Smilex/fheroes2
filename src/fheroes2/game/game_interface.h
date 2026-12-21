@@ -24,6 +24,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 
 #include "game_mode.h"
 #include "game_turn_orders.h"
@@ -182,6 +183,18 @@ namespace Interface
         void _startHeroMove( Heroes & hero );
         bool submitActiveNetworkLiveMove( Heroes & hero );
 
+        struct PlannedHeroPath
+        {
+            PlayerColor color{ PlayerColor::NONE };
+            PlayerOrder order;
+        };
+
+        void clearPlannedHeroPaths();
+        void storePlannedHeroPath( const PlayerColor color, const PlayerOrder & order );
+        void removePlannedHeroPath( const int32_t heroId );
+        void syncPlannedHeroPaths( const TurnOrders & orders );
+        void seedPlannedHeroPaths( TurnOrders & orders );
+
         fheroes2::GameMode HumanTurn( const bool isLoadedFromSave, TurnOrders & orders, const bool isOrderCollectionOnly = false );
 
         fheroes2::GameMode startNetworkClientGame();
@@ -199,6 +212,10 @@ namespace Interface
         TurnOrders * _activeOrders{ nullptr };
         bool _ordersAreDeferred{ false };
         bool _resolveOrdersRequested{ false };
+
+        // Planned hero paths that should survive ending the turn and become
+        // available again on the next turn.
+        std::map<int32_t, PlannedHeroPath> _plannedHeroPaths;
 
         // Host-side network turn camera tracking. Remote clients store the
         // equivalent state in ClientGameSession so TurnStart resets it.

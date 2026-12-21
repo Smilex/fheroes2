@@ -99,8 +99,15 @@ void Interface::AdventureMap::ShowPathOrStartMoveHero( Heroes * hero, const int3
         }
 
         if ( collectHeroMoveOrder( *_activeOrders, *hero, destinationIdx ) ) {
+            if ( const PlayerOrder * order = _activeOrders->findHeroMove( hero->GetID() ); order != nullptr ) {
+                storePlannedHeroPath( hero->GetColor(), *order );
+            }
+
             DEBUG_LOG( DBG_GAME, DBG_TRACE,
                        hero->GetName() << ", distance: " << world.getDistance( *hero, destinationIdx ) << ", orders: " << _activeOrders->orders.size() )
+        }
+        else {
+            removePlannedHeroPath( hero->GetID() );
         }
 
         _gameArea.SetRedraw();
@@ -157,6 +164,68 @@ void Interface::AdventureMap::_startHeroMove( Heroes & hero )
     Game::passAnimationDelay( Game::DelayType::CURRENT_HERO_DELAY );
 }
 
+void Interface::AdventureMap::clearPlannedHeroPaths()
+{
+    _plannedHeroPaths.clear();
+}
+
+void Interface::AdventureMap::storePlannedHeroPath( const PlayerColor color, const PlayerOrder & order )
+{
+    if ( isSimultaneousTurnMode( Settings::Get() ) || color == PlayerColor::NONE || order.type != OrderType::MoveHero || order.path.empty() ) {
+        return;
+    }
+
+    _plannedHeroPaths[order.heroId] = PlannedHeroPath{ color, order };
+}
+
+void Interface::AdventureMap::removePlannedHeroPath( const int32_t heroId )
+{
+    _plannedHeroPaths.erase( heroId );
+}
+
+void Interface::AdventureMap::syncPlannedHeroPaths( const TurnOrders & orders )
+{
+    if ( isSimultaneousTurnMode( Settings::Get() ) || orders.color == PlayerColor::NONE ) {
+        return;
+    }
+
+    for ( auto iter = _plannedHeroPaths.begin(); iter != _plannedHeroPaths.end(); ) {
+        if ( iter->second.color == orders.color ) {
+            iter = _plannedHeroPaths.erase( iter );
+        }
+        else {
+            ++iter;
+        }
+    }
+
+    for ( const PlayerOrder & order : orders.orders ) {
+        if ( order.type == OrderType::MoveHero && !order.path.empty() ) {
+            _plannedHeroPaths[order.heroId] = PlannedHeroPath{ orders.color, order };
+        }
+    }
+}
+
+void Interface::AdventureMap::seedPlannedHeroPaths( TurnOrders & orders )
+{
+    if ( isSimultaneousTurnMode( Settings::Get() ) || orders.color == PlayerColor::NONE ) {
+        return;
+    }
+
+    for ( auto iter = _plannedHeroPaths.begin(); iter != _plannedHeroPaths.end(); ) {
+        const PlannedHeroPath & planned = iter->second;
+        Heroes * hero = world.GetHeroes( planned.order.heroId );
+        if ( planned.color != orders.color || hero == nullptr || !hero->isActive() || hero->GetColor() != orders.color ) {
+            iter = _plannedHeroPaths.erase( iter );
+            continue;
+        }
+
+        if ( orders.findHeroMove( planned.order.heroId ) == nullptr ) {
+            orders.orders.push_back( planned.order );
+        }
+        ++iter;
+    }
+}
+
 bool Interface::AdventureMap::submitActiveNetworkLiveMove( Heroes & hero )
 {
     if ( _activeOrders == nullptr || !Settings::Get().IsGameType( Game::TYPE_NETWORK ) || !hero.MayStillMove( true, true ) ) {
@@ -188,6 +257,7 @@ bool Interface::AdventureMap::submitActiveNetworkLiveMove( Heroes & hero )
                                                             || ( queued.heroId == orderCopy.heroId && queued.tileIndex == orderCopy.tileIndex );
                                                  } ),
                                   _activeOrders->orders.end() );
+    removePlannedHeroPath( orderCopy.heroId );
     _gameArea.SetRedraw();
     _buttonsPanel.setRedraw();
     return true;
@@ -260,6 +330,31 @@ fheroes2::GameMode Interface::AdventureMap::EventHeroMovement()
                 return fheroes2::GameMode::CANCEL;
             }
 
+            if ( hero->GetPath().isValidForMovement() ) {
+                PlayerOrder recoveredOrder;
+                recoveredOrder.type = OrderType::MoveHero;
+                recoveredOrder.heroId = hero->GetID();
+                recoveredOrder.tileIndex = hero->GetPath().GetDestinationIndex();
+                recoveredOrder.path.assign( hero->GetPath().begin(), hero->GetPath().end() );
+                recoveredOrder.pathShown = true;
+                recoveredOrder.destinationObjectType = world.getTile( recoveredOrder.tileIndex ).getMainObjectType();
+                recoveredOrder.destinationObjectOwner = world.ColorCapturedObject( recoveredOrder.tileIndex );
+
+                _activeOrders->orders.push_back( recoveredOrder );
+                storePlannedHeroPath( hero->GetColor(), recoveredOrder );
+
+                if ( _ordersAreDeferred ) {
+                    if ( !submitActiveNetworkLiveMove( *hero ) ) {
+                        setRedraw( REDRAW_GAMEAREA | REDRAW_BUTTONS );
+                    }
+                }
+                else if ( hero->MayStillMove( false, true ) ) {
+                    _resolveOrdersRequested = true;
+                }
+
+                return fheroes2::GameMode::CANCEL;
+            }
+
             if ( MP2::isRevisitAllowedForObject( hero->getObjectTypeUnderHero(), hero->isShipMaster() ) ) {
                 return EventDefaultAction();
             }
@@ -290,8 +385,10 @@ void Interface::AdventureMap::EventResetHeroPath()
         return;
     }
 
+    removePlannedHeroPath( hero->GetID() );
     if ( _activeOrders != nullptr ) {
         removeHeroMoveOrder( *_activeOrders, hero->GetID() );
+        hero->GetPath().Reset();
     }
     else {
         hero->GetPath().Reset();

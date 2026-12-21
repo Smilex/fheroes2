@@ -1442,6 +1442,8 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 {
     Settings & conf = Settings::Get();
 
+    clearPlannedHeroPaths();
+
     if ( conf.IsGameType( Game::TYPE_NETWORK ) && Game::isNetworkClient() ) {
         return startNetworkClientGame();
     }
@@ -1599,6 +1601,9 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     conf.SetCurrentColor( PlayerColor::NONE );
                     break;
                 }
+
+                syncPlannedHeroPaths( localOrders );
+                removeAllHeroMoveOrders( localOrders );
 
                 if ( !networkHostSession->submitLocalOrders( localOrders ) ) {
                     res = fheroes2::GameMode::MAIN_MENU;
@@ -1864,6 +1869,9 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                                 auto orderIter = std::find_if( humanOrders.orders.begin(), humanOrders.orders.end(),
                                                                [focusedHeroId]( const PlayerOrder & order ) { return order.heroId == focusedHeroId; } );
                                 if ( orderIter != humanOrders.orders.end() ) {
+                                    if ( orderIter->type == OrderType::MoveHero ) {
+                                        removePlannedHeroPath( focusedHeroId );
+                                    }
                                     immediateOrders.orders.push_back( std::move( *orderIter ) );
                                     humanOrders.orders.erase( orderIter );
                                 }
@@ -1890,11 +1898,16 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                         break;
                     }
 
-                    if ( res == fheroes2::GameMode::END_TURN && !humanOrders.empty() ) {
-                        TurnResolutionResult resolutionResult;
-                        res = Game::ResolveTurnOrders( humanOrders, resolutionResult, true );
-                        if ( res == fheroes2::GameMode::CANCEL ) {
-                            res = fheroes2::GameMode::END_TURN;
+                    if ( res == fheroes2::GameMode::END_TURN ) {
+                        syncPlannedHeroPaths( humanOrders );
+                        removeAllHeroMoveOrders( humanOrders );
+
+                        if ( !humanOrders.empty() ) {
+                            TurnResolutionResult resolutionResult;
+                            res = Game::ResolveTurnOrders( humanOrders, resolutionResult, true );
+                            if ( res == fheroes2::GameMode::CANCEL ) {
+                                res = fheroes2::GameMode::END_TURN;
+                            }
                         }
                     }
 
@@ -2327,6 +2340,9 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             return fheroes2::GameMode::MAIN_MENU;
         }
 
+        syncPlannedHeroPaths( orders );
+        removeAllHeroMoveOrders( orders );
+
         if ( !session->submitOrders( orders ) ) {
             if ( session->isHostShutdown() || !session->isJoined() ) {
                 if ( handleNetworkHostLoss( *session, session->isHostShutdown() ) == fheroes2::GameMode::NETWORK_MENU ) {
@@ -2340,6 +2356,12 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
 
 fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSave, TurnOrders & orders, const bool isOrderCollectionOnly )
 {
+    if ( !isSimultaneousTurnMode( Settings::Get() ) ) {
+        seedPlannedHeroPaths( orders );
+        refreshHeroMoveOrders( orders );
+        syncPlannedHeroPaths( orders );
+    }
+
     _activeOrders = &orders;
     _ordersAreDeferred = isOrderCollectionOnly;
     _resolveOrdersRequested = false;
@@ -2588,6 +2610,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     // the local view state and re-anchor planned paths to the
                     // heroes' authoritative positions.
                     refreshHeroMoveOrders( orders );
+                    syncPlannedHeroPaths( orders );
                     Settings::Get().SetCurrentColor( networkSession->localColor() );
                     Interface::GameArea::updateMapFogDirections();
                     reset();
@@ -2620,6 +2643,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 };
                 if ( networkSession->processPendingLiveMove( animator ) ) {
                     refreshHeroMoveOrders( orders );
+                    syncPlannedHeroPaths( orders );
                     Settings::Get().SetCurrentColor( networkSession->localColor() );
                     Interface::GameArea::updateMapFogDirections();
                     reset();

@@ -2479,3 +2479,17 @@ no source edits before Step 0 map; no commits on master.
 - Fixed press-and-hold path reset on the movement button when the path is stored as an active move order rather
   than in `Heroes::GetPath()`.
 - Verification: default Make build 113 passed, 0 failed; GNS debug build 120 passed, 0 failed.
+
+## Preserve planned hero paths across turns
+
+- Planned paths are no longer submitted and executed automatically when ending a turn. In network host/client
+  order collection and sequential play, `MoveHero` path orders are retained as per-player planned paths and
+  stripped from the end-of-turn order submission/resolution. Other queued orders still resolve normally.
+- Planned paths are stored by the adventure-map UI, re-seeded at the start of the local player's next turn,
+  refreshed against authoritative world updates, and cleared when confirmed or reset. Pressing the movement
+  button on a later turn starts movement along the previous day's path.
+- Recovered hero paths already stored on `Heroes::GetPath()` (for example partially executed plans or loaded
+  saves) are converted into an active move order when starting movement, so the movement button works for them
+  as well.
+- Added stripping coverage to `state.orders.failure_paths`.
+- Verification: default Make build 113 passed, 0 failed; GNS debug build 120 passed, 0 failed.

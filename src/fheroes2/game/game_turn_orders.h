@@ -357,6 +357,7 @@ bool collectHeroActionOrder( TurnOrders & orders, const Heroes & hero, const Ord
                              const int32_t targetIndex = -1 );
 
 bool removeHeroMoveOrder( TurnOrders & orders, const int32_t heroId );
+void removeAllHeroMoveOrders( TurnOrders & orders );
 
 // Returns true if the planned move order path starts at the hero's current
 // position and forms a continuous route to its stored destination.
