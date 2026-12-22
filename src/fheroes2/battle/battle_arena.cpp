@@ -541,6 +541,16 @@ void Battle::Arena::UnitTurn( const Units & orderHistory )
             ApplyAction( actions.front() );
             actions.pop_front();
 
+            if ( _actionRejected ) {
+                // Rejected commands must not cause the same unit turn to be retried forever.
+                actions.clear();
+                if ( _currentUnit != nullptr && _currentUnit->isValid() ) {
+                    _currentUnit->SetModes( TR_SKIP | TR_MOVED );
+                }
+                endOfTurn = true;
+                break;
+            }
+
             board.removeDeadUnits();
 
             if ( _orderOfUnits ) {

@@ -249,6 +249,7 @@ namespace Battle
         }
 
         void ApplyAction( Command & );
+        bool isValidAttackCommand( const Unit * attacker, const Unit * defender, int32_t dst, int32_t tgt, int dir ) const;
 
         // Returns a list of targets that will be affected by the given spell casted by the given hero and applied
         // to a cell with a given index. This method can be used by external code to evaluate the applicability of
@@ -383,6 +384,7 @@ namespace Battle
         CommandProvider _commandProvider;
         std::unique_ptr<Units> _replayOrderHistory;
         bool _isSpectatorMode{ false };
+        bool _actionRejected{ false };
 
         std::unique_ptr<Force> _attackingArmy;
         std::unique_ptr<Force> _defendingArmy;

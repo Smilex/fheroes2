@@ -967,17 +967,31 @@ Battle::Actions AI::BattlePlanner::planUnitTurn( Battle::Arena & arena, const Ba
 
             if ( target.unit ) {
                 const Battle::Position attackPos = Battle::Position::GetReachable( currentUnit, moveTargetIdx );
-                assert( attackPos.isValidForUnit( currentUnit ) );
+                if ( attackPos.GetHead() != nullptr ) {
+                    const auto [attackTargetIdx, attackDirection] = optimalAttackVector( currentUnit, *target.unit, attackPos );
+                    const int32_t dst = ( currentUnit.GetHeadIndex() == moveTargetIdx ? -1 : moveTargetIdx );
 
-                const auto [attackTargetIdx, attackDirection] = optimalAttackVector( currentUnit, *target.unit, attackPos );
+                    if ( arena.isValidAttackCommand( &currentUnit, target.unit, dst, attackTargetIdx, static_cast<int>( attackDirection ) ) ) {
+                        actions.emplace_back( Battle::Command::ATTACK, currentUnit.GetUID(), target.unit->GetUID(), dst, attackTargetIdx,
+                                              static_cast<int>( attackDirection ) );
 
-                actions.emplace_back( Battle::Command::ATTACK, currentUnit.GetUID(), target.unit->GetUID(),
-                                      ( currentUnit.GetHeadIndex() == moveTargetIdx ? -1 : moveTargetIdx ), attackTargetIdx, static_cast<int>( attackDirection ) );
-
-                DEBUG_LOG( DBG_BATTLE, DBG_INFO,
-                           currentUnit.GetName() << " attacking enemy " << target.unit->GetName() << " from cell " << moveTargetIdx << ", attack vector: "
-                                                 << Battle::Board::GetIndexDirection( attackTargetIdx, Battle::Board::GetReflectDirection( attackDirection ) ) << " -> "
-                                                 << attackTargetIdx << ", threat level: " << target.unit->evaluateThreatForUnit( currentUnit ) )
+                        DEBUG_LOG( DBG_BATTLE, DBG_INFO,
+                                   currentUnit.GetName() << " attacking enemy " << target.unit->GetName() << " from cell " << moveTargetIdx << ", attack vector: "
+                                                         << Battle::Board::GetIndexDirection( attackTargetIdx, Battle::Board::GetReflectDirection( attackDirection ) ) << " -> "
+                                                         << attackTargetIdx << ", threat level: " << target.unit->evaluateThreatForUnit( currentUnit ) )
+                    }
+                    else {
+                        ERROR_LOG( "Generated an invalid melee attack command: " << currentUnit.GetName() << " (uid " << currentUnit.GetUID() << ") at "
+                                                                                << currentUnit.GetHeadIndex() << "/" << currentUnit.GetTailIndex() << " -> "
+                                                                                << target.unit->GetName() << " (uid " << target.unit->GetUID() << ") at "
+                                                                                << target.unit->GetHeadIndex() << "/" << target.unit->GetTailIndex()
+                                                                                << ", dst: " << dst << ", tgt: " << attackTargetIdx
+                                                                                << ", dir: " << static_cast<int>( attackDirection ) )
+                    }
+                }
+                else {
+                    ERROR_LOG( "Generated an unreachable melee attack position: " << currentUnit.GetName() << " target cell " << moveTargetIdx )
+                }
             }
             else if ( currentUnit.GetHeadIndex() != moveTargetIdx ) {
                 actions.emplace_back( Battle::Command::MOVE, currentUnit.GetUID(), moveTargetIdx );

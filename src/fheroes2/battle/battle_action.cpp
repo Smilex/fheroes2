@@ -366,6 +366,8 @@ void Battle::Arena::moveUnit( Unit * unit, const int32_t dst )
 
 void Battle::Arena::ApplyAction( Command & cmd )
 {
+    _actionRejected = false;
+
     if ( _trace != nullptr || _traceObserver != nullptr ) {
         TraceEntry entry( cmd, _turnNumber, _currentUnit ? _currentUnit->GetUID() : 0, _lastActiveUnitArmyColor, _randomGenerator.getState(),
                           _randomGenerator.getStream() );
@@ -452,6 +454,7 @@ void Battle::Arena::ApplyActionSpellCast( Command & cmd )
         assert( 0 );
 #endif
 
+        _actionRejected = true;
         return;
     }
 
@@ -489,91 +492,92 @@ void Battle::Arena::ApplyActionSpellCast( Command & cmd )
     _usedSpells.Append( spell );
 }
 
-void Battle::Arena::ApplyActionAttack( Command & cmd )
+bool Battle::Arena::isValidAttackCommand( const Unit * attacker, const Unit * defender, const int32_t dst, int32_t tgt, int dir ) const
 {
-    const auto checkParameters = []( const Unit * attacker, const Unit * defender, const int32_t dst, int32_t tgt, int dir ) {
-        if ( attacker == nullptr || !attacker->isValid() ) {
+    if ( attacker == nullptr || !attacker->isValid() ) {
+        return false;
+    }
+
+    if ( defender == nullptr || !defender->isValid() ) {
+        return false;
+    }
+
+    if ( attacker->Modes( TR_MOVED ) ) {
+        return false;
+    }
+
+    if ( attacker->GetCurrentColor() == defender->GetColor() ) {
+        return false;
+    }
+
+    // Attacker can attack from his current position without performing a move (in this case, the index of the destination cell should be -1)
+    if ( dst != -1 && !checkMoveParams( attacker, dst ) ) {
+        return false;
+    }
+
+    if ( attacker->isArchers() && !attacker->isHandFighting() ) {
+        // Non-blocked archer can only attack by shooting from his current position
+        if ( dst != -1 ) {
             return false;
         }
-
-        if ( defender == nullptr || !defender->isValid() ) {
-            return false;
-        }
-
-        if ( attacker->Modes( TR_MOVED ) ) {
-            return false;
-        }
-
-        if ( attacker->GetCurrentColor() == defender->GetColor() ) {
-            return false;
-        }
-
-        // Attacker can attack from his current position without performing a move (in this case, the index of the destination cell should be -1)
-        if ( dst != -1 && !checkMoveParams( attacker, dst ) ) {
-            return false;
-        }
-
-        if ( attacker->isArchers() && !attacker->isHandFighting() ) {
-            // Non-blocked archer can only attack by shooting from his current position
-            if ( dst != -1 ) {
-                return false;
-            }
-
-            if ( tgt < 0 ) {
-                tgt = calculateAttackTarget( *attacker, attacker->GetPosition(), *defender );
-            }
-
-            const CellDirection cellDir = dir < 0 ? calculateAttackDirection( *attacker, attacker->GetPosition(), tgt ) : static_cast<CellDirection>( dir );
-
-            if ( !defender->GetPosition().contains( tgt ) ) {
-                return false;
-            }
-
-            // Non-blocked archers cannot attack "from a direction"
-            if ( cellDir != CellDirection::UNKNOWN ) {
-                return false;
-            }
-
-            return true;
-        }
-
-        const Position attackPos = ( dst == -1 ? attacker->GetPosition() : Position::GetReachable( *attacker, dst ) );
-        if ( attackPos.GetHead() == nullptr ) {
-            return false;
-        }
-
-        assert( attackPos.isValidForUnit( attacker ) );
 
         if ( tgt < 0 ) {
-            tgt = calculateAttackTarget( *attacker, attackPos, *defender );
+            tgt = calculateAttackTarget( *attacker, attacker->GetPosition(), *defender );
         }
 
-        const CellDirection cellDir = dir < 0 ? calculateAttackDirection( *attacker, attackPos, tgt ) : static_cast<CellDirection>( dir );
+        const CellDirection cellDir = dir < 0 ? calculateAttackDirection( *attacker, attacker->GetPosition(), tgt ) : static_cast<CellDirection>( dir );
 
         if ( !defender->GetPosition().contains( tgt ) ) {
             return false;
         }
 
-        // Melee attacks are only possible from a certain direction
-        if ( cellDir == CellDirection::UNKNOWN ) {
-            return false;
-        }
-
-        const CellDirection reflectDir = Board::GetReflectDirection( cellDir );
-        const int32_t attackIdx = ( Board::isValidDirection( tgt, reflectDir ) ? Board::GetIndexDirection( tgt, reflectDir ) : -1 );
-
-        if ( !attackPos.contains( attackIdx ) ) {
-            return false;
-        }
-
-        // Attack from a specified cell may be prohibited - for example, if this cell belongs to a castle moat
-        if ( !Board::CanAttackFromCell( *attacker, attackIdx ) ) {
+        // Non-blocked archers cannot attack "from a direction"
+        if ( cellDir != CellDirection::UNKNOWN ) {
             return false;
         }
 
         return true;
-    };
+    }
 
+    const Position attackPos = ( dst == -1 ? attacker->GetPosition() : Position::GetReachable( *attacker, dst ) );
+    if ( attackPos.GetHead() == nullptr ) {
+        return false;
+    }
+
+    assert( attackPos.isValidForUnit( attacker ) );
+
+    if ( tgt < 0 ) {
+        tgt = calculateAttackTarget( *attacker, attackPos, *defender );
+    }
+
+    const CellDirection cellDir = dir < 0 ? calculateAttackDirection( *attacker, attackPos, tgt ) : static_cast<CellDirection>( dir );
+
+    if ( !defender->GetPosition().contains( tgt ) ) {
+        return false;
+    }
+
+    // Melee attacks are only possible from a certain direction
+    if ( cellDir == CellDirection::UNKNOWN ) {
+        return false;
+    }
+
+    const CellDirection reflectDir = Board::GetReflectDirection( cellDir );
+    const int32_t attackIdx = ( Board::isValidDirection( tgt, reflectDir ) ? Board::GetIndexDirection( tgt, reflectDir ) : -1 );
+
+    if ( !attackPos.contains( attackIdx ) ) {
+        return false;
+    }
+
+    // Attack from a specified cell may be prohibited - for example, if this cell belongs to a castle moat
+    if ( !Board::CanAttackFromCell( *attacker, attackIdx ) ) {
+        return false;
+    }
+
+    return true;
+}
+
+void Battle::Arena::ApplyActionAttack( Command & cmd )
+{
     const uint32_t attackerUID = cmd.GetNextValue();
     const uint32_t defenderUID = cmd.GetNextValue();
     const int32_t dst = cmd.GetNextValue();
@@ -583,15 +587,25 @@ void Battle::Arena::ApplyActionAttack( Command & cmd )
     Unit * attacker = GetTroopUID( attackerUID );
     Unit * defender = GetTroopUID( defenderUID );
 
-    if ( !checkParameters( attacker, defender, dst, tgt, dir ) ) {
+    if ( !isValidAttackCommand( attacker, defender, dst, tgt, dir ) ) {
         ERROR_LOG( "Invalid parameters: "
                    << "attacker uid: " << GetHexString( attackerUID ) << ", defender uid: " << GetHexString( defenderUID ) << ", dst: " << dst << ", tgt: " << tgt
-                   << ", dir: " << dir )
+                   << ", dir: " << dir
+                   << ( attacker != nullptr ? ( std::string( ", attacker: " ) + attacker->GetName() + " at " + std::to_string( attacker->GetHeadIndex() ) + "/"
+                                                + std::to_string( attacker->GetTailIndex() ) + ", moved: " + std::to_string( attacker->Modes( TR_MOVED ) ) )
+                                           : std::string( ", attacker: null" ) )
+                   << ( defender != nullptr ? ( std::string( ", defender: " ) + defender->GetName() + " at " + std::to_string( defender->GetHeadIndex() ) + "/"
+                                                + std::to_string( defender->GetTailIndex() ) )
+                                           : std::string( ", defender: null" ) ) )
 
 #ifdef WITH_DEBUG
         assert( 0 );
 #endif
 
+        _actionRejected = true;
+        if ( attacker != nullptr && attacker->isValid() ) {
+            attacker->SetModes( TR_SKIP | TR_MOVED );
+        }
         return;
     }
 
@@ -668,6 +682,10 @@ void Battle::Arena::ApplyActionMove( Command & cmd )
         assert( 0 );
 #endif
 
+        _actionRejected = true;
+        if ( unit != nullptr && unit->isValid() ) {
+            unit->SetModes( TR_SKIP | TR_MOVED );
+        }
         return;
     }
 
@@ -702,6 +720,7 @@ void Battle::Arena::ApplyActionSkip( Command & cmd )
         assert( 0 );
 #endif
 
+        _actionRejected = true;
         return;
     }
 
@@ -749,6 +768,7 @@ void Battle::Arena::ApplyActionMorale( Command & cmd )
         assert( 0 );
 #endif
 
+        _actionRejected = true;
         return;
     }
 
@@ -1216,6 +1236,7 @@ void Battle::Arena::ApplyActionTower( Command & cmd )
         assert( 0 );
 #endif
 
+        _actionRejected = true;
         return;
     }
 
@@ -1283,6 +1304,7 @@ void Battle::Arena::ApplyActionCatapult( Command & cmd )
             assert( 0 );
 #endif
 
+            _actionRejected = true;
             return;
         }
 
@@ -1332,6 +1354,7 @@ void Battle::Arena::ApplyActionToggleAutoCombat( Command & cmd )
         assert( 0 );
 #endif
 
+        _actionRejected = true;
         return;
     }
 
@@ -1501,6 +1524,7 @@ void Battle::Arena::_applyActionSpellTeleport( Command & cmd )
         assert( 0 );
 #endif
 
+        _actionRejected = true;
         return;
     }
 
@@ -1621,6 +1645,7 @@ void Battle::Arena::_applyActionSpellMirrorImage( Command & cmd )
         assert( 0 );
 #endif
 
+        _actionRejected = true;
         return;
     }
 

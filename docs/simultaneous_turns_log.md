@@ -2493,3 +2493,14 @@ no source edits before Step 0 map; no commits on master.
   as well.
 - Added stripping coverage to `state.orders.failure_paths`.
 - Verification: default Make build 113 passed, 0 failed; GNS debug build 120 passed, 0 failed.
+
+## Battle invalid-command freeze guard
+
+- Fixed a freeze where an invalid AI/remote `ATTACK` command was rejected by `ApplyActionAttack` without advancing the
+  acting unit's turn, causing `Battle::Arena::UnitTurn()` to regenerate and reject the same command indefinitely.
+- Shared attack validation in `Battle::Arena::isValidAttackCommand()` is now used by both command execution and the AI
+  melee planner. The planner skips invalid generated attacks instead of emitting them, and rejected commands mark the
+  acting unit as skipped/moved so the unit turn loop cannot repeat forever.
+- Extended the invalid-attack error log with attacker/defender names, cell positions, and unit moved state.
+- Verification: default Make build 113 passed, 0 failed. (Local GNS rebuild was blocked by missing temporary GNS SDK
+  headers in the build environment.)
