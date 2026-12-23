@@ -127,7 +127,10 @@ namespace Network
 
                 state.initialized = true;
                 if ( SteamNetworkingUtils() != nullptr ) {
-                    SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 1 );
+                    // Open-source GameNetworkingSockets builds have no certificate
+                    // authority. Value 2 disables authentication completely; value 1
+                    // still attempts authentication and fails with "Need a cert authority".
+                    SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2 );
                     // World-state snapshots are sent as several transport fragments
                     // of a single logical payload; allow the pending send/receive
                     // queues to hold a full snapshot without artificial backpressure.

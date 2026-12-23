@@ -2503,3 +2503,11 @@ no source edits before Step 0 map; no commits on master.
   acting unit as skipped/moved so the unit turn loop cannot repeat forever.
 - Extended the invalid-attack error log with attacker/defender names, cell positions, and unit moved state.
 - Verification: default Make build 113 passed, 0 failed; GNS debug build 120 passed, 0 failed.
+
+## Open-source GNS unsigned certificate fix
+
+- Set `k_ESteamNetworkingConfig_IP_AllowWithoutAuth` to `2` for GameNetworkingSockets initialization.
+  Open-source GNS builds have no certificate authority; value `1` still attempts authentication and fails
+  connections with `Need a cert authority`, while value `2` directly permits unsigned local/network peers.
+- Verification: default Make build 113 passed, 0 failed; GNS debug build 119 passed (the remaining
+  `state.network.gns_smoke` test could not bind UDP port 24567 because another fheroes2 instance was running).
