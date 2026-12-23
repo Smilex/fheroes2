@@ -6157,7 +6157,8 @@ return false;
             return false;
         }
 
-        if ( !host.gameSession().processPendingLiveMove() ) {
+        const int hostAnimatorCallsBeforeRemote = hostAnimatorCalls;
+        if ( !host.gameSession().processPendingLiveMove( testAnimator ) || hostAnimatorCalls != hostAnimatorCallsBeforeRemote ) {
             return false;
         }
         Heroes * hostHeroAfterSecond = currentWorld.GetHeroes( hostHeroId );

@@ -3345,7 +3345,7 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                 continue;
             }
 
-            if ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.isMouseRightButtonPressed() ) {
+            if ( !Game::isNetworkPreviewMode() && ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.isMouseRightButtonPressed() ) ) {
                 stopHero = true;
             }
 

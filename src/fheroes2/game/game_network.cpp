@@ -37,10 +37,10 @@
 #include "game.h" // IWYU pragma: associated
 #include "game_hotkeys.h"
 #include "game_io.h"
-#include "game_session.h"
-#include "game_turn_orders.h"
 #include "game_mainmenu_ui.h"
 #include "game_mode.h"
+#include "game_session.h"
+#include "game_turn_orders.h"
 #include "gns_transport.h"
 #include "heroes.h"
 #include "image.h"

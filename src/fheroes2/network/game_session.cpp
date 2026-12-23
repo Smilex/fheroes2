@@ -1686,7 +1686,13 @@ namespace Network
             }
 
             const PlayerColorsSet localVisibilityColors = ( _localColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( _localColor );
-            const bool animateLocally = animator != nullptr && isHeroMoveVisibleForColors( *hero, action.order, localVisibilityColors );
+            // Only the host's own move is animated locally through the
+            // interactive input loop. Remote moves are resolved
+            // authoritatively without consuming host input (which could stop
+            // the preview early and truncate the move); clients animate them
+            // from the broadcast LiveMoveStart event instead.
+            const bool animateLocally
+                = animator != nullptr && action.color == _localColor && isHeroMoveVisibleForColors( *hero, action.order, localVisibilityColors );
             if ( animateLocally ) {
                 animator( action.color, action.order );
                 _turnStartState = Game::SerializeWorldState();
