@@ -1417,7 +1417,9 @@ int Interface::AdventureMap::GetCursorTileIndex( int32_t dstIndex )
 
     const Maps::Tile & tile = world.getTile( dstIndex );
 
-    if ( tile.isFog( Settings::Get().CurrentColor() ) ) {
+    const PlayerColor playerColor = Settings::Get().CurrentColor();
+    const PlayerColorsSet visibilityColors = ( playerColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( playerColor );
+    if ( visibilityColors != 0 && tile.isFog( visibilityColors ) ) {
         return Cursor::POINTER;
     }
 
@@ -3622,7 +3624,9 @@ void Interface::AdventureMap::mouseCursorAreaPressRight( const int32_t tileIndex
 
     DEBUG_LOG( DBG_DEVEL, DBG_INFO, '\n' << tile.String() )
 
-    if ( !IS_DEVEL() && tile.isFog( conf.CurrentColor() ) ) {
+    const PlayerColor playerColor = conf.CurrentColor();
+    const PlayerColorsSet visibilityColors = ( playerColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( playerColor );
+    if ( !IS_DEVEL() && visibilityColors != 0 && tile.isFog( visibilityColors ) ) {
         Dialog::QuickInfo( tile );
     }
     else {

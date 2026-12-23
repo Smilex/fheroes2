@@ -59,6 +59,7 @@
 #include "math_base.h"
 #include "mp2.h"
 #include "pal.h"
+#include "players.h"
 #include "profit.h"
 #include "resource.h"
 #include "screen.h"
@@ -933,8 +934,9 @@ void Dialog::QuickInfo( const Maps::Tile & tile )
     std::vector<fheroes2::LocalizedString> strings;
 
     const PlayerColor playerColor = Settings::Get().CurrentColor();
+    const PlayerColorsSet visibilityColors = ( playerColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( playerColor );
 
-    if ( ( playerColor != PlayerColor::NONE ) && tile.isFog( playerColor ) ) {
+    if ( visibilityColors != 0 && tile.isFog( visibilityColors ) ) {
         strings = { { _( "Uncharted Territory" ), std::nullopt } };
     }
     else {
