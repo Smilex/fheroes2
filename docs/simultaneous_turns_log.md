@@ -2511,3 +2511,38 @@ no source edits before Step 0 map; no commits on master.
   connections with `Need a cert authority`, while value `2` directly permits unsigned local/network peers.
 - Verification: default Make build 113 passed, 0 failed; GNS debug build 119 passed (the remaining
   `state.network.gns_smoke` test could not bind UDP port 24567 because another fheroes2 instance was running).
+
+## Network regression batch: town previews, meetings, battles and live moves
+
+- Persisted the rendezvous server address when switching a later connection to direct mode instead of clearing
+  `network relay server` in `fheroes2.cfg`, and saved the entered network endpoints immediately.
+- Preserved local order-collection previews across authoritative world-state updates. Host and client local
+  management mutations (castle purchases, recruitment, army/artifact snapshots, marketplace trades, dismissals and
+  similar recorded management orders) are re-applied after an authoritative refresh/broadcast so purchases made in a
+  town or hero dialog no longer revert when a remote live move arrives.
+- Reused existing Hero and Castle object identities when deserializing network world snapshots, so open town/hero
+  dialogs keep valid pointers while authoritative state is updated underneath them.
+- Kept network sessions pumping during modal UI event loops (town, hero and other dialogs) with a guarded
+  `LocalEvent` pump callback, without running the callback in the main adventure loops or during resolution/battles.
+  The host resolves remote live moves without the interactive input loop, so host input can no longer stop a remote
+  hero mid-move.
+- Sent `LiveMoveStart` on the same ordered control channel as `WorldState`, keeping move events and matching
+  snapshots strictly ordered to eliminate one-tile ahead/rubber-banding artifacts while watching another player move.
+- Allowed hero meeting movement: `prepareHeroMovePath()` permits the final step onto another hero of the same player
+  while still blocking other occupied tiles.
+- Fixed remote manual battles against NPCs: the host no longer forces battle auto-resolve for remote live moves, so
+  allied hosts watch the battle UI, and the host suppresses the remote participant's post-battle summary/restart
+  dialog while the owning client retains its battle result summary.
+- Reset movement points to the default maximum whenever a retreated/surrendered hero is rehired.
+- Fixed allied map visibility for right-click quick info and fog cursor checks by testing visibility against
+  `Players::GetPlayerFriends()` instead of only the current player's color.
+- Added regression tests:
+  - `state.network.object_identity_preserved`
+  - `state.network.host_local_preview_preserved`
+  - `state.orders.hero_meeting_move`
+  - `state.orders.hero_rehire_movement_points`
+  - extended `state.network.live_move` to verify remote moves are not animated through the host input loop.
+- Verification: default Make build 117 passed, 0 failed; GNS debug CMake build 124 passed, 0 failed; rebuilt
+  `build/macos-share-arm64/fheroes2.app` (strict codesign valid) and
+  `build/share/fheroes2-macos-arm64-1.1.18.zip` (SHA-256
+  `1c159283f6ec4ea35ea8a52423160d1b059d9ef19c80712970aa3d1faee116c5`), which also passed all 124 headless tests.
