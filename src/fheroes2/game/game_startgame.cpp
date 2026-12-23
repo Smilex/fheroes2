@@ -2098,7 +2098,12 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     }
     if ( !localHostMove ) {
         Game::setHeadlessMode( true );
-        conf.setBattleAutoResolve( true );
+        // Clients only replay a preview here and never resolve the real battle.
+        // The host, however, must keep the configured battle mode for the
+        // resolving player so manual remote battles still open the watcher UI.
+        if ( !Game::isNetworkHost() ) {
+            conf.setBattleAutoResolve( true );
+        }
     }
     if ( aiControlled && followCamera ) {
         // Follow the visible AI hero during its movement animation while

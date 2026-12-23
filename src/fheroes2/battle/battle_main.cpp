@@ -45,6 +45,7 @@
 #include "castle.h"
 #include "dialog.h"
 #include "game.h"
+#include "game_network.h"
 #include "heroes.h"
 #include "heroes_base.h"
 #include "kingdom.h"
@@ -604,7 +605,11 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
             arena.FadeArena( clearMessageLog );
         }
 
-        if ( isHumanBattle
+        const bool isRemoteBattleWatchedByHost = Game::isNetworkHost() && Game::isHeadlessMode()
+                                                 && Game::activeNetworkHostSession() != nullptr
+                                                 && Game::activeNetworkHostSession()->localColor() != attackingArmy.GetColor()
+                                                 && Game::activeNetworkHostSession()->localColor() != defendingArmy.GetColor();
+        if ( isHumanBattle && !isRemoteBattleWatchedByHost
              && arena.DialogBattleSummary( result,
                                            shouldTransferArtifacts ? getArtifactsToTransfer( winnerHero->GetBagArtifacts(), loserHero->GetBagArtifacts() )
                                                                    : std::vector<Artifact>{},

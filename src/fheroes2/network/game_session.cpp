@@ -595,7 +595,9 @@ namespace Network
         if ( payload.empty() ) {
             return false;
         }
-        return _session.broadcast( MessageType::LiveMoveStart, payload, Channel::Orders, SendMode::ReliableOrdered );
+        // Keep movement events on the same ordered channel as WorldState so
+        // clients always receive the move before the matching post-move snapshot.
+        return _session.broadcast( MessageType::LiveMoveStart, payload, Channel::Control, SendMode::ReliableOrdered );
     }
 
     bool HostGameSession::syncWorldState()
