@@ -2546,3 +2546,22 @@ no source edits before Step 0 map; no commits on master.
   `build/macos-share-arm64/fheroes2.app` (strict codesign valid) and
   `build/share/fheroes2-macos-arm64-1.1.18.zip` (SHA-256
   `1c159283f6ec4ea35ea8a52423160d1b059d9ef19c80712970aa3d1faee116c5`), which also passed all 124 headless tests.
+
+## Network modal UI and waiting-state follow-up
+
+- Host modal network pumping now processes only safe plain hero movements while a modal dialog is open. Moves along
+  paths containing map objects, guarded tiles or interaction-triggering prefix orders are deferred until the dialog
+  closes, preventing remote prompts/battles from replacing or corrupting the town/hero screen and avoiding nested
+  "Waiting for Remote" wait loops inside modal UI.
+- Restored smooth host-side animation for visible remote live moves. While the host animates a remote player's move,
+  local input is locked from stopping the target hero early so the authoritative path still completes normally.
+- While a client is in a modal dialog, pending remote resolution decisions are handled with the normal background-
+  restoring dialogs, and local order-collection previews are preserved when the prompt world state is applied.
+- Unified network wait-state rendering so camera movement, map animations and overlay updates remain responsive while
+  waiting for another player or battle resolution, including the client battle-wait branch.
+- Added `state.network.modal_live_move_deferred` verifying unsafe remote live moves stay queued during modal UI and
+  resolve normally afterwards.
+- Verification: default Make build 118 passed, 0 failed; GNS debug CMake build 125 passed, 0 failed; rebuilt
+  `build/macos-share-arm64/fheroes2.app` (strict codesign valid) and
+  `build/share/fheroes2-macos-arm64-1.1.18.zip` (SHA-256
+  `e3bdc794450c35a89b5e625999d8f8a4f73e8f95c5872d894937b32046f0b72a`), which also passed all 125 headless tests.
