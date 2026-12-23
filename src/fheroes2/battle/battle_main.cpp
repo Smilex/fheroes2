@@ -46,6 +46,7 @@
 #include "dialog.h"
 #include "game.h"
 #include "game_network.h"
+#include "game_session.h"
 #include "heroes.h"
 #include "heroes_base.h"
 #include "kingdom.h"

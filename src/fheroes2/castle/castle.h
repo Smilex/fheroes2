@@ -595,6 +595,10 @@ public:
     };
 
 private:
+    friend IStreamBase & operator>>( IStreamBase & stream, AllCastles & castles );
+
+    void registerCastleTiles( const Castle & castle, size_t id );
+
     std::vector<std::unique_ptr<Castle>> _castles;
     std::map<fheroes2::Point, size_t> _castleTiles;
 };

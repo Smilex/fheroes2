@@ -1512,6 +1512,11 @@ namespace Network
         return !_humanColors.empty() && missingOrderColors().empty();
     }
 
+    bool HostGameSession::isOrderingPhase() const
+    {
+        return _orderingPhase;
+    }
+
     bool HostGameSession::applyCheat( const Game::NetworkCheat cheat )
     {
         if ( !Game::applyNetworkCheat( cheat, _humanColors ) ) {
@@ -1561,6 +1566,20 @@ namespace Network
 
         const PendingLiveMove action = std::move( _pendingLiveMoves.front() );
         _pendingLiveMoves.pop_front();
+
+        TurnOrders * const localPreviewOrders = activeOrderCollection();
+        const bool hasLocalPreviewOrders = localPreviewOrders != nullptr && localPreviewOrders->color == _localColor;
+        setActiveOrderCollection( nullptr );
+        struct ActiveOrdersRestorer
+        {
+            TurnOrders * previous;
+
+            ~ActiveOrdersRestorer()
+            {
+                setActiveOrderCollection( previous );
+            }
+        };
+        const ActiveOrdersRestorer activeOrdersRestorer{ localPreviewOrders };
 
         const bool previousHeadless = Game::isHeadlessMode();
         const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
@@ -1628,7 +1647,7 @@ namespace Network
         }
         const BattleTraceObserverScope liveBattleObserverScope( &_battleObserver );
 
-        if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState ) ) {
+        if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState, true ) ) {
             return false;
         }
         applyAIReplacedPlayerControls();
@@ -1694,6 +1713,13 @@ namespace Network
                 updateOrderWaitingStatus();
             }
         }
+
+        // The world is now on the clean authoritative base state. Restore the
+        // host's local order-collection preview on top of it so purchases and
+        // army transfers made in town or hero dialogs do not revert.
+        if ( hasLocalPreviewOrders ) {
+            Game::ReapplyCollectedOrderPreview( *localPreviewOrders );
+        }
         return broadcasted;
     }
 
@@ -1705,7 +1731,7 @@ namespace Network
             return false;
         }
 
-        if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState ) ) {
+        if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState, true ) ) {
             return false;
         }
         applyAIReplacedPlayerControls();
@@ -2419,7 +2445,7 @@ namespace Network
         if ( payload.empty() ) {
             return false;
         }
-        return applyWorldStatePayload( payload, false, 0, 0, false );
+        return applyWorldStatePayload( payload, false, 0, 0, false, false );
     }
 
     bool ClientGameSession::submitResolutionDecision( const uint32_t requestId, const std::vector<DecisionOrder> & decisions )
@@ -2481,7 +2507,7 @@ namespace Network
     }
 
     bool ClientGameSession::applyWorldStatePayload( const std::vector<uint8_t> & payload, const bool reportHash, const uint64_t revision,
-                                                    const uint64_t expectedHash, const bool fullResync )
+                                                    const uint64_t expectedHash, const bool fullResync, const bool preserveOrderPreview )
     {
         _lastChangedAIHeroId = -1;
 
@@ -2496,7 +2522,7 @@ namespace Network
             }
         }
 
-        if ( !Game::DeserializeWorldState( payload ) ) {
+        if ( !Game::DeserializeWorldState( payload, true ) ) {
             if ( reportHash ) {
                 ++_stateHashMismatches;
                 _resyncing = true;
@@ -2546,6 +2572,13 @@ namespace Network
             }
             sendStateHashReport();
         }
+
+        if ( preserveOrderPreview ) {
+            TurnOrders * const localOrders = activeOrderCollection();
+            if ( localOrders != nullptr && localOrders->color == _localColor ) {
+                Game::ReapplyCollectedOrderPreview( *localOrders );
+            }
+        }
         return true;
     }
 
@@ -2555,7 +2588,9 @@ namespace Network
             _pendingLiveMoves.clear();
             _deferredWorldStates.clear();
         }
-        applyWorldStatePayload( message.worldState, true, message.revision, message.stateHash, message.fullResync );
+        const TurnOrders * const localOrders = activeOrderCollection();
+        const bool preserveOrderPreview = ( localOrders != nullptr && localOrders->color == _localColor );
+        applyWorldStatePayload( message.worldState, true, message.revision, message.stateHash, message.fullResync, preserveOrderPreview );
     }
 
     void ClientGameSession::sendStateHashReport()
@@ -2591,7 +2626,7 @@ namespace Network
         }
 
         const LocalFocusState localFocus = _spectator ? LocalFocusState{} : captureLocalFocus( _localColor );
-        if ( !Game::DeserializeWorldState( _lastAppliedWorldState ) ) {
+        if ( !Game::DeserializeWorldState( _lastAppliedWorldState, true ) ) {
             return false;
         }
 

@@ -75,7 +75,10 @@ namespace Game
     // campaign data when applicable) into an in-memory big-endian byte buffer.
     // The on-disk savegame format is unchanged.
     std::vector<uint8_t> SerializeWorldState();
-    bool DeserializeWorldState( const std::vector<uint8_t> & buffer );
+    // When preserveObjectIdentity is true, existing Hero and Castle objects are
+    // updated in place so UI dialogs holding pointers to them remain valid.
+    bool DeserializeWorldState( const std::vector<uint8_t> & buffer, bool preserveObjectIdentity = false );
+    bool shouldPreserveWorldObjectIdentityOnLoad();
     uint64_t HashWorldState();
     // Hashes authoritative game state while excluding local presentation fields
     // (current selection and per-player focus) that may legitimately differ

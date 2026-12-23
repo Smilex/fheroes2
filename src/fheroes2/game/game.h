@@ -95,6 +95,11 @@ namespace Game
     fheroes2::GameMode ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive = true,
                                           const std::vector<DecisionOrder> * providedDecisions = nullptr, const bool allowCameraMovement = true );
 
+    // Re-applies only the management-order mutations from a player's current
+    // local order-collection preview without recording new orders. Used after an
+    // authoritative world-state refresh during order collection.
+    void ReapplyCollectedOrderPreview( const TurnOrders & orders );
+
     // Battle entry point used during turn resolution. Records the battle setup,
     // command trace and outcome into the active TurnResolutionResult before
     // returning the normal Battle::Result.

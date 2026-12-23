@@ -55,6 +55,12 @@ namespace Game
     bool requestNetworkLiveMove( const TurnOrders & orders );
     bool requestNetworkLiveMove( const PlayerOrder & order );
 
+    // Keeps network sessions pumping while a modal game dialog owns the event
+    // loop. The main adventure loops pause this callback because they already
+    // process network events themselves.
+    void setNetworkUiEventPumpingPaused( bool paused );
+    void processNetworkEventsDuringModalUi();
+
     // Called by AI action/movement code on the host to stream authoritative
     // intermediate world updates to network clients and spectators.
     void notifyNetworkHostAIUpdate();

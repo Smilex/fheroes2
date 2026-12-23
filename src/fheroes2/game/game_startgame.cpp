@@ -103,6 +103,20 @@
 
 namespace
 {
+    bool handleMainLoopEvents( LocalEvent & le, const bool sleepAfterEventProcessing = true, const bool allowExit = false )
+    {
+        Game::setNetworkUiEventPumpingPaused( true );
+        struct PumpPauseRestorer
+        {
+            ~PumpPauseRestorer()
+            {
+                Game::setNetworkUiEventPumpingPaused( false );
+            }
+        };
+        const PumpPauseRestorer restorer;
+        return le.HandleEvents( sleepAfterEventProcessing, allowExit );
+    }
+
     void redrawAdventureMapAfterBattle()
     {
         Interface::AdventureMap & interface = Interface::AdventureMap::Get();
@@ -367,7 +381,7 @@ namespace
         fheroes2::Display::instance().render();
 
         LocalEvent & le = LocalEvent::Get();
-        while ( le.HandleEvents() ) {
+        while ( handleMainLoopEvents( le ) ) {
             buttons.drawOnState( le );
             for ( size_t i = 0; i < buttons.getButtonsCount(); ++i ) {
                 if ( le.MouseClickLeft( buttons.button( i ).area() ) ) {
@@ -391,7 +405,7 @@ namespace
     bool processNetworkWaitTick( Interface::AdventureMap & interface, const std::string & message, std::string & lastRenderedMessage )
     {
         LocalEvent & le = LocalEvent::Get();
-        if ( !le.HandleEvents( true, false ) ) {
+        if ( !handleMainLoopEvents( le, true, false ) ) {
             return false;
         }
 
@@ -1446,6 +1460,16 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
 
     clearPlannedHeroPaths();
 
+    LocalEvent::Get().setEventPumpCallback( []() { Game::processNetworkEventsDuringModalUi(); } );
+    struct EventPumpCallbackRestorer
+    {
+        ~EventPumpCallbackRestorer()
+        {
+            LocalEvent::Get().setEventPumpCallback( {} );
+        }
+    };
+    const EventPumpCallbackRestorer eventPumpCallbackRestorer;
+
     if ( conf.IsGameType( Game::TYPE_NETWORK ) && Game::isNetworkClient() ) {
         return startNetworkClientGame();
     }
@@ -1459,10 +1483,10 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
         networkHostSession->setHostUiEnabled( !Game::isHeadlessMode() );
         networkHostSession->setWaitUiCallback( [this, &lastHostWaitText, networkHostSession]( const std::string & playerName ) -> bool {
             if ( Battle::GetArena() != nullptr && Battle::GetArena()->GetInterface() != nullptr ) {
-                return LocalEvent::Get().HandleEvents( false, false );
+                return handleMainLoopEvents( LocalEvent::Get(), false, false );
             }
             if ( networkHostSession->isHostWatchingBattle() ) {
-                return LocalEvent::Get().HandleEvents( false, false );
+                return handleMainLoopEvents( LocalEvent::Get(), false, false );
             }
             const std::string message = ( networkHostSession->isHostWaitingForDecision() || networkHostSession->isHostWaitingForBattleTurn() )
                                             ? std::string( _( "Waiting for " ) ) + playerName + "..."
@@ -2115,6 +2139,20 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
     orders.color = color;
     orders.orders.push_back( order );
     TurnResolutionResult result;
+
+    TurnOrders * const previousActiveOrders = activeOrderCollection();
+    setActiveOrderCollection( nullptr );
+    struct ActiveOrdersRestorer
+    {
+        TurnOrders * previous;
+
+        ~ActiveOrdersRestorer()
+        {
+            setActiveOrderCollection( previous );
+        }
+    };
+    const ActiveOrdersRestorer activeOrdersRestorer{ previousActiveOrders };
+
     // Use the normal interactive resolution path so movement uses the
     // adventure map animation loop; headless mode only suppresses dialogs.
     const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, true, nullptr, followCamera );
@@ -2208,7 +2246,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             const bool allyBattleClosed = session->closeFinishedAllyBattle();
             if ( session->isWatchingAllyBattle() ) {
                 LocalEvent & le = LocalEvent::Get();
-                if ( !le.HandleEvents() ) {
+                if ( !handleMainLoopEvents( le ) ) {
                     if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                         return fheroes2::GameMode::QUIT_GAME;
                     }
@@ -2229,7 +2267,7 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             const bool clientBattleActive = processClientInteractiveBattle( *session, clientBattleFinished );
             if ( clientBattleActive ) {
                 LocalEvent & le = LocalEvent::Get();
-                if ( !le.HandleEvents() ) {
+                if ( !handleMainLoopEvents( le ) ) {
                     if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                         return fheroes2::GameMode::QUIT_GAME;
                     }
@@ -2482,7 +2520,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
     };
 
     while ( res == fheroes2::GameMode::CANCEL ) {
-        if ( !le.HandleEvents( Game::isDelayNeeded( delayTypes ), true ) ) {
+        if ( !handleMainLoopEvents( le, Game::isDelayNeeded( delayTypes ), true ) ) {
             if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                 res = fheroes2::GameMode::QUIT_GAME;
 
@@ -2580,7 +2618,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 bool clientBattleFinished = false;
                 const bool clientBattleActive = processClientInteractiveBattle( *networkSession, clientBattleFinished );
                 if ( clientBattleActive ) {
-                    if ( !le.HandleEvents() ) {
+                    if ( !handleMainLoopEvents( le ) ) {
                         if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                             return fheroes2::GameMode::QUIT_GAME;
                         }
@@ -3297,7 +3335,7 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
         int heroAnimationSpriteId = 0;
 
         while ( hero->isActive() && hero->isMoveEnabled() ) {
-            if ( !le.HandleEvents( Game::isDelayNeeded( delayTypes ), true ) ) {
+            if ( !handleMainLoopEvents( le, Game::isDelayNeeded( delayTypes ), true ) ) {
                 if ( Game::processExitEvent() == fheroes2::GameMode::QUIT_GAME ) {
                     hero->SetMove( false );
 
@@ -3426,6 +3464,45 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
     }
 
     return fheroes2::GameMode::CANCEL;
+}
+
+void Game::ReapplyCollectedOrderPreview( const TurnOrders & orders )
+{
+    if ( orders.color == PlayerColor::NONE ) {
+        return;
+    }
+
+    TurnOrders * previousActiveOrders = activeOrderCollection();
+    setActiveOrderCollection( nullptr );
+    struct ActiveOrdersRestorer
+    {
+        TurnOrders * previous;
+
+        ~ActiveOrdersRestorer()
+        {
+            setActiveOrderCollection( previous );
+        }
+    };
+    const ActiveOrdersRestorer restorer{ previousActiveOrders };
+
+    for ( const PlayerOrder & order : orders.orders ) {
+        switch ( order.type ) {
+        case OrderType::BuildCastle:
+        case OrderType::RecruitCastleMonster:
+        case OrderType::RecruitCastleHero:
+        case OrderType::BuyCastleBoat:
+        case OrderType::BuySpellBook:
+        case OrderType::MarketplaceTrade:
+        case OrderType::DismissHero:
+        case OrderType::SetHeroArmy:
+        case OrderType::SetHeroArtifacts:
+        case OrderType::SetCastleArmy:
+            applyManagementOrder( order, orders.color );
+            break;
+        default:
+            break;
+        }
+    }
 }
 
 fheroes2::GameMode Game::ResolveTurnOrders( const TurnOrders & orders, TurnResolutionResult & result, const bool interactive,

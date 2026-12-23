@@ -1240,6 +1240,11 @@ LocalEvent & LocalEvent::Get()
     return le;
 }
 
+void LocalEvent::setEventPumpCallback( std::function<void()> callback )
+{
+    _eventPumpCallback = std::move( callback );
+}
+
 bool LocalEvent::HandleEvents( const bool sleepAfterEventProcessing /* = true */, const bool allowExit /* = false */ )
 {
     // Event processing might be computationally heavy.
@@ -1264,6 +1269,10 @@ bool LocalEvent::HandleEvents( const bool sleepAfterEventProcessing /* = true */
 
     if ( !_engine->handleEvents( *this, allowExit, isDisplayRefreshRequired ) ) {
         return false;
+    }
+
+    if ( _eventPumpCallback ) {
+        _eventPumpCallback();
     }
 
     if ( _engine->isControllerValid() ) {

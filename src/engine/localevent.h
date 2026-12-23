@@ -217,6 +217,10 @@ public:
     // Return false when event handling should be stopped, true otherwise.
     bool HandleEvents( const bool sleepAfterEventProcessing = true, const bool allowExit = false );
 
+    // Optional callback invoked once per event-processing tick. Used by game
+    // layer to keep network sessions alive during modal UI loops.
+    void setEventPumpCallback( std::function<void()> callback );
+
     bool hasMouseMoved() const
     {
         return ( _actionStates & MOUSE_MOTION ) == MOUSE_MOTION;
@@ -554,4 +558,5 @@ private:
     {
         _actionStates &= ~states;
     }
+    std::function<void()> _eventPumpCallback;
 };

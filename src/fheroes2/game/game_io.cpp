@@ -558,6 +558,16 @@ std::string Game::GetSaveDir()
     return System::concatPath( System::concatPath( System::GetDataDirectory( "fheroes2" ), "files" ), "save" );
 }
 
+namespace
+{
+    bool preserveWorldObjectIdentityOnLoad = false;
+}
+
+bool Game::shouldPreserveWorldObjectIdentityOnLoad()
+{
+    return preserveWorldObjectIdentityOnLoad;
+}
+
 std::vector<uint8_t> Game::SerializeWorldState()
 {
     RWStreamBuf dataStream;
@@ -575,7 +585,7 @@ std::vector<uint8_t> Game::SerializeWorldState()
     return dataStream.getRaw( 0 );
 }
 
-bool Game::DeserializeWorldState( const std::vector<uint8_t> & buffer )
+bool Game::DeserializeWorldState( const std::vector<uint8_t> & buffer, const bool preserveObjectIdentity )
 {
     if ( buffer.empty() ) {
         return false;
@@ -586,6 +596,20 @@ bool Game::DeserializeWorldState( const std::vector<uint8_t> & buffer )
 
     const uint16_t previousVersion = Game::GetVersionOfCurrentSaveFile();
     Game::SetVersionOfCurrentSaveFile( CURRENT_FORMAT_VERSION );
+
+    const bool previousPreserve = preserveWorldObjectIdentityOnLoad;
+    preserveWorldObjectIdentityOnLoad = preserveObjectIdentity;
+    struct PreserveRestorer
+    {
+        bool & value;
+        bool previous;
+
+        ~PreserveRestorer()
+        {
+            value = previous;
+        }
+    };
+    const PreserveRestorer preserveRestorer{ preserveWorldObjectIdentityOnLoad, previousPreserve };
 
     dataStream >> World::Get() >> Settings::Get() >> GameOver::Result::Get();
     if ( !dataStream.fail() && Settings::Get().isCampaignGameType() ) {

@@ -2299,6 +2299,28 @@ size_t AllCastles::getMaximumAllowedCastles()
     return maximumCastles;
 }
 
+void AllCastles::registerCastleTiles( const Castle & castle, const size_t id )
+{
+    const fheroes2::Point & center = castle.GetCenter();
+
+    for ( int32_t y = -2; y <= 1; ++y ) {
+        for ( int32_t x = -2; x <= 2; ++x ) {
+            if ( y == 1 && x == 0 ) {
+                // Do not mark a tile below castle's entrance as castle.
+                continue;
+            }
+
+            if ( const auto [dummy, inserted] = _castleTiles.try_emplace( center + fheroes2::Point( x, y ), id ); !inserted ) {
+                DEBUG_LOG( DBG_GAME, DBG_INFO, "Tile [" << center.x + x << ", " << center.y + y << "] is occupied by another castle" )
+            }
+        }
+    }
+
+    if ( const auto [dummy, inserted] = _castleTiles.try_emplace( center + fheroes2::Point( 0, -3 ), id ); !inserted ) {
+        DEBUG_LOG( DBG_GAME, DBG_INFO, "Tile [" << center.x << ", " << center.y - 3 << "] is occupied by another castle" )
+    }
+}
+
 void AllCastles::AddCastle( std::unique_ptr<Castle> && castle )
 {
     assert( castle );
@@ -2318,29 +2340,9 @@ void AllCastles::AddCastle( std::unique_ptr<Castle> && castle )
      + are tiles that are considered part of the castle for the Get() method
     */
 
-    const size_t id = _castles.size() - 1;
-
     // Castles are added from top to bottom, from left to right.
     // Tiles containing castle ID cannot be overwritten.
-
-    const fheroes2::Point & center = _castles.back()->GetCenter();
-
-    for ( int32_t y = -2; y <= 1; ++y ) {
-        for ( int32_t x = -2; x <= 2; ++x ) {
-            if ( y == 1 && x == 0 ) {
-                // Do not mark a tile below castle's entrance as castle.
-                continue;
-            }
-
-            if ( const auto [dummy, inserted] = _castleTiles.try_emplace( center + fheroes2::Point( x, y ), id ); !inserted ) {
-                DEBUG_LOG( DBG_GAME, DBG_INFO, "Tile [" << center.x + x << ", " << center.y + y << "] is occupied by another castle" )
-            }
-        }
-    }
-
-    if ( const auto [dummy, inserted] = _castleTiles.try_emplace( center + fheroes2::Point( 0, -3 ), id ); !inserted ) {
-        DEBUG_LOG( DBG_GAME, DBG_INFO, "Tile [" << center.x << ", " << center.y - 3 << "] is occupied by another castle" )
-    }
+    registerCastleTiles( *_castles.back(), _castles.size() - 1 );
 }
 
 Castle * AllCastles::Get( const fheroes2::Point & position ) const
@@ -2520,6 +2522,18 @@ OStreamBase & operator<<( OStreamBase & stream, const AllCastles & castles )
 IStreamBase & operator>>( IStreamBase & stream, AllCastles & castles )
 {
     const uint32_t size = stream.get32();
+
+    if ( Game::shouldPreserveWorldObjectIdentityOnLoad() && castles._castles.size() == size ) {
+        for ( uint32_t i = 0; i < size; ++i ) {
+            stream >> *castles._castles[i];
+        }
+
+        castles._castleTiles.clear();
+        for ( uint32_t i = 0; i < size; ++i ) {
+            castles.registerCastleTiles( *castles._castles[i], i );
+        }
+        return stream;
+    }
 
     castles.Clear();
 

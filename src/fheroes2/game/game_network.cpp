@@ -37,6 +37,8 @@
 #include "game.h" // IWYU pragma: associated
 #include "game_hotkeys.h"
 #include "game_io.h"
+#include "game_session.h"
+#include "game_turn_orders.h"
 #include "game_mainmenu_ui.h"
 #include "game_mode.h"
 #include "gns_transport.h"
@@ -65,6 +67,8 @@
 namespace
 {
     std::chrono::steady_clock::time_point lastNetworkHostAIUpdate{};
+    bool networkUiEventPumpingPaused = false;
+    bool inNetworkUiEventPump = false;
 
     constexpr uint16_t defaultRendezvousPort = 24568;
     constexpr const char * defaultRendezvousRoom = "24567";
@@ -1320,6 +1324,70 @@ bool Game::requestNetworkLiveMove( const PlayerOrder & order )
     orders.color = Settings::Get().CurrentColor();
     orders.orders.push_back( order );
     return requestNetworkLiveMove( orders );
+}
+
+void Game::setNetworkUiEventPumpingPaused( const bool paused )
+{
+    networkUiEventPumpingPaused = paused;
+}
+
+void Game::processNetworkEventsDuringModalUi()
+{
+    if ( inNetworkUiEventPump || networkUiEventPumpingPaused || Game::isHeadlessMode() || !Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
+        return;
+    }
+    if ( isResolutionDecisionRecordingActive() ) {
+        return;
+    }
+
+    const TurnOrders * const activeOrders = activeOrderCollection();
+    if ( activeOrders == nullptr || activeOrders->color == PlayerColor::NONE ) {
+        return;
+    }
+
+    inNetworkUiEventPump = true;
+    struct PumpGuard
+    {
+        ~PumpGuard()
+        {
+            inNetworkUiEventPump = false;
+        }
+    };
+    const PumpGuard pumpGuard;
+
+    if ( Game::isNetworkHost() ) {
+        Network::HostGameSession * session = Game::activeNetworkHostSession();
+        if ( session == nullptr || !session->isOrderingPhase() || session->isHostWatchingBattle() || session->isHostWaitingForDecision()
+             || session->isHostWaitingForBattleTurn() ) {
+            return;
+        }
+
+        session->process();
+        const Network::HostGameSession::LiveMoveAnimator silentAnimator = []( const PlayerColor color, const PlayerOrder & order ) {
+            TurnOrders orders;
+            orders.color = color;
+            orders.orders.push_back( order );
+            TurnResolutionResult result;
+            Game::ResolveTurnOrders( orders, result, false );
+        };
+        session->processPendingLiveMove( silentAnimator );
+    }
+    else if ( Game::isNetworkClient() ) {
+        Network::ClientGameSession * session = Game::activeNetworkClientSession();
+        if ( session == nullptr || !session->isJoined() ) {
+            return;
+        }
+        if ( session->turnStatus().state == Network::TurnStatusState::Battle || session->isInteractiveBattleActive() || session->isWatchingAllyBattle() ) {
+            return;
+        }
+
+        session->process();
+        TurnOrders liveMove;
+        while ( session->takePendingLiveMove( liveMove ) ) {
+            session->applyNextDeferredWorldState();
+        }
+        session->applyDeferredWorldStates();
+    }
 }
 
 void Game::notifyNetworkHostAIUpdate()

@@ -169,6 +169,7 @@ namespace Network
         bool submitLocalOrders( const TurnOrders & orders );
         bool allOrdersReady() const;
         std::vector<PlayerColor> missingOrderColors() const;
+        bool isOrderingPhase() const;
 
         bool resolveTurn( std::vector<TurnResolutionResult> & results, bool interactive = false, bool broadcastFinalState = true );
         bool lastResolutionEndedGame() const;
@@ -381,7 +382,8 @@ namespace Network
 
     private:
         void handleSessionEvent( const SessionEvent & event );
-        bool applyWorldStatePayload( const std::vector<uint8_t> & payload, bool reportHash, uint64_t revision, uint64_t expectedHash, bool fullResync );
+        bool applyWorldStatePayload( const std::vector<uint8_t> & payload, bool reportHash, uint64_t revision, uint64_t expectedHash, bool fullResync,
+                                     bool preserveOrderPreview = false );
         void applyWorldStateMessage( const WorldStateMessage & message );
         void sendStateHashReport();
         void loadPersistedReconnectSession( const Endpoint & endpoint );

@@ -2665,6 +2665,14 @@ IStreamBase & operator>>( IStreamBase & stream, AllHeroes & heroes )
 
     const uint32_t size = stream.get32();
 
+    if ( Game::shouldPreserveWorldObjectIdentityOnLoad() && Game::GetVersionOfCurrentSaveFile() >= FORMAT_VERSION_1010_RELEASE
+         && heroesRef.size() == size ) {
+        for ( uint32_t i = 0; i < size; ++i ) {
+            stream >> *heroesRef[i];
+        }
+        return stream;
+    }
+
     heroesRef.clear();
     heroesRef.reserve( size );
 
