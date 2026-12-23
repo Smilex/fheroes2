@@ -1093,10 +1093,12 @@ fheroes2::GameMode Game::NetworkMenu()
             }
             conf.setNetworkRelayServer( relayServer );
             conf.setNetworkRoom( room );
+            conf.Save( Settings::configFileName );
         }
         else {
+            // Keep the saved rendezvous server so switching to a direct
+            // connection does not discard the previously entered address.
             relayServer.clear();
-            conf.setNetworkRelayServer( std::string() );
             std::string portText = std::to_string( port );
             if ( !askText( isHost ? _( "Enter listen port:" ) : _( "Enter host port:" ), portText, 5 ) ) {
                 return fheroes2::GameMode::MAIN_MENU;
@@ -1108,6 +1110,7 @@ fheroes2::GameMode Game::NetworkMenu()
             }
             port = static_cast<uint16_t>( portValue );
             conf.setNetworkPort( port );
+            conf.Save( Settings::configFileName );
         }
     }
 
