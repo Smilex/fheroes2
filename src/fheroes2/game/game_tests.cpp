@@ -11276,6 +11276,37 @@ return false;
                && Game::HashWorldState() == postHash;
     }
 
+    bool testHeroRehireMovementPoints( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( hero == nullptr ) {
+            return false;
+        }
+
+        const PlayerColor color = hero->GetColor();
+        const fheroes2::Point center = hero->GetCenter();
+        hero->ResetMovePoints();
+        hero->IncreaseMovePoints( 2 );
+
+        hero->Dismiss( Battle::RESULT_RETREAT );
+        if ( hero->GetColor() != PlayerColor::NONE || hero->GetMovePoints() != 2 ) {
+            return false;
+        }
+
+        if ( !hero->Recruit( color, center ) ) {
+            return false;
+        }
+
+        return hero->GetColor() == color && hero->GetMovePoints() == hero->GetMaxMovePoints()
+               && currentWorld.getTile( center.x, center.y ).getHero() == hero;
+    }
+
     bool testHeroDigOrder( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -11506,6 +11537,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "simultaneous.hero_army_state_order", [&mapPath]() { return testHeroArmyStateOrder( mapPath ); } },
         { "simultaneous.hero_artifacts_state_order", [&mapPath]() { return testHeroArtifactsStateOrder( mapPath ); } },
         { "simultaneous.hero_dismiss_order", [&mapPath]() { return testHeroDismissOrder( mapPath ); } },
+        { "state.orders.hero_rehire_movement_points", [&mapPath]() { return testHeroRehireMovementPoints( mapPath ); } },
         { "simultaneous.hero_dig_order", [&mapPath]() { return testHeroDigOrder( mapPath ); } },
         { "state.bot.management_orders", [&mapPath]() { return testBotManagementOrders( mapPath ); } },
         { "state.bot.playtest_deterministic", [&mapPath]() { return testBotPlaytestDeterministic( mapPath ); } },

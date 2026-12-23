@@ -1125,9 +1125,7 @@ bool Heroes::Recruit( const PlayerColor col, const fheroes2::Point & pt )
     SetCenter( pt );
     setDirection( Direction::RIGHT );
 
-    if ( !Modes( SAVEMP ) ) {
-        _movePoints = GetMaxMovePoints();
-    }
+    _movePoints = GetMaxMovePoints();
 
     if ( !_army.isValid() ) {
         _army.Reset( false );
@@ -1171,8 +1169,6 @@ void Heroes::ActionNewDay()
     }
 
     _visitedObjects.remove_if( Visit::isDayLife );
-
-    ResetModes( SAVEMP );
 }
 
 void Heroes::ActionNewWeek()
@@ -2011,8 +2007,6 @@ void Heroes::Dismiss( const int reason )
     SetModes( ACTION );
 
     if ( ( Battle::RESULT_RETREAT | Battle::RESULT_SURRENDER ) & reason ) {
-        SetModes( SAVEMP );
-
         if ( heroColor != PlayerColor::NONE ) {
             kingdom.appendSurrenderedHero( *this );
         }

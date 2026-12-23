@@ -202,7 +202,6 @@ public:
         JAIL = 0x00000080,
         ACTION = 0x00000100,
         // Hero must retain his movement points if he retreated or surrendered and was then rehired on the same day
-        SAVEMP = 0x00000200,
         SLEEPER = 0x00000400,
 
         // UNUSED = 0x00000800,
