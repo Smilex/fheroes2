@@ -6033,7 +6033,7 @@ return false;
         for ( int i = 0; i < 8; ++i ) {
             host.process();
         }
-        const bool processed = host.processPendingLiveMove();
+        const bool processed = host.processPendingLiveMove( Network::HostGameSession::LiveMoveAnimator(), true );
         const bool hostPreviewPreserved = hostKingdom.GetFunds().wood == hostWoodPreview && hostKingdom.GetFunds().gold == hostGoldPreview
                                           && hostLocalOrders.orders.size() == 1
                                           && currentWorld.GetHeroes( remoteHeroId ) != nullptr
@@ -6050,6 +6050,111 @@ return false;
         client.shutdown();
         host.shutdown();
         return processed && hostPreviewPreserved && clientGotCleanState;
+    }
+
+    bool testNetworkModalLiveMoveDeferred( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( true );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+
+        const int32_t remoteHeroId = remoteHero->GetID();
+        relocateHeroesToOpenRun( *remoteHero, *hostHero, runStart );
+        remoteHero->GetArmy().Clean();
+        remoteHero->GetArmy().JoinTroop( Monster( Monster::PEASANT ), 8, false );
+        const int32_t targetTile = runStart + 1;
+        Maps::Tile & monsterTile = currentWorld.getTile( targetTile );
+        Maps::setMonsterOnTile( monsterTile, Monster( Monster::PEASANT ), 2 );
+        Maps::setMonsterOnTileJoinCondition( monsterTile, Monster::JOIN_CONDITION_SKIP );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+
+        TurnOrders remoteMove;
+        remoteMove.color = remoteColor;
+        if ( !collectHeroMoveOrder( remoteMove, *remoteHero, targetTile ) || remoteMove.orders.size() != 1 ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "modal-live-map", humanColors, "HostModal" );
+        Network::ClientGameSession client( *clientTransport, "modal-live-map", "RemoteModal", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24722 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor ) {
+            return false;
+        }
+
+        host.beginTurn();
+        if ( !client.submitLiveMove( remoteMove.orders.front() ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8; ++i ) {
+            host.process();
+        }
+
+        const int32_t remoteStartIndex = remoteHero->GetIndex();
+        const uint64_t stateBeforeDeferred = Game::HashAuthoritativeWorldState();
+        const bool deferred = !host.processPendingLiveMove( Network::HostGameSession::LiveMoveAnimator(), true );
+        const Heroes * deferredHero = currentWorld.GetHeroes( remoteHeroId );
+        const bool untouched = deferredHero != nullptr && deferredHero->GetIndex() == remoteStartIndex
+                               && Game::HashAuthoritativeWorldState() == stateBeforeDeferred;
+        if ( !deferred || !untouched ) {
+            client.shutdown();
+            host.shutdown();
+            return false;
+        }
+
+        const bool processed = host.processPendingLiveMove();
+        const Heroes * resolvedHero = currentWorld.GetHeroes( remoteHeroId );
+        const bool resolved = resolvedHero != nullptr && resolvedHero->isActive()
+                              && currentWorld.getTile( targetTile ).getMainObjectType() != MP2::OBJ_MONSTER;
+
+        client.shutdown();
+        host.shutdown();
+        return processed && resolved;
     }
 
     bool testNetworkLiveMove( const std::string & mapPath )
@@ -6158,7 +6263,7 @@ return false;
         }
 
         const int hostAnimatorCallsBeforeRemote = hostAnimatorCalls;
-        if ( !host.gameSession().processPendingLiveMove( testAnimator ) || hostAnimatorCalls != hostAnimatorCallsBeforeRemote ) {
+        if ( !host.gameSession().processPendingLiveMove( testAnimator ) || hostAnimatorCalls != hostAnimatorCallsBeforeRemote + 1 ) {
             return false;
         }
         Heroes * hostHeroAfterSecond = currentWorld.GetHeroes( hostHeroId );
@@ -11642,6 +11747,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.live_move", [&mapPath]() { return testNetworkLiveMove( mapPath ); } },
         { "state.network.object_identity_preserved", [&mapPath]() { return testNetworkWorldObjectIdentityPreserved( mapPath ); } },
         { "state.network.host_local_preview_preserved", [&mapPath]() { return testNetworkHostLocalPreviewPreserved( mapPath ); } },
+        { "state.network.modal_live_move_deferred", [&mapPath]() { return testNetworkModalLiveMoveDeferred( mapPath ); } },
         { "state.network.live_move_pending_order", [&mapPath]() { return testNetworkLiveMoveWithPendingOrder( mapPath ); } },
         { "state.network.fog_live_move", [&mapPath]() { return testNetworkFogLiveMove( mapPath ); } },
         { "state.network.hidden_live_move", [&mapPath]() { return testNetworkHiddenLiveMove( mapPath ); } },

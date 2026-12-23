@@ -60,6 +60,7 @@ namespace Game
     // process network events themselves.
     void setNetworkUiEventPumpingPaused( bool paused );
     void processNetworkEventsDuringModalUi();
+    void processClientNetworkModalUiActions();
 
     // Called by AI action/movement code on the host to stream authoritative
     // intermediate world updates to network clients and spectators.

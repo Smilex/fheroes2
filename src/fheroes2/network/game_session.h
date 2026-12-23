@@ -187,7 +187,7 @@ namespace Network
         using LiveMoveAnimator = std::function<void( PlayerColor, const PlayerOrder & )>;
         bool submitLocalLiveMove( const TurnOrders & orders );
         bool submitLocalLiveMove( const PlayerOrder & order );
-        bool processPendingLiveMove( const LiveMoveAnimator & animator = LiveMoveAnimator() );
+        bool processPendingLiveMove( const LiveMoveAnimator & animator = LiveMoveAnimator(), bool modalSafeOnly = false );
 
         const Battle::TraceObserver & battleObserver() const;
 
@@ -208,6 +208,7 @@ namespace Network
         bool requestRemoteBattleTurn( PlayerColor color, const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions );
         std::optional<std::vector<DecisionOrder>> requestRemoteResolutionPrompt( PlayerColor color, const ResolutionPrompt & prompt );
         void applyAIReplacedPlayerControls();
+        bool isPendingLiveMoveSafeForModalUi() const;
 
         std::vector<PlayerColor> _humanColors;
         std::string _playerName;

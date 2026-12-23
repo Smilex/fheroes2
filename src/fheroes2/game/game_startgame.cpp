@@ -402,6 +402,26 @@ namespace
         return HostDisconnectAction::Wait;
     }
 
+    void updateNetworkWaitDisplay( Interface::AdventureMap & interface, const std::string & displayMessage, std::string & lastRenderedMessage )
+    {
+        bool shouldRender = ( displayMessage != lastRenderedMessage );
+        if ( interface.getGameArea().processCameraMovementEvents() ) {
+            interface.markNetworkSleepCameraMoved();
+            shouldRender = true;
+        }
+        if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
+            Game::updateAdventureMapAnimationIndex();
+            shouldRender = true;
+        }
+
+        if ( shouldRender ) {
+            interface.redraw( Interface::REDRAW_GAMEAREA );
+            drawNetworkWaitingOverlay( displayMessage );
+            fheroes2::Display::instance().render();
+            lastRenderedMessage = displayMessage;
+        }
+    }
+
     bool processNetworkWaitTick( Interface::AdventureMap & interface, const std::string & message, std::string & lastRenderedMessage )
     {
         LocalEvent & le = LocalEvent::Get();
@@ -439,23 +459,7 @@ namespace
             }
         }
 
-        bool shouldRender = ( displayMessage != lastRenderedMessage );
-        if ( interface.getGameArea().processCameraMovementEvents() ) {
-            interface.markNetworkSleepCameraMoved();
-            shouldRender = true;
-        }
-        if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
-            Game::updateAdventureMapAnimationIndex();
-            shouldRender = true;
-        }
-
-        if ( shouldRender ) {
-            interface.redraw( Interface::REDRAW_GAMEAREA );
-            drawNetworkWaitingOverlay( displayMessage );
-            fheroes2::Display::instance().render();
-            lastRenderedMessage = displayMessage;
-        }
-
+        updateNetworkWaitDisplay( interface, displayMessage, lastRenderedMessage );
         return true;
     }
 
@@ -2086,6 +2090,20 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
         return false;
     }
 
+    const bool previousInputLocked = Game::isNetworkLiveMoveInputLocked();
+    const bool lockInputForRemoteHostMove = Game::isNetworkHost() && color != viewerColor;
+    Game::setNetworkLiveMoveInputLocked( previousInputLocked || lockInputForRemoteHostMove );
+    struct InputLockRestorer
+    {
+        bool previous;
+
+        ~InputLockRestorer()
+        {
+            Game::setNetworkLiveMoveInputLocked( previous );
+        }
+    };
+    const InputLockRestorer inputLockRestorer{ previousInputLocked };
+
     const Player * orderingPlayer = Players::Get( color );
     const bool aiControlled = orderingPlayer != nullptr && orderingPlayer->isControlAI();
 
@@ -2632,18 +2650,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 }
                 processClientBattleResults( *networkSession );
                 if ( networkSession->turnStatus().state == Network::TurnStatusState::Battle ) {
-                    const std::string waitText = clientWaitingText( *networkSession );
-                    bool shouldRender = ( waitText != lastNetworkWaitOverlay );
-                    if ( Game::validateAnimationDelay( Game::DelayType::MAPS_DELAY ) ) {
-                        Game::updateAdventureMapAnimationIndex();
-                        shouldRender = true;
-                    }
-                    if ( shouldRender ) {
-                        redraw( REDRAW_GAMEAREA );
-                        drawNetworkWaitingOverlay( waitText );
-                        fheroes2::Display::instance().render();
-                        lastNetworkWaitOverlay = waitText;
-                    }
+                    updateNetworkWaitDisplay( *this, clientWaitingText( *networkSession ), lastNetworkWaitOverlay );
                     continue;
                 }
                 if ( !lastNetworkWaitOverlay.empty() ) {
@@ -3345,7 +3352,8 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                 continue;
             }
 
-            if ( !Game::isNetworkPreviewMode() && ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.isMouseRightButtonPressed() ) ) {
+            if ( !Game::isNetworkPreviewMode() && !Game::isNetworkLiveMoveInputLocked()
+                 && ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.isMouseRightButtonPressed() ) ) {
                 stopHero = true;
             }
 
@@ -3464,6 +3472,20 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
     }
 
     return fheroes2::GameMode::CANCEL;
+}
+
+void Game::processClientNetworkModalUiActions()
+{
+    Network::ClientGameSession * session = Game::activeNetworkClientSession();
+    if ( session == nullptr || !session->isJoined() ) {
+        return;
+    }
+
+    if ( session->turnStatus().state == Network::TurnStatusState::Battle || session->isInteractiveBattleActive() || session->isWatchingAllyBattle() ) {
+        return;
+    }
+
+    processClientInteractiveDecision( *session );
 }
 
 void Game::ReapplyCollectedOrderPreview( const TurnOrders & orders )

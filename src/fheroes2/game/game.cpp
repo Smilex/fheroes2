@@ -72,6 +72,7 @@ namespace
     bool battleInterfaceOverride = false;
     bool networkPreviewMode = false;
     bool networkPreviewBattle = false;
+    bool networkLiveMoveInputLocked = false;
 }
 
 bool Game::isHeadlessMode()
@@ -108,6 +109,16 @@ void Game::setNetworkPreviewMode( const bool enable )
 bool Game::isNetworkPreviewBattle()
 {
     return networkPreviewBattle;
+}
+
+bool Game::isNetworkLiveMoveInputLocked()
+{
+    return networkLiveMoveInputLocked;
+}
+
+void Game::setNetworkLiveMoveInputLocked( const bool enable )
+{
+    networkLiveMoveInputLocked = enable;
 }
 
 bool Game::isCampaign()

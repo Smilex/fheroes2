@@ -1370,7 +1370,7 @@ void Game::processNetworkEventsDuringModalUi()
             TurnResolutionResult result;
             Game::ResolveTurnOrders( orders, result, false );
         };
-        session->processPendingLiveMove( silentAnimator );
+        session->processPendingLiveMove( silentAnimator, true );
     }
     else if ( Game::isNetworkClient() ) {
         Network::ClientGameSession * session = Game::activeNetworkClientSession();
@@ -1387,6 +1387,7 @@ void Game::processNetworkEventsDuringModalUi()
             session->applyNextDeferredWorldState();
         }
         session->applyDeferredWorldStates();
+        Game::processClientNetworkModalUiActions();
     }
 }
 

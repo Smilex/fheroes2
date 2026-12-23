@@ -42,6 +42,8 @@
 #include "localevent.h"
 #include "logging.h"
 #include "maps.h"
+#include "maps_tiles.h"
+#include "mp2.h"
 #include "players.h"
 #include "protocol.h"
 #include "settings.h"
@@ -1558,9 +1560,58 @@ namespace Network
         return submitLocalLiveMove( orders );
     }
 
-    bool HostGameSession::processPendingLiveMove( const LiveMoveAnimator & animator )
+    bool HostGameSession::isPendingLiveMoveSafeForModalUi() const
     {
         if ( _pendingLiveMoves.empty() ) {
+            return false;
+        }
+
+        const PendingLiveMove & action = _pendingLiveMoves.front();
+        if ( action.order.type != OrderType::MoveHero || action.order.path.empty() ) {
+            return false;
+        }
+
+        for ( const PlayerOrder & prefix : action.prefixOrders ) {
+            switch ( prefix.type ) {
+            case OrderType::BuildCastle:
+            case OrderType::RecruitCastleMonster:
+            case OrderType::RecruitCastleHero:
+            case OrderType::BuyCastleBoat:
+            case OrderType::BuySpellBook:
+            case OrderType::MarketplaceTrade:
+            case OrderType::DismissHero:
+            case OrderType::SetHeroArmy:
+            case OrderType::SetHeroArtifacts:
+            case OrderType::SetCastleArmy:
+            case OrderType::ToggleSleep:
+                break;
+            default:
+                return false;
+            }
+        }
+
+        for ( const Route::Step & step : action.order.path ) {
+            const int32_t tileIndex = step.GetIndex();
+            if ( !Maps::isValidAbsIndex( tileIndex ) ) {
+                return false;
+            }
+
+            const Maps::Tile & tile = world.getTile( tileIndex );
+            if ( tile.getMainObjectType() != MP2::OBJ_NONE || !Maps::getMonstersProtectingTile( tileIndex, false ).empty() ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool HostGameSession::processPendingLiveMove( const LiveMoveAnimator & animator, const bool modalSafeOnly )
+    {
+        if ( _pendingLiveMoves.empty() ) {
+            return false;
+        }
+
+        if ( modalSafeOnly && !isPendingLiveMoveSafeForModalUi() ) {
             return false;
         }
 
@@ -1686,13 +1737,7 @@ namespace Network
             }
 
             const PlayerColorsSet localVisibilityColors = ( _localColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( _localColor );
-            // Only the host's own move is animated locally through the
-            // interactive input loop. Remote moves are resolved
-            // authoritatively without consuming host input (which could stop
-            // the preview early and truncate the move); clients animate them
-            // from the broadcast LiveMoveStart event instead.
-            const bool animateLocally
-                = animator != nullptr && action.color == _localColor && isHeroMoveVisibleForColors( *hero, action.order, localVisibilityColors );
+            const bool animateLocally = animator != nullptr && isHeroMoveVisibleForColors( *hero, action.order, localVisibilityColors );
             if ( animateLocally ) {
                 animator( action.color, action.order );
                 _turnStartState = Game::SerializeWorldState();
@@ -2451,7 +2496,9 @@ namespace Network
         if ( payload.empty() ) {
             return false;
         }
-        return applyWorldStatePayload( payload, false, 0, 0, false, false );
+        const TurnOrders * const localOrders = activeOrderCollection();
+        const bool preserveOrderPreview = ( localOrders != nullptr && localOrders->color == _localColor );
+        return applyWorldStatePayload( payload, false, 0, 0, false, preserveOrderPreview );
     }
 
     bool ClientGameSession::submitResolutionDecision( const uint32_t requestId, const std::vector<DecisionOrder> & decisions )

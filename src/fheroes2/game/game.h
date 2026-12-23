@@ -89,6 +89,11 @@ namespace Game
     void setNetworkPreviewMode( const bool enable );
     bool isNetworkPreviewBattle();
 
+    // When enabled, hero movement playback ignores local input that would stop
+    // the hero early. Used while the host plays a remote player's live move.
+    bool isNetworkLiveMoveInputLocked();
+    void setNetworkLiveMoveInputLocked( const bool enable );
+
     // Single entry point for applying one player's collected turn orders.
     // In interactive mode it animates movement; in headless mode it executes the
     // same gameplay movement/action calls without display/UI interaction.
