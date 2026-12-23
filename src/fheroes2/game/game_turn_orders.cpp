@@ -1035,9 +1035,15 @@ std::list<Route::Step> prepareHeroMovePath( Heroes & hero, const PlayerOrder & o
                 else if ( !toTile.isPassableFrom( Direction::Reflect( direction ), fromWater, true, hero.GetColor() ) ) {
                     stepBlocked = true;
                 }
-                else if ( toTile.getHero() != nullptr && toTile.getHero() != &hero ) {
-                    // A tile occupied by another hero (for example, by player 0's resolved move) blocks the path.
-                    stepBlocked = true;
+                else if ( const Heroes * otherHero = toTile.getHero(); otherHero != nullptr && otherHero != &hero ) {
+                    // A tile occupied by another hero blocks the path unless it is the
+                    // final step used to meet a friendly hero or attack an enemy hero.
+                    // Allied heroes of another player cannot be met or attacked.
+                    const bool samePlayer = ( otherHero->GetColor() == hero.GetColor() );
+                    const bool alliedDifferentPlayer = !samePlayer && otherHero->isFriends( hero.GetColor() );
+                    if ( nextIndex != order.tileIndex || alliedDifferentPlayer ) {
+                        stepBlocked = true;
+                    }
                 }
                 else if ( nextIndex == order.tileIndex && destinationChanged ) {
                     // The target object/ownership changed (for example, a monster died or a mine was taken).

@@ -11276,6 +11276,51 @@ return false;
                && Game::HashWorldState() == postHash;
     }
 
+    bool testHeroMeetingMoveOrder( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        Heroes * first = nullptr;
+        Heroes * second = nullptr;
+        if ( !findMeetingHeroes( humanColors, first, second ) || first->GetColor() != second->GetColor() ) {
+            return false;
+        }
+        configureMeetingHeroes( *first, *second );
+
+        const int32_t runStart = findOpenHorizontalRun();
+        if ( runStart < 0 ) {
+            return false;
+        }
+        first->GetPath().Reset();
+        first->SetMove( false );
+        second->GetPath().Reset();
+        second->SetMove( false );
+        first->Move2Dest( runStart );
+        second->Move2Dest( runStart + 1 );
+        currentWorld.resetPathfinder();
+
+        TurnOrders orders;
+        orders.color = first->GetColor();
+        if ( !collectHeroMoveOrder( orders, *first, second->GetIndex() ) ) {
+            return false;
+        }
+
+        const std::vector<DecisionOrder> provided{ makeMeetingActionDecision( MeetingAction::SwapArmies ) };
+        TurnResolutionResult result;
+        const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false, &provided );
+        if ( mode != fheroes2::GameMode::CANCEL || result.isPathBlocked( first->GetID() ) ) {
+            return false;
+        }
+
+        const Troops & firstArmy = first->GetArmy();
+        const Troops & secondArmy = second->GetArmy();
+        return firstArmy.GetCountMonsters( Monster( Monster::ARCHER ) ) == 7 && secondArmy.GetCountMonsters( Monster( Monster::PEASANT ) ) == 10;
+    }
+
     bool testHeroRehireMovementPoints( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -11538,6 +11583,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "simultaneous.hero_artifacts_state_order", [&mapPath]() { return testHeroArtifactsStateOrder( mapPath ); } },
         { "simultaneous.hero_dismiss_order", [&mapPath]() { return testHeroDismissOrder( mapPath ); } },
         { "state.orders.hero_rehire_movement_points", [&mapPath]() { return testHeroRehireMovementPoints( mapPath ); } },
+        { "state.orders.hero_meeting_move", [&mapPath]() { return testHeroMeetingMoveOrder( mapPath ); } },
         { "simultaneous.hero_dig_order", [&mapPath]() { return testHeroDigOrder( mapPath ); } },
         { "state.bot.management_orders", [&mapPath]() { return testBotManagementOrders( mapPath ); } },
         { "state.bot.playtest_deterministic", [&mapPath]() { return testBotPlaytestDeterministic( mapPath ); } },
