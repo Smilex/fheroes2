@@ -354,8 +354,18 @@ namespace
                 break;
             }
 
+            const Network::HostGameSession::LiveMoveAnimator hostLiveMoveAnimator
+                = []( const PlayerColor color, const PlayerOrder & order ) {
+                      TurnOrders orders;
+                      orders.color = color;
+                      orders.orders.push_back( order );
+                      TurnResolutionResult result;
+                      Game::ResolveTurnOrders( orders, result, false );
+                  };
+
             while ( !session.allOrdersReady() ) {
                 session.process();
+                session.processPendingLiveMove( hostLiveMoveAnimator );
                 if ( !session.disconnectedPlayerColors().empty() ) {
                     std::cerr << "A network bot player disconnected before submitting orders." << std::endl;
                     success = false;
@@ -592,9 +602,84 @@ namespace
 
                 TurnOrders orders;
                 Game::Bot::collectOrders( session.localColor(), orders, options.seed, nextTurn );
-                result.ordersSubmitted += static_cast<uint32_t>( orders.orders.size() );
 
                 bool submitted = false;
+                if ( options.liveMoves ) {
+                    std::vector<PlayerOrder> prefixOrders;
+                    std::vector<PlayerOrder> moveOrders;
+                    for ( const PlayerOrder & order : orders.orders ) {
+                        if ( order.type == OrderType::MoveHero ) {
+                            moveOrders.push_back( order );
+                        }
+                        else {
+                            prefixOrders.push_back( order );
+                        }
+                    }
+
+                    if ( !moveOrders.empty() ) {
+                        const auto submitOne = [&]( TurnOrders & liveOrders ) -> bool {
+                            const Clock::time_point submitDeadline = Clock::now() + std::chrono::seconds( 5 );
+                            while ( !hasExpired( submitDeadline ) ) {
+                                if ( session.submitLiveMove( liveOrders ) ) {
+                                    return true;
+                                }
+                                pumpNetworkBotClient( result, session, options, droppedOnDecision );
+                                if ( session.isConnectionFailed() || session.isHostShutdown() ) {
+                                    return false;
+                                }
+                                std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
+                            }
+                            return false;
+                        };
+
+                        bool liveFailed = false;
+                        for ( size_t i = 0; i < moveOrders.size(); ++i ) {
+                            TurnOrders liveOrders;
+                            liveOrders.color = session.localColor();
+                            if ( i == 0 ) {
+                                liveOrders.orders = prefixOrders;
+                            }
+                            liveOrders.orders.push_back( moveOrders[i] );
+                            result.ordersSubmitted += static_cast<uint32_t>( liveOrders.orders.size() );
+                            if ( !submitOne( liveOrders ) ) {
+                                liveFailed = true;
+                                break;
+                            }
+
+                            const Clock::time_point delayDeadline = Clock::now() + std::chrono::milliseconds( options.liveMoveDelayMs );
+                            while ( !hasExpired( delayDeadline ) && !session.isHostShutdown() && !session.isConnectionFailed() ) {
+                                pumpNetworkBotClient( result, session, options, droppedOnDecision );
+                                std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
+                            }
+                            if ( session.isHostShutdown() || session.isConnectionFailed() ) {
+                                liveFailed = true;
+                                break;
+                            }
+                        }
+
+                        if ( liveFailed ) {
+                            if ( !session.isHostShutdown() ) {
+                                if ( !reconnectNetworkBotClient( result, session, options, deadline, droppedOnDecision ) ) {
+                                    std::cerr << "Network bot client failed to submit live move for turn " << nextTurn << '.' << std::endl;
+                                    success = false;
+                                    break;
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+
+                        // All order components were sent with the live move prefix/moves.
+                        orders.clear();
+                    }
+                    else {
+                        result.ordersSubmitted += static_cast<uint32_t>( orders.orders.size() );
+                    }
+                }
+                else {
+                    result.ordersSubmitted += static_cast<uint32_t>( orders.orders.size() );
+                }
+
                 const Clock::time_point submitDeadline = Clock::now() + std::chrono::seconds( 5 );
                 while ( !submitted && !hasExpired( submitDeadline ) ) {
                     submitted = session.submitOrders( orders );

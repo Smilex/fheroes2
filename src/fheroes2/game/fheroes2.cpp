@@ -255,6 +255,18 @@ int main( int argc, char ** argv )
                 else if ( arg == "--bot-drop-decision" ) {
                     botOptions.dropOnDecision = true;
                 }
+                else if ( arg == "--bot-live-moves" ) {
+                    botOptions.liveMoves = true;
+                }
+                else if ( parseValue( "--bot-live-delay-ms", value ) ) {
+                    char * end = nullptr;
+                    const unsigned long delay = std::strtoul( value.c_str(), &end, 10 );
+                    if ( end == value.c_str() || *end != '\0' || delay > 60000 ) {
+                        std::cerr << "Invalid --bot-live-delay-ms value: " << value << std::endl;
+                        return EXIT_FAILURE;
+                    }
+                    botOptions.liveMoveDelayMs = static_cast<uint32_t>( delay );
+                }
                 else if ( parseValue( "--bot-name", value ) ) {
                     if ( value.empty() ) {
                         std::cerr << "Invalid empty --bot-name value." << std::endl;

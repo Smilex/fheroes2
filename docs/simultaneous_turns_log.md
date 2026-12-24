@@ -2586,3 +2586,13 @@ no source edits before Step 0 map; no commits on master.
   `build/macos-share-arm64/fheroes2.app` passed all 129 tests and strict codesign verification; updated
   `build/share/fheroes2-macos-arm64-1.1.18.zip` (SHA-256
   `e203c7e8d9c2f180a47d16e32a764e969af8c0f6e49797cbbef433963cfdd305`).
+
+## Bot live moves for one-person network testing
+
+- Added `--bot-live-moves` and `--bot-live-delay-ms` to `--bot-join` so a headless remote bot can submit hero moves
+  one at a time as host-authoritative live moves, while preserving queued management orders as the first live-move
+  prefix. The bot host now processes pending live moves and broadcasts matching live-move start events while waiting
+  for remote orders, allowing manually played UI clients to move live against a bot host.
+- Exposed `--live-moves` and `--live-delay-ms` in `script/network/run_bot_players.py` and documented self-testing
+  recipes for manual host UI vs remote bot and manual client UI vs bot host in `docs/NETWORKING.md`.
+- Verification: default Make build 122 passed, 0 failed.

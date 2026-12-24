@@ -174,6 +174,44 @@ Client reconnects and fault injection are supported by both the CLI processes an
   its reserved slot/token and resubmits the orders the host requested on resume.
 - `--bot-drop-decision` drops the client transport before answering its first forwarded resolution prompt; the host
   resends the pending prompt after the reconnecting client syncs.
+- `--bot-live-moves` makes join clients submit hero movement orders one at a time as host-authoritative live moves
+  (including queued management orders as the live-move prefix), with `--bot-live-delay-ms` controlling the delay
+  between moves. The bot host also processes live moves from manually playing UI clients while waiting for orders.
+  The Python runner exposes these as `--live-moves` and `--live-delay-ms`.
+
+### Self-testing with one manual UI and one bot side
+
+Use a GNS-enabled build (for example the macOS bundle executable) to practice either UI side without another person:
+
+- Play the host UI manually while a remote bot player joins:
+
+  ```shell
+  ./fheroes2 --network-host maps/7_deserts.fh2m --network-port 24567 \
+      --network-name Host --network-auto-start
+
+  ./fheroes2 --bot-join 127.0.0.1 --bot-port 24567 --bot-name Bot \
+      --bot-days 20 --bot-live-moves --bot-live-delay-ms 400
+  ```
+
+  The bot joins the real lobby, marks itself ready, answers forwarded prompts and battles, and submits live hero
+  movements with delays so you can exercise host UI, town dialogs, animations and network updates while it plays.
+
+- Play the remote client UI manually while a bot hosts:
+
+  ```shell
+  ./fheroes2 --bot-host maps/7_deserts.fh2m --bot-port 24567 \
+      --bot-players 2 --bot-days 20
+
+  ./fheroes2 --network-join 127.0.0.1 --network-port 24567 \
+      --network-name Player --network-auto-start
+  ```
+
+  The headless bot host resolves turns, plays its own orders, and processes your client's live moves, prompts and
+  interactive battle exchanges.
+
+Bots are still headless: they drive the protocol, order, prompt and battle paths, not rendered UI clicks. They are
+therefore useful for testing one manual UI side against automated play and for reproducible state-hash checks, while
+rendered modal/UI interactions should also be covered by scripted UI tests or manual smoke checks.
 - `--bot-drop-turn` / `--bot-drop-decision` on `run_bot_players.py` apply the corresponding fault to every client.
 
 The host waits for every client to verify each authoritative state hash before starting the next turn; any mismatch

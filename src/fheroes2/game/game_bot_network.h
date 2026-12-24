@@ -47,6 +47,11 @@ namespace Game
         // prompt. The client then reconnects using its reserved slot/token.
         uint32_t dropOnTurn{ 0 };
         bool dropOnDecision{ false };
+        // Join-mode clients can submit hero movement orders one at a time as
+        // host-authoritative live moves, with a delay between them, matching
+        // interactive player behavior for host UI and animation testing.
+        bool liveMoves{ false };
+        uint32_t liveMoveDelayMs{ 250 };
     };
 
     struct NetworkBotResult
