@@ -258,11 +258,20 @@ re-anchored to the authoritative hero position whenever a world snapshot or live
 local player is still collecting orders. Allied hosts watch an authoritative remote battle through the single active
 battle Arena rather than creating a second spectator Arena.
 
+During a simultaneous human turn, hero movement is streamed as host-authoritative live moves, and each player's
+remaining submitted order batch is applied as soon as it arrives instead of waiting for every player to submit and
+then resolving all batches in one final pass. Management/toggle batches also apply while the host is still collecting
+its own orders; hero actions and interactive resolutions are deferred until the host enters the end-of-turn wait or
+final pass so they cannot block active order collection. The host still waits for every human player to end their turn
+before advancing the day and running AI turns.
+
 The protocol version is 19. The headless loopback tests verify:
 - `state.network.state_hash_resync`: initial matching reports, forced client-world corruption, host-triggered resync
   recovery, and repeated failure leading to a disconnect.
 - `state.network.state_hash_resync_pending_decision`: desync recovery while a resolution dialog is pending.
 - `state.network.state_hash_resync_spectator`: spectator hash reporting and resync recovery.
+- `state.network.eager_order_resolution`: submitted order batches apply on arrival in order, safe-only background
+  resolution defers mixed/hero-action batches, and the final pass skips already-applied batches.
 
 `script/network/install_gns.sh <prefix>` builds and installs the pinned GameNetworkingSockets source with ICE support
 for local or CI network runs.

@@ -172,6 +172,12 @@ namespace Network
         bool isOrderingPhase() const;
 
         bool resolveTurn( std::vector<TurnResolutionResult> & results, bool interactive = false, bool broadcastFinalState = true );
+        // Resolves any submitted player order batches immediately in arrival
+        // order instead of waiting for every player to end their turn. When
+        // safeOnly is true, only non-interactive management/toggle batches are
+        // applied; hero actions and battles remain queued for the final pass.
+        bool resolveReadyOrders( std::vector<TurnResolutionResult> & results, bool interactive = false, bool broadcastProgress = true,
+                                 bool safeOnly = false, bool * resolvedAny = nullptr );
         bool lastResolutionEndedGame() const;
 
         // Applies a host-authoritative cheat immediately and keeps it applied
@@ -202,6 +208,15 @@ namespace Network
         bool broadcastBattleEvent( const Battle::TraceEvent & event, PeerId exceptPeer = INVALID_PEER_ID );
         bool broadcastBattleView( uint8_t attackerColor, uint8_t defenderColor, bool interactive );
         void handleSessionEvent( const SessionEvent & event );
+        enum class OrderBatchResult : uint8_t
+        {
+            Failed,
+            Completed,
+            EndedGame
+        };
+        OrderBatchResult resolvePlayerOrders( PlayerColor color, const TurnOrders & orders, TurnResolutionResult & result, bool interactive );
+        bool isOrderBatchSafeForBackground( const TurnOrders & orders ) const;
+        void markOrderBatchReady( PlayerColor color );
         bool isManualBattleColor( PlayerColor color ) const;
         void handleBattleSetup( uint64_t battleSeed, const Battle::Setup & setup );
         bool consumeRemoteBattleActions( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions );
@@ -220,6 +235,8 @@ namespace Network
         std::map<PlayerColor, TurnOrders> _remoteOrders;
         TurnOrders _localOrders;
         bool _hasLocalOrders{ false };
+        std::deque<PlayerColor> _readyOrderColors;
+        std::set<PlayerColor> _resolvedOrderColors;
         std::vector<uint8_t> _turnStartState;
         std::vector<uint8_t> _lastWorldStatePayload;
         uint64_t _lastWorldStateHash{ 0 };

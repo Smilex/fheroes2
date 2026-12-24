@@ -8015,6 +8015,139 @@ return false;
         return true;
     }
 
+    bool testNetworkEagerOrderResolution( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+        Settings::Get().setBattleAutoResolve( true );
+
+        World & currentWorld = World::Get();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor clientColor = humanColors[1];
+        Kingdom & hostKingdom = currentWorld.GetKingdom( hostColor );
+        Kingdom & clientKingdom = currentWorld.GetKingdom( clientColor );
+        hostKingdom.AddFundsResource( Funds( Resource::WOOD, 10 ) );
+        clientKingdom.AddFundsResource( Funds( Resource::WOOD, 10 ) );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "eager-map", humanColors, "HostEager" );
+        Network::ClientGameSession client( *clientTransport, "eager-map", "ClientEager", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24751 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() == 0 ) {
+            return false;
+        }
+
+        const int32_t hostWoodBefore = hostKingdom.GetFunds().wood;
+        const int32_t hostGoldBefore = hostKingdom.GetFunds().gold;
+        host.beginTurn();
+        host.process();
+
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        PlayerOrder hostTrade;
+        hostTrade.type = OrderType::MarketplaceTrade;
+        hostTrade.objectIndex = Resource::WOOD;
+        hostTrade.secondaryIndex = Resource::GOLD;
+        hostTrade.count = 1;
+        hostTrade.count2 = 7;
+        hostOrders.orders.push_back( hostTrade );
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> results;
+        bool resolvedAny = false;
+        if ( !host.resolveReadyOrders( results, false, true, false, &resolvedAny ) || !resolvedAny || results.size() != 1 || host.allOrdersReady() ) {
+            client.shutdown();
+            host.shutdown();
+            return false;
+        }
+        const bool hostAppliedEarly = hostKingdom.GetFunds().wood == hostWoodBefore - 1 && hostKingdom.GetFunds().gold == hostGoldBefore + 7;
+
+        Heroes * clientHero = findHeroForColor( clientColor );
+        if ( clientHero == nullptr ) {
+            client.shutdown();
+            host.shutdown();
+            return false;
+        }
+        const int32_t clientWoodBefore = clientKingdom.GetFunds().wood;
+        const int32_t clientGoldBefore = clientKingdom.GetFunds().gold;
+
+        TurnOrders clientOrders;
+        clientOrders.color = clientColor;
+        PlayerOrder clientTrade;
+        clientTrade.type = OrderType::MarketplaceTrade;
+        clientTrade.objectIndex = Resource::WOOD;
+        clientTrade.secondaryIndex = Resource::GOLD;
+        clientTrade.count = 1;
+        clientTrade.count2 = 7;
+        PlayerOrder clientDig;
+        clientDig.type = OrderType::DigArtifact;
+        clientDig.heroId = clientHero->GetID();
+        clientDig.tileIndex = clientHero->GetIndex();
+        clientOrders.orders.push_back( clientTrade );
+        clientOrders.orders.push_back( clientDig );
+        if ( !client.submitOrders( clientOrders ) ) {
+            client.shutdown();
+            host.shutdown();
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            client.shutdown();
+            host.shutdown();
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> safeOnlyResults;
+        bool safeOnlyResolved = false;
+        if ( !host.resolveReadyOrders( safeOnlyResults, false, true, true, &safeOnlyResolved ) || safeOnlyResolved || !safeOnlyResults.empty()
+             || clientKingdom.GetFunds().wood != clientWoodBefore || clientKingdom.GetFunds().gold != clientGoldBefore ) {
+            client.shutdown();
+            host.shutdown();
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> clientResults;
+        resolvedAny = false;
+        if ( !host.resolveReadyOrders( clientResults, false, true, false, &resolvedAny ) || !resolvedAny || clientResults.size() != 1
+             || clientKingdom.GetFunds().wood != clientWoodBefore - 1 || clientKingdom.GetFunds().gold != clientGoldBefore + 7 ) {
+            client.shutdown();
+            host.shutdown();
+            return false;
+        }
+
+        std::vector<TurnResolutionResult> finalResults;
+        const bool finalResolved = host.resolveTurn( finalResults, false, true );
+        client.shutdown();
+        host.shutdown();
+        return finalResolved && finalResults.empty() && hostAppliedEarly;
+    }
+
     bool testNetworkAITurnStream( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -12250,6 +12383,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.save_load_lobby", [&mapPath]() { return testNetworkSaveLoadLobby( mapPath ); } },
         { "state.network.lobby_map_after_connect", [&mapPath]() { return testNetworkLobbyMapAfterConnect( mapPath ); } },
         { "state.network.turn_status", [&mapPath]() { return testNetworkTurnStatus( mapPath ); } },
+        { "state.network.eager_order_resolution", [&mapPath]() { return testNetworkEagerOrderResolution( mapPath ); } },
         { "state.network.ally_battle_viewer", [&mapPath]() { return testNetworkAllyBattleViewer( mapPath ); } },
         { "state.network.remote_battle_monster_removed", [&mapPath]() { return testRemoteBattleMonsterRemoved( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },

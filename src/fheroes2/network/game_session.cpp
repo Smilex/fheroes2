@@ -403,6 +403,7 @@ namespace Network
         _disconnectedPlayers.erase( iter );
         _aiReplacedPlayers.insert( color );
         _remoteOrders.erase( color );
+        _readyOrderColors.erase( std::remove( _readyOrderColors.begin(), _readyOrderColors.end(), color ), _readyOrderColors.end() );
         _interactiveBattleManualColors.erase( color );
         _interactiveBattlePeers.erase( color );
         for ( auto moveIter = _pendingLiveMoves.begin(); moveIter != _pendingLiveMoves.end(); ) {
@@ -1209,7 +1210,9 @@ namespace Network
             if ( event.message.type == MessageType::TurnOrders ) {
                 TurnOrders orders;
                 if ( deserializeTurnOrdersPayload( event.message.payload, orders ) && orders.color == colorIter->second ) {
-                    _remoteOrders[colorIter->second] = std::move( orders );
+                    const PlayerColor color = colorIter->second;
+                    _remoteOrders[color] = std::move( orders );
+                    markOrderBatchReady( color );
                 }
             }
             else if ( event.message.type == MessageType::LiveMove ) {
@@ -1475,8 +1478,20 @@ namespace Network
         _localOrders.clear();
         _hasLocalOrders = false;
         _remoteOrders.clear();
+        _readyOrderColors.clear();
+        _resolvedOrderColors.clear();
         _orderingPhase = true;
         _lastWaitingStatus.clear();
+    }
+
+    void HostGameSession::markOrderBatchReady( const PlayerColor color )
+    {
+        if ( color == PlayerColor::NONE || _resolvedOrderColors.find( color ) != _resolvedOrderColors.end() ) {
+            return;
+        }
+        if ( std::find( _readyOrderColors.begin(), _readyOrderColors.end(), color ) == _readyOrderColors.end() ) {
+            _readyOrderColors.push_back( color );
+        }
     }
 
     bool HostGameSession::submitLocalOrders( const TurnOrders & orders )
@@ -1486,7 +1501,31 @@ namespace Network
         }
         _localOrders = orders;
         _hasLocalOrders = true;
+        markOrderBatchReady( _localColor );
         updateOrderWaitingStatus();
+        return true;
+    }
+
+    bool HostGameSession::isOrderBatchSafeForBackground( const TurnOrders & orders ) const
+    {
+        for ( const PlayerOrder & order : orders.orders ) {
+            switch ( order.type ) {
+            case OrderType::BuildCastle:
+            case OrderType::RecruitCastleMonster:
+            case OrderType::RecruitCastleHero:
+            case OrderType::BuyCastleBoat:
+            case OrderType::BuySpellBook:
+            case OrderType::MarketplaceTrade:
+            case OrderType::DismissHero:
+            case OrderType::SetHeroArmy:
+            case OrderType::SetHeroArtifacts:
+            case OrderType::SetCastleArmy:
+            case OrderType::ToggleSleep:
+                break;
+            default:
+                return false;
+            }
+        }
         return true;
     }
 
@@ -1791,47 +1830,22 @@ namespace Network
         return broadcasted;
     }
 
-    bool HostGameSession::resolveTurn( std::vector<TurnResolutionResult> & results, const bool interactive, const bool broadcastFinalState )
+    HostGameSession::OrderBatchResult HostGameSession::resolvePlayerOrders( const PlayerColor color, const TurnOrders & orders, TurnResolutionResult & result,
+                                                                          const bool interactive )
     {
-        _gameStarted = true;
-        _session.setReconnectEnabled( true );
-        if ( _hostEndGameRequested || !allOrdersReady() ) {
-            return false;
+        if ( orders.color != color ) {
+            return OrderBatchResult::Failed;
         }
 
-        if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState, true ) ) {
-            return false;
-        }
-        applyAIReplacedPlayerControls();
+        broadcastTurnStatus( TurnStatusState::Resolving, { color } );
 
-        // Re-apply host cheats that were activated after beginTurn() took the
-        // pre-turn snapshot, so resolution and the broadcast snapshot preserve them.
-        for ( const Game::NetworkCheat cheat : _activeCheats ) {
-            if ( !Game::applyNetworkCheat( cheat, _humanColors ) ) {
-                return false;
-            }
-        }
-
-        results.clear();
-        results.reserve( _humanColors.size() );
-        _lastResolutionEndedGame = false;
-        _orderingPhase = false;
-
-        // Authoritative host resolution must not open local battle or decision
-        // interfaces for remote players. Preserve the caller's UI settings and
-        // configure per-player battle interaction: local manual battles open
-        // the host UI, remote manual battles solicit decision batches from the
-        // owning client, and auto-resolve/headless flows stay deterministic.
         const bool previousHeadless = Game::isHeadlessMode();
         const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
-
-        // Capture the local manual-battle setting once: the loop below updates
-        // Settings::BattleAutoResolve per player for Battle::Loader.
-        const bool localManualBattle = !previousAutoResolve;
         const PlayerColor previousColor = Settings::Get().CurrentColor();
         const bool previousBattleInterfaceOverride = Game::isBattleInterfaceOverride();
         const bool previousLocalManualBattle = _localManualBattle;
         const bool previousAllowHostBattleInterfaceOverride = _allowHostBattleInterfaceOverride;
+        const bool localManualBattle = !previousAutoResolve;
         _localManualBattle = localManualBattle;
         _allowHostBattleInterfaceOverride = !previousHeadless;
         struct ResolutionModeGuard
@@ -1858,13 +1872,220 @@ namespace Network
         const ResolutionModeGuard resolutionModeGuard{ *this, previousHeadless, previousAutoResolve, previousColor, previousBattleInterfaceOverride,
                                                        previousLocalManualBattle, previousAllowHostBattleInterfaceOverride };
 
+        const bool manualBattle = isManualBattleColor( color );
+        const bool localPlayer = ( color == _localColor );
+        Settings::Get().SetCurrentColor( color );
+        Game::setHeadlessMode( localPlayer ? previousHeadless : true );
+        Settings::Get().setBattleAutoResolve( manualBattle ? false : true );
+
+        _activeResolutionColor = color;
+        struct ActiveResolutionColorGuard
+        {
+            HostGameSession & session;
+
+            ~ActiveResolutionColorGuard()
+            {
+                session._activeResolutionColor = PlayerColor::NONE;
+            }
+        };
+        const ActiveResolutionColorGuard activeResolutionGuard{ *this };
+
+        Battle::CommandProvider remoteBattleProvider = [this]( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions ) {
+            return consumeRemoteBattleActions( arena, unit, actions );
+        };
+        const BattleCommandProviderScope remoteBattleProviderScope( &remoteBattleProvider );
+
+        ResolutionPromptRequester remotePromptRequester;
+        std::unique_ptr<ResolutionPromptRequesterScope> remotePromptScope;
+        if ( color != _localColor ) {
+            remotePromptRequester = [this, color]( const ResolutionPrompt & prompt ) -> std::optional<std::vector<DecisionOrder>> {
+                return requestRemoteResolutionPrompt( color, prompt );
+            };
+            remotePromptScope = std::make_unique<ResolutionPromptRequesterScope>( &remotePromptRequester );
+        }
+
+        const BattleTraceObserverScope observerScope( &_battleObserver );
+        const HeroMoveObserverScope heroMoveObserverScope( &_heroMoveObserver );
+        const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, interactive );
+        const bool endedGame = ( mode != fheroes2::GameMode::CANCEL && mode != fheroes2::GameMode::QUIT_GAME );
+        if ( mode != fheroes2::GameMode::CANCEL && !endedGame ) {
+            return OrderBatchResult::Failed;
+        }
+
+        const std::vector<uint8_t> payload = serializeResolutionResultPayload( result );
+        if ( payload.empty() || !_session.broadcast( MessageType::ResolutionResult, payload, Channel::Orders, SendMode::ReliableOrdered ) ) {
+            return OrderBatchResult::Failed;
+        }
+
+        return endedGame ? OrderBatchResult::EndedGame : OrderBatchResult::Completed;
+    }
+
+    bool HostGameSession::resolveReadyOrders( std::vector<TurnResolutionResult> & results, const bool interactive, const bool broadcastProgress, const bool safeOnly,
+                                              bool * resolvedAny )
+    {
+        if ( resolvedAny != nullptr ) {
+            *resolvedAny = false;
+        }
+
+        if ( !_orderingPhase || _readyOrderColors.empty() ) {
+            return true;
+        }
+        if ( !_pendingLiveMoves.empty() ) {
+            return true;
+        }
+
+        TurnOrders * const localPreviewOrders = activeOrderCollection();
+        const bool hasLocalPreviewOrders = localPreviewOrders != nullptr && localPreviewOrders->color == _localColor;
+        if ( hasLocalPreviewOrders ) {
+            setActiveOrderCollection( nullptr );
+        }
+
+        bool previewNeedsReapply = false;
+        struct LocalPreviewRestorer
+        {
+            TurnOrders * orders;
+            bool & needsReapply;
+
+            ~LocalPreviewRestorer()
+            {
+                if ( orders != nullptr ) {
+                    setActiveOrderCollection( orders );
+                    if ( needsReapply ) {
+                        Game::ReapplyCollectedOrderPreview( *orders );
+                    }
+                }
+            }
+        };
+        const LocalPreviewRestorer previewRestorer{ hasLocalPreviewOrders ? localPreviewOrders : nullptr, previewNeedsReapply };
+
+        bool anyResolved = false;
+        while ( !_readyOrderColors.empty() ) {
+            const PlayerColor color = _readyOrderColors.front();
+            if ( _resolvedOrderColors.find( color ) != _resolvedOrderColors.end() ) {
+                _readyOrderColors.pop_front();
+                continue;
+            }
+
+            const TurnOrders * orders = nullptr;
+            if ( color == _localColor ) {
+                if ( !_hasLocalOrders ) {
+                    break;
+                }
+                orders = &_localOrders;
+            }
+            else {
+                const auto iter = _remoteOrders.find( color );
+                if ( iter == _remoteOrders.end() ) {
+                    break;
+                }
+                orders = &iter->second;
+            }
+
+            if ( orders->color != color ) {
+                return false;
+            }
+            if ( safeOnly && !isOrderBatchSafeForBackground( *orders ) ) {
+                break;
+            }
+
+            if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState, true ) ) {
+                return false;
+            }
+            if ( hasLocalPreviewOrders ) {
+                previewNeedsReapply = true;
+            }
+            applyAIReplacedPlayerControls();
+
+            for ( const Game::NetworkCheat cheat : _activeCheats ) {
+                if ( !Game::applyNetworkCheat( cheat, _humanColors ) ) {
+                    return false;
+                }
+            }
+
+            TurnResolutionResult result;
+            const OrderBatchResult batchResult = resolvePlayerOrders( color, *orders, result, interactive );
+            if ( batchResult == OrderBatchResult::Failed ) {
+                return false;
+            }
+
+            _resolvedOrderColors.insert( color );
+            _readyOrderColors.pop_front();
+            results.push_back( std::move( result ) );
+            anyResolved = true;
+            if ( resolvedAny != nullptr ) {
+                *resolvedAny = true;
+            }
+
+            if ( batchResult == OrderBatchResult::EndedGame ) {
+                _lastResolutionEndedGame = true;
+                _orderingPhase = false;
+                if ( broadcastProgress && !broadcastWorldState() ) {
+                    return false;
+                }
+                return false;
+            }
+
+            const std::vector<uint8_t> state = Game::SerializeWorldState();
+            if ( state.empty() ) {
+                return false;
+            }
+            _turnStartState = state;
+
+            if ( broadcastProgress ) {
+                const uint64_t stateHash = Game::HashAuthoritativeWorldState();
+                if ( stateHash != _lastWorldStateHash && !broadcastWorldStatePayload( state, stateHash ) ) {
+                    return false;
+                }
+            }
+        }
+
+        if ( anyResolved && _orderingPhase ) {
+            if ( missingOrderColors().empty() ) {
+                broadcastTurnStatus( TurnStatusState::None, {} );
+            }
+            else {
+                _lastWaitingStatus.clear();
+                updateOrderWaitingStatus();
+            }
+        }
+
+        return true;
+    }
+
+    bool HostGameSession::resolveTurn( std::vector<TurnResolutionResult> & results, const bool interactive, const bool broadcastFinalState )
+    {
+        _gameStarted = true;
+        _session.setReconnectEnabled( true );
+        if ( _hostEndGameRequested || !allOrdersReady() ) {
+            return false;
+        }
+
+        if ( !_turnStartState.empty() && !Game::DeserializeWorldState( _turnStartState, true ) ) {
+            return false;
+        }
+        applyAIReplacedPlayerControls();
+
+        // Re-apply host cheats that were activated after beginTurn() took the
+        // pre-turn snapshot, so resolution and the broadcast snapshot preserve them.
+        for ( const Game::NetworkCheat cheat : _activeCheats ) {
+            if ( !Game::applyNetworkCheat( cheat, _humanColors ) ) {
+                return false;
+            }
+        }
+
+        results.clear();
+        results.reserve( _humanColors.size() );
+        _lastResolutionEndedGame = false;
+        _orderingPhase = false;
+
         for ( const PlayerColor color : _humanColors ) {
-            if ( isPlayerReplacedByAI( color ) ) {
+            if ( isPlayerReplacedByAI( color ) || _resolvedOrderColors.find( color ) != _resolvedOrderColors.end() ) {
                 continue;
             }
             if ( _hostEndGameRequested ) {
                 return false;
             }
+
             const TurnOrders * orders = nullptr;
             if ( color == _localColor ) {
                 orders = &_localOrders;
@@ -1881,57 +2102,16 @@ namespace Network
                 return false;
             }
 
-            broadcastTurnStatus( TurnStatusState::Resolving, { color } );
-
-            const bool manualBattle = isManualBattleColor( color );
-            const bool localPlayer = ( color == _localColor );
-            Settings::Get().SetCurrentColor( color );
-            Game::setHeadlessMode( localPlayer ? previousHeadless : true );
-            Settings::Get().setBattleAutoResolve( manualBattle ? false : true );
-
-            _activeResolutionColor = color;
-            struct ActiveResolutionColorGuard
-            {
-                HostGameSession & session;
-
-                ~ActiveResolutionColorGuard()
-                {
-                    session._activeResolutionColor = PlayerColor::NONE;
-                }
-            };
-            const ActiveResolutionColorGuard activeResolutionGuard{ *this };
-
-            Battle::CommandProvider remoteBattleProvider = [this]( const Battle::Arena & arena, const Battle::Unit & unit, Battle::Actions & actions ) {
-                return consumeRemoteBattleActions( arena, unit, actions );
-            };
-            const BattleCommandProviderScope remoteBattleProviderScope( &remoteBattleProvider );
-
-            ResolutionPromptRequester remotePromptRequester;
-            std::unique_ptr<ResolutionPromptRequesterScope> remotePromptScope;
-            if ( color != _localColor ) {
-                remotePromptRequester = [this, color]( const ResolutionPrompt & prompt ) -> std::optional<std::vector<DecisionOrder>> {
-                    return requestRemoteResolutionPrompt( color, prompt );
-                };
-                remotePromptScope = std::make_unique<ResolutionPromptRequesterScope>( &remotePromptRequester );
-            }
-
             TurnResolutionResult result;
-            const BattleTraceObserverScope observerScope( &_battleObserver );
-            const HeroMoveObserverScope heroMoveObserverScope( &_heroMoveObserver );
-            const fheroes2::GameMode mode = Game::ResolveTurnOrders( *orders, result, interactive );
-            const bool endedGame = ( mode != fheroes2::GameMode::CANCEL && mode != fheroes2::GameMode::QUIT_GAME );
-            if ( mode != fheroes2::GameMode::CANCEL && !endedGame ) {
+            const OrderBatchResult batchResult = resolvePlayerOrders( color, *orders, result, interactive );
+            if ( batchResult == OrderBatchResult::Failed ) {
                 return false;
             }
 
-            const std::vector<uint8_t> payload = serializeResolutionResultPayload( result );
-            if ( payload.empty() || !_session.broadcast( MessageType::ResolutionResult, payload, Channel::Orders, SendMode::ReliableOrdered ) ) {
-                return false;
-            }
-
+            _resolvedOrderColors.insert( color );
             results.push_back( std::move( result ) );
 
-            if ( endedGame ) {
+            if ( batchResult == OrderBatchResult::EndedGame ) {
                 _lastResolutionEndedGame = true;
                 if ( broadcastFinalState && !broadcastWorldState() ) {
                     return false;
@@ -1944,7 +2124,10 @@ namespace Network
             return false;
         }
 
-        return broadcastFinalState ? broadcastWorldState() : true;
+        if ( broadcastFinalState && !broadcastWorldState() ) {
+            return false;
+        }
+        return true;
     }
 
     bool HostGameSession::lastResolutionEndedGame() const

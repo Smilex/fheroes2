@@ -1646,6 +1646,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                 const Network::HostGameSession::LiveMoveAnimator networkAnimator = [this, networkHostSession]( const PlayerColor color, const PlayerOrder & order ) {
                     animateNetworkLiveMove( color, order, networkHostSession->localColor() );
                 };
+                std::vector<TurnResolutionResult> networkResults;
                 std::string lastHostWaitOrdersText;
                 std::string hostAutoSaveNotice;
                 std::chrono::steady_clock::time_point hostAutoSaveNoticeUntil{};
@@ -1661,7 +1662,13 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                             hostAutoSaveNoticeUntil = std::chrono::steady_clock::now() + std::chrono::seconds( 5 );
                         }
                     }
-                    if ( networkHostSession->processPendingLiveMove( networkAnimator ) ) {
+                    bool resolvedReadyOrders = false;
+                    const bool liveMoveProcessed = networkHostSession->processPendingLiveMove( networkAnimator );
+                    if ( !networkHostSession->resolveReadyOrders( networkResults, false, true, false, &resolvedReadyOrders ) ) {
+                        res = fheroes2::GameMode::MAIN_MENU;
+                        break;
+                    }
+                    if ( liveMoveProcessed || resolvedReadyOrders ) {
                         Settings::Get().SetCurrentColor( networkHostSession->localColor() );
                         Interface::GameArea::updateMapFogDirections();
                         reset();
@@ -1699,17 +1706,34 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     }
                 }
 
-                // Drain live moves that arrived together with the final orders.
-                while ( networkHostSession->processPendingLiveMove( networkAnimator ) ) {
-                    Settings::Get().SetCurrentColor( networkHostSession->localColor() );
-                    Interface::GameArea::updateMapFogDirections();
-                    reset();
-                    ResetFocusKeepingCamera( GameFocus::HEROES, false );
-                    _radar.SetHide( false );
-                    _statusPanel.Reset();
-                    _gameArea.SetUpdateCursor();
-                    redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
-                    fheroes2::Display::instance().render();
+                // Drain live moves that arrived together with the final orders,
+                // then resolve every ready player order batch before the final turn pass.
+                if ( res == fheroes2::GameMode::END_TURN ) {
+                    while ( networkHostSession->processPendingLiveMove( networkAnimator ) ) {
+                        Settings::Get().SetCurrentColor( networkHostSession->localColor() );
+                        Interface::GameArea::updateMapFogDirections();
+                        reset();
+                        ResetFocusKeepingCamera( GameFocus::HEROES, false );
+                        _radar.SetHide( false );
+                        _statusPanel.Reset();
+                        _gameArea.SetUpdateCursor();
+                        redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                        fheroes2::Display::instance().render();
+                    }
+
+                    bool resolvedReadyOrders = false;
+                    if ( !networkHostSession->resolveReadyOrders( networkResults, false, true, false, &resolvedReadyOrders ) ) {
+                        res = fheroes2::GameMode::MAIN_MENU;
+                    }
+                    else if ( resolvedReadyOrders ) {
+                        Settings::Get().SetCurrentColor( networkHostSession->localColor() );
+                        Interface::GameArea::updateMapFogDirections();
+                        reset();
+                        ResetFocusKeepingCamera( GameFocus::HEROES, false );
+                        _radar.SetHide( false );
+                        _statusPanel.Reset();
+                        _gameArea.SetUpdateCursor();
+                    }
                 }
 
                 if ( res == fheroes2::GameMode::END_TURN ) {
@@ -1722,7 +1746,6 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
                     break;
                 }
 
-                std::vector<TurnResolutionResult> networkResults;
                 if ( !networkHostSession->resolveTurn( networkResults, false, true ) ) {
                     res = fheroes2::GameMode::MAIN_MENU;
                     conf.SetCurrentColor( PlayerColor::NONE );
@@ -2681,7 +2704,16 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 const Network::HostGameSession::LiveMoveAnimator animator = [this, networkSession]( const PlayerColor color, const PlayerOrder & order ) {
                     animateNetworkLiveMove( color, order, networkSession->localColor() );
                 };
-                if ( networkSession->processPendingLiveMove( animator ) ) {
+                bool resolvedReadyOrders = false;
+                const bool liveMoveProcessed = networkSession->processPendingLiveMove( animator );
+                std::vector<TurnResolutionResult> resolvedResults;
+                if ( !networkSession->resolveReadyOrders( resolvedResults, false, true, true, &resolvedReadyOrders ) ) {
+                    _activeOrders = nullptr;
+                    _ordersAreDeferred = false;
+                    setActiveOrderCollection( nullptr );
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
+                if ( liveMoveProcessed || resolvedReadyOrders ) {
                     refreshHeroMoveOrders( orders );
                     syncPlannedHeroPaths( orders );
                     Settings::Get().SetCurrentColor( networkSession->localColor() );

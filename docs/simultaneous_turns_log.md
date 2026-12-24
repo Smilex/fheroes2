@@ -2611,3 +2611,19 @@ no source edits before Step 0 map; no commits on master.
 - Verification: default Make build 122 passed, 0 failed; rebuilt GNS app bundle 129 passed, 0 failed with strict
   codesign valid; `run_bot_players.py` two-process check matched state hash; ZIP SHA-256
   `e986e2977427771812c99c3394e637f1c9bb08809e0db2af3e391351ce2f366e`.
+
+## Incremental turn-order batch resolution
+
+- `HostGameSession` now tracks completed `TurnOrders` batches in arrival order and applies each one immediately
+  through `resolveReadyOrders()` instead of waiting for all human players to submit and resolving every batch only in
+  the final `resolveTurn()` pass. Each applied batch broadcasts its `ResolutionResult` and updated authoritative world
+  state, while preserving an active host order-collection preview during background application.
+- Host waiting loops resolve ready batches as they arrive, and the host's active order-collection loop eagerly applies
+  safe management/toggle-only batches while deferring hero actions and interactive resolutions until the end-of-turn
+  wait or final pass. `resolveTurn()` skips already-applied colors.
+- Added `state.network.eager_order_resolution` covering early host application before the remote player submits, safe
+  background deferral for mixed management/hero-action batches, and final-pass completion without duplicate orders.
+- Documentation describes the eager order-batch flow and its remaining day-end barrier.
+- Verification: default Make build 123 passed, 0 failed; rebuilt GNS app bundle 130 passed, 0 failed with strict
+  codesign valid; two-process live-move bot check matched state hash; ZIP SHA-256
+  `42ed05e165310be927ed4d0e48dd33dbd433112aafd700ac7b18b08f02279c81`.
