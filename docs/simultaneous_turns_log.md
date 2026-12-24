@@ -2598,3 +2598,16 @@ no source edits before Step 0 map; no commits on master.
 - Verification: default Make build 122 passed, 0 failed; `run_bot_players.py --live-moves --live-delay-ms 30`
   completed two GNS bot processes with matching state hash; rebuilt GNS app bundle passed all 129 tests with strict
   codesign valid, updated ZIP SHA-256 `082b226f50bbd07f9c201843dfbe6575efd7820aa3ecdd0acb84010444e5f653`.
+
+## Network host CLI map lookup and map validation
+
+- Fixed `--network-host` treating an existing map file as a save file when the map was not returned by the
+  host-selection map scan (for example `maps/7_deserts.fh2m`, whose map metadata allows only one human player but which
+  was filtered out by `getAllMapFileInfos( 2 )`). CLI map lookup now accepts direct map paths and scans maps without
+  filtering by requested human count, then validates the required human slots with a clear error. Save lookup only
+  treats known save extensions (`.sav`, `.savc`, `.savh`, `.savm`) as saves.
+- Added `state.network.cli_options` regression coverage for CLI map lookup and updated network examples to
+  `4_dimensions.fh2m`, which supports multiple human players.
+- Verification: default Make build 122 passed, 0 failed; rebuilt GNS app bundle 129 passed, 0 failed with strict
+  codesign valid; `run_bot_players.py` two-process check matched state hash; ZIP SHA-256
+  `e986e2977427771812c99c3394e637f1c9bb08809e0db2af3e391351ce2f366e`.

@@ -32,6 +32,11 @@ class Heroes;
 struct PlayerOrder;
 struct TurnOrders;
 
+namespace Maps
+{
+    struct FileInfo;
+}
+
 namespace Network
 {
     class ClientGameSession;
@@ -44,6 +49,11 @@ namespace Game
     {
         ExploreAllFog
     };
+
+    // Resolves a host CLI map query (path, file name, base name or map name)
+    // without filtering by the requested human player count. The caller
+    // validates the map's human slot constraints afterwards.
+    bool resolveNetworkMapForCli( const std::string & query, Maps::FileInfo & foundInfo );
 
     bool parseNetworkCheat( const std::string & name, NetworkCheat & cheat );
     bool applyNetworkCheat( NetworkCheat cheat, const std::vector<PlayerColor> & humanColors );

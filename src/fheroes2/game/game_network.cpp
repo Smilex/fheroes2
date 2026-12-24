@@ -59,6 +59,7 @@
 #include "translations.h"
 #include "ui_button.h"
 #include "ui_dialog.h"
+#include "ui_language.h"
 #include "ui_text.h"
 #include "ui_tool.h"
 #include "ui_window.h"
@@ -179,21 +180,63 @@ namespace
         return !host.empty();
     }
 
+    std::string fileExtensionLower( const std::string & path )
+    {
+        const std::string fileName = System::GetFileName( path );
+        const size_t dotPos = fileName.rfind( '.' );
+        if ( dotPos == std::string::npos ) {
+            return {};
+        }
+        return StringLower( fileName.substr( dotPos + 1 ) );
+    }
+
+    bool readMapFileForCli( const std::string & path, Maps::FileInfo & info )
+    {
+        const std::string extension = fileExtensionLower( path );
+        if ( extension == "fh2m" ) {
+            return info.readResurrectionMap( path, false, fheroes2::getCurrentLanguage() );
+        }
+        if ( extension == "mp2" || extension == "mx2" ) {
+            return info.readMP2Map( path, false );
+        }
+        return false;
+    }
+
+    bool matchesMapQuery( const std::string & query, const Maps::FileInfo & info )
+    {
+        const std::string fileName = System::GetFileName( info.filename );
+        std::string fileBase = fileName;
+        const size_t dotPos = fileBase.rfind( '.' );
+        if ( dotPos != std::string::npos ) {
+            fileBase.resize( dotPos );
+        }
+
+        return StringLower( info.filename ) == query || StringLower( fileName ) == query || StringLower( fileBase ) == query
+               || StringLower( info.name ) == query;
+    }
+
     bool findMapForCli( const std::string & query, Maps::FileInfo & foundInfo )
     {
-        const std::string requested = StringLower( query );
-        const MapsFileInfoList maps = Maps::getAllMapFileInfos( 2 );
-        for ( const Maps::FileInfo & info : maps ) {
-            const std::string fileName = System::GetFileName( info.filename );
-            std::string fileBase = fileName;
-            const size_t dotPos = fileBase.rfind( '.' );
-            if ( dotPos != std::string::npos ) {
-                fileBase.resize( dotPos );
-            }
+        if ( System::IsFile( query ) && readMapFileForCli( query, foundInfo ) ) {
+            return true;
+        }
 
-            if ( StringLower( info.filename ) == requested || StringLower( fileName ) == requested || StringLower( fileBase ) == requested
-                 || StringLower( info.name ) == requested ) {
-                foundInfo = info;
+        const std::string requested = StringLower( query );
+        const bool isPOLSupported = Settings::Get().isPriceOfLoyaltySupported();
+
+        ListFiles mapFiles = Settings::FindFiles( "maps", ".mp2", false );
+        if ( isPOLSupported ) {
+            mapFiles.Append( Settings::FindFiles( "maps", ".mx2", false ) );
+            mapFiles.Append( Settings::FindFiles( "maps", ".fh2m", false ) );
+        }
+
+        for ( const std::string & mapFile : mapFiles ) {
+            Maps::FileInfo info;
+            if ( !readMapFileForCli( mapFile, info ) ) {
+                continue;
+            }
+            if ( matchesMapQuery( requested, info ) ) {
+                foundInfo = std::move( info );
                 return true;
             }
         }
@@ -210,20 +253,30 @@ namespace
             return false;
         };
 
-        if ( checkFile( query ) || checkFile( System::concatPath( Game::GetSaveDir(), query ) ) ) {
-            return true;
-        }
+        const std::string extension = fileExtensionLower( query );
+        const auto isSaveExtension = []( const std::string & ext ) {
+            return ext == "sav" || ext == "savc" || ext == "savh" || ext == "savm";
+        };
 
-        if ( query.find( '.' ) == std::string::npos ) {
-            for ( const char * extension : { ".savm", ".savh", ".sav" } ) {
-                const std::string withExtension = query + extension;
+        if ( extension.empty() ) {
+            if ( checkFile( query ) || checkFile( System::concatPath( Game::GetSaveDir(), query ) ) ) {
+                return true;
+            }
+
+            for ( const char * saveExtension : { ".savm", ".savh", ".sav" } ) {
+                const std::string withExtension = query + saveExtension;
                 if ( checkFile( withExtension ) || checkFile( System::concatPath( Game::GetSaveDir(), withExtension ) ) ) {
                     return true;
                 }
             }
+            return false;
         }
 
-        return false;
+        if ( !isSaveExtension( extension ) ) {
+            return false;
+        }
+
+        return checkFile( query ) || checkFile( System::concatPath( Game::GetSaveDir(), query ) );
     }
 
     bool ensureNetworkHumanSlotCount( const int minimum )
@@ -971,6 +1024,11 @@ namespace
     }
 }
 
+bool Game::resolveNetworkMapForCli( const std::string & query, Maps::FileInfo & foundInfo )
+{
+    return findMapForCli( query, foundInfo );
+}
+
 fheroes2::GameMode Game::NetworkMenu()
 {
     clearNetworkSession();
@@ -1013,6 +1071,10 @@ fheroes2::GameMode Game::NetworkMenu()
                 const int forcedHumans = Color::Count( mapInfo.HumanOnlyColors() & mapInfo.kingdomColors );
                 const int availableHumans = Color::Count( mapInfo.colorsAvailableForHumans & mapInfo.kingdomColors );
                 const int minHumans = std::max( 2, forcedHumans );
+                if ( minHumans > availableHumans ) {
+                    fheroes2::showStandardTextMessage( _( "Network Game" ), _( "This map does not support enough human players." ), Dialog::OK );
+                    return fheroes2::GameMode::MAIN_MENU;
+                }
                 if ( launch.humanPlayerCount < minHumans || launch.humanPlayerCount > availableHumans ) {
                     fheroes2::showStandardTextMessage( _( "Network Game" ),
                                                        std::string( _( "This map supports between " ) ) + std::to_string( minHumans ) + " and "

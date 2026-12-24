@@ -71,7 +71,7 @@ Command-line examples:
 
 ```shell
 # Host using the default room code 24567
-./fheroes2 --network-host 7_deserts.fh2m --network-relay relay.example.com \
+./fheroes2 --network-host 4_dimensions.fh2m --network-relay relay.example.com \
     --network-name Host --network-auto-start
 
 # Client joining the same room
@@ -82,7 +82,7 @@ Command-line examples:
 If the server requires TURN authentication, add the credentials on both host and client:
 
 ```shell
-./fheroes2 --network-host 7_deserts.fh2m --network-relay relay.example.com \
+./fheroes2 --network-host 4_dimensions.fh2m --network-relay relay.example.com \
     --network-turn-user fheroes --network-turn-password change-me --network-auto-start
 ```
 
@@ -186,7 +186,7 @@ Use a GNS-enabled build (for example the macOS bundle executable) to practice ei
 - Play the host UI manually while a remote bot player joins:
 
   ```shell
-  ./fheroes2 --network-host maps/7_deserts.fh2m --network-port 24567 \
+  ./fheroes2 --network-host maps/4_dimensions.fh2m --network-port 24567 \
       --network-name Host --network-auto-start
 
   ./fheroes2 --bot-join 127.0.0.1 --bot-port 24567 --bot-name Bot \
@@ -208,6 +208,9 @@ Use a GNS-enabled build (for example the macOS bundle executable) to practice ei
 
   The headless bot host resolves turns, plays its own orders, and processes your client's live moves, prompts and
   interactive battle exchanges.
+
+Note: `maps/7_deserts.fh2m` is used by headless bot tests where player slots are promoted directly; its map
+metadata only allows one human player, so use a map such as `maps/4_dimensions.fh2m` for UI network games.
 
 Bots are still headless: they drive the protocol, order, prompt and battle paths, not rendered UI clicks. They are
 therefore useful for testing one manual UI side against automated play and for reproducible state-hash checks, while
@@ -321,7 +324,7 @@ NAT-PMP:
 
 ```shell
 # Host: automatically maps UDP port 24567 when UPnP/NAT-PMP is available
-./fheroes2 --network-host 7_deserts.fh2m --network-port 24567
+./fheroes2 --network-host 4_dimensions.fh2m --network-port 24567
 
 # Client
 ./fheroes2 --network-join 203.0.113.10:24567

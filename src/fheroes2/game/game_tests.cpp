@@ -5639,7 +5639,14 @@ return false;
 
     bool testNetworkCommandLineOptions( const std::string & mapPath )
     {
-        (void)mapPath;
+        Maps::FileInfo resolvedMap;
+        if ( !Game::resolveNetworkMapForCli( mapPath, resolvedMap ) || resolvedMap.width == 0 || resolvedMap.name.empty() ) {
+            return false;
+        }
+        Maps::FileInfo missingMap;
+        if ( Game::resolveNetworkMapForCli( "definitely-missing-network-map.fh2m", missingMap ) ) {
+            return false;
+        }
 
         Game::NetworkLaunchOptions hostOptions;
         if ( !parseNetworkCli( { "--network-host", "4_dimensions.fh2m", "--network-port", "25000", "--network-name", "HostA", "--network-players", "3",
