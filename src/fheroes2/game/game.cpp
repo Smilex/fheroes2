@@ -73,6 +73,8 @@ namespace
     bool networkPreviewMode = false;
     bool networkPreviewBattle = false;
     bool networkLiveMoveInputLocked = false;
+    bool networkLiveMovePreviewInterruptible = false;
+    bool networkLiveMovePreviewInterrupted = false;
 }
 
 bool Game::isHeadlessMode()
@@ -124,6 +126,30 @@ void Game::setNetworkLiveMoveInputLocked( const bool enable )
 bool Game::shouldStopHeroMovementOnInput()
 {
     return !networkPreviewMode && !networkLiveMoveInputLocked;
+}
+
+bool Game::isNetworkLiveMovePreviewInterruptible()
+{
+    return networkLiveMovePreviewInterruptible;
+}
+
+void Game::setNetworkLiveMovePreviewInterruptible( const bool enable )
+{
+    networkLiveMovePreviewInterruptible = enable;
+}
+
+void Game::markNetworkLiveMovePreviewInterrupted()
+{
+    if ( networkLiveMovePreviewInterruptible ) {
+        networkLiveMovePreviewInterrupted = true;
+    }
+}
+
+bool Game::consumeNetworkLiveMovePreviewInterrupted()
+{
+    const bool interrupted = networkLiveMovePreviewInterrupted;
+    networkLiveMovePreviewInterrupted = false;
+    return interrupted;
 }
 
 bool Game::isCampaign()

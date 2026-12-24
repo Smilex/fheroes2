@@ -2099,7 +2099,7 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
     return res;
 }
 
-bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, const PlayerOrder & order, const PlayerColor viewerColor )
+bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, const PlayerOrder & order, const PlayerColor viewerColor, const bool interruptible )
 {
     if ( color == PlayerColor::NONE || order.type != OrderType::MoveHero ) {
         return false;
@@ -2184,7 +2184,13 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
 
     // Use the normal interactive resolution path so movement uses the
     // adventure map animation loop; headless mode only suppresses dialogs.
+    if ( interruptible ) {
+        Game::setNetworkLiveMovePreviewInterruptible( true );
+    }
     const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, true, nullptr, followCamera );
+    if ( interruptible ) {
+        Game::setNetworkLiveMovePreviewInterruptible( false );
+    }
 
     if ( !ownMove && _gameArea.getCurrentCenterInPixels() != cameraBefore ) {
         if ( clientSession != nullptr ) {
@@ -2638,15 +2644,20 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 TurnOrders liveMove;
                 const PlayerColor viewerColor = networkSession->localColor();
                 while ( networkSession->takePendingLiveMove( liveMove ) ) {
-                    // Replaying a remote ally's animation synchronously while the
-                    // local player is collecting orders blocks local input for the
-                    // whole movement. Apply the authoritative snapshot immediately
-                    // in that phase; waiting/sleeping clients still animate below.
-                    if ( liveMove.color == viewerColor && animateNetworkLiveMove( liveMove.color, liveMove.orders.front(), viewerColor ) ) {
-                        animateUpdate = true;
+                    if ( liveMove.color == viewerColor ) {
+                        if ( animateNetworkLiveMove( liveMove.color, liveMove.orders.front(), viewerColor ) ) {
+                            animateUpdate = true;
+                        }
                     }
-                    else if ( liveMove.color != viewerColor ) {
-                        animateUpdate = true;
+                    else {
+                        // Play the remote ally's movement while remaining
+                        // interruptible: any local input ends the preview
+                        // immediately and the authoritative snapshot below is
+                        // applied so local order collection never stalls.
+                        if ( animateNetworkLiveMove( liveMove.color, liveMove.orders.front(), viewerColor, true ) ) {
+                            animateUpdate = true;
+                        }
+                        (void)Game::consumeNetworkLiveMovePreviewInterrupted();
                     }
                     networkSession->applyNextDeferredWorldState();
                 }
@@ -2714,15 +2725,10 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                         return;
                     }
 
-                    // Do not block the host's own order collection behind a
-                    // remote ally's movement animation. The authoritative state
-                    // update is applied immediately; host waiting screens still
-                    // use the animated path above.
-                    TurnOrders orders;
-                    orders.color = color;
-                    orders.orders.push_back( order );
-                    TurnResolutionResult result;
-                    Game::ResolveTurnOrders( orders, result, false );
+                    // Remote ally movement stays animated but yields immediately
+                    // to local host input; HostGameSession completes any remaining
+                    // path headlessly before broadcasting the authoritative state.
+                    animateNetworkLiveMove( color, order, networkSession->localColor(), true );
                 };
                 bool resolvedReadyOrders = false;
                 const bool liveMoveProcessed = networkSession->processPendingLiveMove( animator );
@@ -3390,6 +3396,15 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                 }
 
                 continue;
+            }
+
+            if ( Game::isNetworkLiveMovePreviewInterruptible() && !stopHero
+                 && ( le.isAnyKeyPressed() || le.isMouseLeftButtonReleased() || le.isMouseRightButtonPressed() ) ) {
+                Game::markNetworkLiveMovePreviewInterrupted();
+                hero->SetMove( false );
+                hero->SetOffset( {} );
+
+                return fheroes2::GameMode::CANCEL;
             }
 
             if ( Game::shouldStopHeroMovementOnInput() && ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.isMouseRightButtonPressed() ) ) {

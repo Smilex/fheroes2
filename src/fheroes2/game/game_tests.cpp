@@ -8148,6 +8148,118 @@ return false;
         return finalResolved && finalResults.empty() && hostAppliedEarly;
     }
 
+    bool testNetworkAllyLiveSnapshotVisible( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+
+        Player * hostPlayer = Players::Get( hostColor );
+        Player * remotePlayer = Players::Get( remoteColor );
+        if ( hostPlayer == nullptr || remotePlayer == nullptr ) {
+            return false;
+        }
+        hostPlayer->SetFriends( static_cast<PlayerColorsSet>( hostColor ) | remoteColor );
+        remotePlayer->SetFriends( static_cast<PlayerColorsSet>( hostColor ) | remoteColor );
+
+        const int32_t remoteHeroId = remoteHero->GetID();
+        relocateHeroesToOpenRun( *remoteHero, *hostHero, runStart );
+        const int32_t remoteStart = remoteHero->GetIndex();
+        const int32_t remoteDestination = runStart + 2;
+        TurnOrders remoteMove;
+        remoteMove.color = remoteColor;
+        if ( !collectHeroMoveOrder( remoteMove, *remoteHero, remoteDestination ) || remoteMove.orders.size() != 1 ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+        Network::HostGameSession host( *hostTransport, "ally-snapshot-map", humanColors, "HostAlly" );
+        Network::ClientGameSession client( *clientTransport, "ally-snapshot-map", "ClientAlly", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24761 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() == 0 || client.localColor() != remoteColor ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> preState = Game::SerializeWorldState();
+        host.beginTurn();
+        if ( !client.submitLiveMove( remoteMove.orders.front() ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8; ++i ) {
+            host.process();
+        }
+        const Network::HostGameSession::LiveMoveAnimator silentAnimator = []( const PlayerColor color, const PlayerOrder & order ) {
+            TurnOrders orders;
+            orders.color = color;
+            orders.orders.push_back( order );
+            TurnResolutionResult result;
+            Game::ResolveTurnOrders( orders, result, false );
+        };
+        if ( !host.processPendingLiveMove( silentAnimator ) ) {
+            return false;
+        }
+        const bool hostTileOk = currentWorld.getTile( remoteStart ).getHero() == nullptr
+                                && currentWorld.getTile( remoteDestination ).getHero() == currentWorld.GetHeroes( remoteHeroId );
+
+        if ( !Game::DeserializeWorldState( preState, true ) ) {
+            return false;
+        }
+        TurnOrders clientOrders;
+        clientOrders.color = remoteColor;
+        setActiveOrderCollection( &clientOrders );
+        for ( int i = 0; i < 8; ++i ) {
+            client.process();
+        }
+        TurnOrders pendingMove;
+        while ( client.takePendingLiveMove( pendingMove ) ) {
+            client.applyNextDeferredWorldState();
+        }
+        client.applyDeferredWorldStates();
+        Settings::Get().SetCurrentColor( hostColor );
+        Maps::updateFogDirectionsInArea( { 0, 0 }, { currentWorld.w(), currentWorld.h() }, Players::GetPlayerFriends( hostColor ) );
+        Heroes * remoteAfter = currentWorld.GetHeroes( remoteHeroId );
+        const bool clientWorldOk = remoteAfter != nullptr && remoteAfter->GetIndex() == remoteDestination
+                                   && currentWorld.getTile( remoteDestination ).getHero() == remoteAfter
+                                   && currentWorld.getTile( remoteStart ).getHero() == nullptr
+                                   && currentWorld.getTile( remoteDestination ).getFogDirection() != DIRECTION_ALL
+                                   && activeOrderCollection() == &clientOrders;
+        setActiveOrderCollection( nullptr );
+
+        client.shutdown();
+        host.shutdown();
+        return hostTileOk && clientWorldOk;
+    }
+
     bool testNetworkAITurnStream( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -12384,6 +12496,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.lobby_map_after_connect", [&mapPath]() { return testNetworkLobbyMapAfterConnect( mapPath ); } },
         { "state.network.turn_status", [&mapPath]() { return testNetworkTurnStatus( mapPath ); } },
         { "state.network.eager_order_resolution", [&mapPath]() { return testNetworkEagerOrderResolution( mapPath ); } },
+        { "state.network.ally_live_snapshot_visible", [&mapPath]() { return testNetworkAllyLiveSnapshotVisible( mapPath ); } },
         { "state.network.ally_battle_viewer", [&mapPath]() { return testNetworkAllyBattleViewer( mapPath ); } },
         { "state.network.remote_battle_monster_removed", [&mapPath]() { return testRemoteBattleMonsterRemoved( mapPath ); } },
         { "state.network.ai_turn_stream", [&mapPath]() { return testNetworkAITurnStream( mapPath ); } },

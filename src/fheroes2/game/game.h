@@ -95,6 +95,14 @@ namespace Game
     void setNetworkLiveMoveInputLocked( const bool enable );
     bool shouldStopHeroMovementOnInput();
 
+    // When enabled, a remote live-move preview animation yields as soon as the
+    // local player provides input so the authoritative state update can be
+    // applied without a visible stall.
+    bool isNetworkLiveMovePreviewInterruptible();
+    void setNetworkLiveMovePreviewInterruptible( const bool enable );
+    void markNetworkLiveMovePreviewInterrupted();
+    bool consumeNetworkLiveMovePreviewInterrupted();
+
     // Single entry point for applying one player's collected turn orders.
     // In interactive mode it animates movement; in headless mode it executes the
     // same gameplay movement/action calls without display/UI interaction.

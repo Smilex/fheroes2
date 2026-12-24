@@ -262,10 +262,11 @@ During a simultaneous human turn, hero movement is streamed as host-authoritativ
 remaining submitted order batch is applied as soon as it arrives instead of waiting for every player to submit and
 then resolving all batches in one final pass. Management/toggle batches also apply while the host is still collecting
 its own orders; hero actions and interactive resolutions are deferred until the host enters the end-of-turn wait or
-final pass so they cannot block active order collection. When the local player is actively collecting orders, visible
-ally live moves apply immediately without synchronous animation playback so local input remains responsive; the smooth
-movement animation still plays while the local player is sleeping/waiting after ending their turn. The host still waits
-for every human player to end their turn before advancing the day and running AI turns.
+final pass so they cannot block active order collection. While the local player is actively collecting orders, visible ally live-move
+animations are interruptible: normal playback shows the ally's movement, but any local key or mouse input immediately
+ends the preview and applies the authoritative movement state so local input remains responsive. While sleeping/waiting
+after ending the turn, ally movement animation plays normally with the sleep-only camera-follow behavior. The host still
+waits for every human player to end their turn before advancing the day and running AI turns.
 
 The protocol version is 19. The headless loopback tests verify:
 - `state.network.state_hash_resync`: initial matching reports, forced client-world corruption, host-triggered resync

@@ -1796,6 +1796,41 @@ namespace Network
                 };
                 const InputLockRestorer inputLockRestorer{ previousInputLocked };
                 animator( action.color, action.order );
+                if ( Game::consumeNetworkLiveMovePreviewInterrupted() ) {
+                    Heroes * movedHero = world.GetHeroes( action.order.heroId );
+                    if ( movedHero != nullptr && movedHero->isActive() ) {
+                        movedHero->SetMove( false );
+                        movedHero->SetOffset( {} );
+
+                        std::list<Route::Step> remainingPath;
+                        bool foundCurrentStep = false;
+                        for ( const Route::Step & step : action.order.path ) {
+                            if ( !foundCurrentStep ) {
+                                if ( step.GetFrom() != movedHero->GetIndex() ) {
+                                    continue;
+                                }
+                                foundCurrentStep = true;
+                            }
+                            remainingPath.push_back( step );
+                        }
+
+                        if ( !remainingPath.empty() ) {
+                            PlayerOrder remainingOrder = action.order;
+                            remainingOrder.path = std::move( remainingPath );
+                            remainingOrder.tileIndex = remainingOrder.path.back().GetIndex();
+                            remainingOrder.destinationObjectType = world.getTile( remainingOrder.tileIndex ).getMainObjectType();
+                            remainingOrder.destinationObjectOwner = world.ColorCapturedObject( remainingOrder.tileIndex );
+
+                            TurnOrders remainingOrders;
+                            remainingOrders.color = action.color;
+                            remainingOrders.orders.push_back( std::move( remainingOrder ) );
+                            TurnResolutionResult remainingResult;
+                            if ( Game::ResolveTurnOrders( remainingOrders, remainingResult, false ) != fheroes2::GameMode::CANCEL ) {
+                                return false;
+                            }
+                        }
+                    }
+                }
                 _turnStartState = Game::SerializeWorldState();
             }
             else {

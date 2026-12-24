@@ -2639,3 +2639,14 @@ no source edits before Step 0 map; no commits on master.
   failure was `state.network.gns_smoke` because a live `fheroes2 --network-host ... --network-port 24567` process
   already held UDP port 24567. ZIP SHA-256
   `b13cad0b869ecb33cf047960ce4b55f7afeacde71b3de7f2170da2fbca8659c2`.
+
+## Interruptible active-turn ally movement playback
+
+- Restored ally live-move animation during local order collection, but made the preview playback interruptible: local
+  key or mouse input ends the preview immediately and the authoritative movement state is applied, with the click/key
+  still handled by the local turn loop. On the host, any remaining path after an interrupted preview is completed
+  headlessly before broadcasting the authoritative snapshot so no movement or action is lost.
+- Updated networking notes to describe interruptible playback instead of skipped animation, and added
+  `state.network.ally_live_snapshot_visible` covering allied host/client live-move state, tile occupant, fog visibility
+  and active order-collection preservation without animation replay.
+- Verification: default Make build 124 passed, 0 failed.
