@@ -2565,3 +2565,24 @@ no source edits before Step 0 map; no commits on master.
   `build/macos-share-arm64/fheroes2.app` (strict codesign valid) and
   `build/share/fheroes2-macos-arm64-1.1.18.zip` (SHA-256
   `e3bdc794450c35a89b5e625999d8f8a4f73e8f95c5872d894937b32046f0b72a`), which also passed all 125 headless tests.
+
+## Network modal and animation automation
+
+- Added headless modal-pump test hooks and coverage:
+  - `state.network.modal_live_move_deferred` now drives the real modal network pump and verifies unsafe remote
+    moves remain queued while a modal UI is open and resolve after the modal closes.
+  - `state.network.host_local_preview_preserved` now drives the real modal network pump and verifies local preview
+    mutations survive authoritative updates.
+  - `state.network.modal_decision_pump` verifies a client modal UI resolves a forwarded host resolution prompt
+    through the decision hook, completes the host wait loop, and preserves the modal order collection pointer.
+  - `state.network.client_prompt_preview_preserved` verifies prompt world-state application preserves client local
+    preview management orders.
+  - `state.network.modal_battle_deferred` verifies an interactive battle request is buffered during modal UI and can
+    be processed normally after the modal closes.
+- Added `state.network.host_remote_move_input_locked` covering the host remote-live-move input lock and the shared
+  input-stop decision helper, including a simulated host input interruption that would truncate the move if the lock
+  were missing.
+- Verification: default Make build 122 passed, 0 failed; rebuilt GNS app bundle
+  `build/macos-share-arm64/fheroes2.app` passed all 129 tests and strict codesign verification; updated
+  `build/share/fheroes2-macos-arm64-1.1.18.zip` (SHA-256
+  `e203c7e8d9c2f180a47d16e32a764e969af8c0f6e49797cbbef433963cfdd305`).
