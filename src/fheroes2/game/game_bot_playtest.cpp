@@ -49,6 +49,7 @@
 #include "maps_tiles.h"
 #include "monster.h"
 #include "mp2.h"
+#include "payment.h"
 #include "players.h"
 #include "rand.h"
 #include "resource.h"
@@ -93,7 +94,7 @@ namespace
     }
 
     bool selectMoveDestination( const Heroes & hero, const PlayerColorsSet visibilityColors, const uint64_t seed, const uint32_t day, const std::set<int32_t> & reserved,
-                                int32_t & destination )
+                                const std::set<int32_t> * excludedDestinations, int32_t & destination )
     {
         World & currentWorld = World::Get();
         std::vector<BotCandidate> candidates;
@@ -102,7 +103,9 @@ namespace
         const size_t mapSize = currentWorld.getSize();
         for ( size_t tileIndex = 0; tileIndex < mapSize; ++tileIndex ) {
             const int32_t index = static_cast<int32_t>( tileIndex );
-            if ( index == hero.GetIndex() || reserved.find( index ) != reserved.end() || !Maps::isTileVisibleForColors( index, visibilityColors ) ) {
+            if ( index == hero.GetIndex() || reserved.find( index ) != reserved.end()
+                 || ( excludedDestinations != nullptr && excludedDestinations->find( index ) != excludedDestinations->end() )
+                 || !Maps::isTileVisibleForColors( index, visibilityColors ) ) {
                 continue;
             }
 
@@ -203,7 +206,8 @@ namespace Game
 {
     namespace Bot
     {
-        void collectOrders( PlayerColor color, TurnOrders & orders, const uint64_t seed, const uint32_t day )
+        void collectHeroMoveOrders( PlayerColor color, TurnOrders & orders, const uint64_t seed, const uint32_t day,
+                                    const std::set<int32_t> * excludedDestinations )
         {
             Settings::Get().SetCurrentColor( color );
             Kingdom & kingdom = World::Get().GetKingdom( color );
@@ -221,13 +225,66 @@ namespace Game
                 }
 
                 int32_t destination = -1;
-                if ( !selectMoveDestination( *hero, visibilityColors, seed, day, reserved, destination ) ) {
+                if ( !selectMoveDestination( *hero, visibilityColors, seed, day, reserved, excludedDestinations, destination ) ) {
                     continue;
                 }
 
                 if ( collectHeroMoveOrder( orders, *hero, destination ) ) {
                     reserved.insert( destination );
                 }
+            }
+        }
+
+        void collectManagementOrders( PlayerColor color, TurnOrders & orders )
+        {
+            Settings::Get().SetCurrentColor( color );
+            Kingdom & kingdom = World::Get().GetKingdom( color );
+            if ( !kingdom.isPlay() ) {
+                return;
+            }
+
+            orders.color = color;
+            const std::vector<Castle *> castles = kingdom.GetCastles();
+
+            // Hire available heroes first so a kingdom that lost its last hero
+            // does not spend its gold on troops and stay hero-less.
+            std::set<int32_t> reservedHeroIds;
+            uint32_t hiredHeroCount = 0;
+            const int32_t heroCost = PaymentConditions::RecruitHero().gold;
+            const uint32_t maxHeroes = Kingdom::GetMaxHeroes();
+            const uint32_t currentHeroCount = static_cast<uint32_t>( kingdom.GetHeroes().size() );
+            const Recruits & recruits = kingdom.GetRecruits();
+            Heroes * offeredHeroes[2] = { recruits.GetHero1(), recruits.GetHero2() };
+            for ( Castle * castle : castles ) {
+                if ( castle == nullptr || castle->GetColor() != color || reservedHeroIds.size() >= 2 ) {
+                    continue;
+                }
+                if ( !castle->AllowBuyHero() || currentHeroCount + hiredHeroCount >= maxHeroes ) {
+                    continue;
+                }
+                if ( kingdom.GetFunds().gold < heroCost * static_cast<int32_t>( hiredHeroCount + 1 ) ) {
+                    continue;
+                }
+
+                Heroes * selectedHero = nullptr;
+                for ( Heroes * hero : offeredHeroes ) {
+                    if ( hero == nullptr || !hero->isAvailableForHire() || reservedHeroIds.find( hero->GetID() ) != reservedHeroIds.end() ) {
+                        continue;
+                    }
+                    selectedHero = hero;
+                    break;
+                }
+                if ( selectedHero == nullptr ) {
+                    continue;
+                }
+
+                reservedHeroIds.insert( selectedHero->GetID() );
+                ++hiredHeroCount;
+                PlayerOrder order;
+                order.type = OrderType::RecruitCastleHero;
+                order.tileIndex = castle->GetIndex();
+                order.targetIndex = selectedHero->GetID();
+                orders.orders.push_back( std::move( order ) );
             }
 
             static const std::array<uint32_t, 26> buildPriority = { BUILD_CASTLE,
@@ -257,7 +314,7 @@ namespace Game
                                                                     DWELLING_UPGRADE3,
                                                                     BUILD_SHIPYARD };
 
-            for ( Castle * castle : kingdom.GetCastles() ) {
+            for ( Castle * castle : castles ) {
                 if ( castle == nullptr || castle->GetColor() != color ) {
                     continue;
                 }
@@ -301,6 +358,12 @@ namespace Game
                     break;
                 }
             }
+        }
+
+        void collectOrders( PlayerColor color, TurnOrders & orders, const uint64_t seed, const uint32_t day )
+        {
+            collectManagementOrders( color, orders );
+            collectHeroMoveOrders( color, orders, seed, day );
         }
 
         std::vector<DecisionOrder> makeDecision( const ResolutionPrompt & prompt, const uint64_t seed )

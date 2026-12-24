@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,12 @@ namespace Game
         // collection helpers as the adventure map input code. Does not mutate
         // the world or the given orders' unrelated state.
         void collectOrders( PlayerColor color, TurnOrders & orders, uint64_t seed, uint32_t day );
+        // Collects only management orders (buildings, recruits, hero hiring) or
+        // only hero movement orders. Used by adaptive network bot loops that
+        // re-plan a hero's remaining movement after each live action.
+        void collectManagementOrders( PlayerColor color, TurnOrders & orders );
+        void collectHeroMoveOrders( PlayerColor color, TurnOrders & orders, uint64_t seed, uint32_t day,
+                                    const std::set<int32_t> * excludedDestinations = nullptr );
 
         // Produces a deterministic answer for any resolution prompt forwarded to
         // a player, matching the decision format expected by the dialog code.

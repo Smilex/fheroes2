@@ -176,8 +176,11 @@ Client reconnects and fault injection are supported by both the CLI processes an
   resends the pending prompt after the reconnecting client syncs.
 - `--bot-live-moves` makes join clients submit hero movement orders one at a time as host-authoritative live moves
   (including queued management orders as the live-move prefix), with `--bot-live-delay-ms` controlling the delay
-  between moves. The bot host also processes live moves from manually playing UI clients while waiting for orders.
-  The Python runner exposes these as `--live-moves` and `--live-delay-ms`.
+  between moves. In live-move mode the bot re-plans after each acknowledged host state update, so a hero that stops
+  after a map action continues using its remaining movement points instead of ending its turn early. The bot host
+  always uses this adaptive live-move loop for its own heroes and processes live moves from manually playing UI
+  clients while waiting for orders. The bot management phase also hires available heroes (for example after the last
+  hero dies) before spending gold on troops. The Python runner exposes these as `--live-moves` and `--live-delay-ms`.
 
 ### Self-testing with one manual UI and one bot side
 
@@ -227,7 +230,7 @@ against AI players or neutral monsters are auto-resolved. Tested by `state.netwo
 
 ## Traffic compression
 
-Network protocol version 19 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level
+Network protocol version 20 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level
 (`1`) when the compressed result is smaller than the original payload. This primarily reduces the size of full
 world-state snapshots, live AI/world updates, reconnect state, and resolution prompts that embed world state. Small
 messages such as turn orders, live move requests, and battle commands are sent uncompressed. Incompressible payloads
@@ -268,7 +271,7 @@ ends the preview and applies the authoritative movement state so local input rem
 after ending the turn, ally movement animation plays normally with the sleep-only camera-follow behavior. The host still
 waits for every human player to end their turn before advancing the day and running AI turns.
 
-The protocol version is 19. The headless loopback tests verify:
+The protocol version is 20. The headless loopback tests verify:
 - `state.network.state_hash_resync`: initial matching reports, forced client-world corruption, host-triggered resync
   recovery, and repeated failure leading to a disconnect.
 - `state.network.state_hash_resync_pending_decision`: desync recovery while a resolution dialog is pending.

@@ -2652,3 +2652,19 @@ no source edits before Step 0 map; no commits on master.
 - Verification: default Make build 124 passed, 0 failed; rebuilt GNS app bundle 130 passed, 1 failed
   (`state.network.gns_smoke` blocked because a live `--network-host` process holds UDP port 24567). ZIP SHA-256
   `da354c44a73ac62a7f729db0aa14c47c06551888be753c77f674943feab9c6a0`.
+
+## Adaptive network bot movement and hero re-hiring
+
+- Split bot order collection into management and hero-movement passes. Network bot clients using `--bot-live-moves`
+  and bot hosts now re-plan hero moves after each acknowledged authoritative live-move update, so bots continue using
+  remaining movement points after actions instead of stopping after their first move. Already-attempted destinations
+  are excluded during the turn to prevent repeatedly selecting an action tile that does not consume the hero's
+  position.
+- Added protocol message `LiveMoveAck` (protocol version 20) sent by the host after broadcasting the authoritative
+  world state for a remote live move; adaptive bot clients wait for the matching ack before re-planning.
+- Bot management orders now hire available offered heroes with priority before troop recruitment, covering the case
+  where a player's last hero died and the bot previously never rebuilt its hero pool.
+- Added `state.bot.recruit_hero` and extended `state.network.ally_live_snapshot_visible` with live-move ack coverage.
+- Verification: default Make build 125 passed, 0 failed; rebuilt GNS app bundle 132 passed, 0 failed with strict codesign
+  valid; `run_bot_players.py --live-moves --live-delay-ms 5` completed 3 days with matching state hash; ZIP SHA-256
+  `25c0956b1f599c7e9b0c3c58c7470139a695b4f34278ed91fd01a3c4e042ade0`.

@@ -1846,6 +1846,12 @@ namespace Network
         }
 
         const bool broadcasted = broadcastWorldState();
+        if ( action.color != _localColor ) {
+            const PeerId ownerPeer = peerForColor( action.color );
+            if ( ownerPeer != INVALID_PEER_ID ) {
+                _session.send( ownerPeer, MessageType::LiveMoveAck, {}, Channel::Control, SendMode::ReliableOrdered );
+            }
+        }
         if ( broadcasted && _orderingPhase ) {
             if ( missingOrderColors().empty() ) {
                 broadcastTurnStatus( TurnStatusState::None, {} );
@@ -2305,6 +2311,7 @@ namespace Network
         _resyncing = false;
         _lastStateHash = 0;
         _lastStateRevision = 0;
+        _liveMoveAcks = 0;
         _allyBattleStream.reset();
         _interactiveBattleSession.reset();
         _pendingInteractiveBattles.clear();
@@ -2593,6 +2600,11 @@ namespace Network
         orders.color = _localColor;
         orders.orders.push_back( order );
         return submitLiveMove( orders );
+    }
+
+    uint32_t ClientGameSession::liveMoveAcks() const
+    {
+        return _liveMoveAcks;
     }
 
     bool ClientGameSession::takePendingLiveMove( TurnOrders & orders )
@@ -3021,6 +3033,7 @@ namespace Network
             _resyncing = false;
             _lastStateHash = 0;
             _lastStateRevision = 0;
+            _liveMoveAcks = 0;
             _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
             _currentBattleTrace = Battle::Trace{};
@@ -3173,6 +3186,9 @@ namespace Network
                      && orders.orders.front().type == OrderType::MoveHero ) {
                     _pendingLiveMoves.push_back( std::move( orders ) );
                 }
+            }
+            else if ( event.message.type == MessageType::LiveMoveAck ) {
+                ++_liveMoveAcks;
             }
             else if ( event.message.type == MessageType::LobbyState ) {
                 LobbyStateMessage state;

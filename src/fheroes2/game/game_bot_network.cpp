@@ -346,14 +346,6 @@ namespace
             }
             session.beginTurn();
 
-            TurnOrders localOrders;
-            Game::Bot::collectOrders( session.localColor(), localOrders, options.seed, day + 1 );
-            result.ordersSubmitted += static_cast<uint32_t>( localOrders.orders.size() );
-            if ( !session.submitLocalOrders( localOrders ) ) {
-                success = false;
-                break;
-            }
-
             const Network::HostGameSession::LiveMoveAnimator hostLiveMoveAnimator
                 = []( const PlayerColor color, const PlayerOrder & order ) {
                       TurnOrders orders;
@@ -362,6 +354,59 @@ namespace
                       TurnResolutionResult result;
                       Game::ResolveTurnOrders( orders, result, false );
                   };
+
+            TurnOrders localOrders;
+            localOrders.color = session.localColor();
+            {
+                TurnOrders managementOrders;
+                Game::Bot::collectManagementOrders( session.localColor(), managementOrders );
+                bool managementPending = !managementOrders.empty();
+                std::set<int32_t> attemptedDestinations;
+
+                const ResolutionPromptRequesterScope localPromptScope( &promptRequester );
+                for ( uint32_t localMoveCount = 0; localMoveCount < 256; ++localMoveCount ) {
+                    TurnOrders moveOrders;
+                    Game::Bot::collectHeroMoveOrders( session.localColor(), moveOrders, options.seed, day + 1, &attemptedDestinations );
+                    if ( moveOrders.empty() ) {
+                        break;
+                    }
+
+                    attemptedDestinations.insert( moveOrders.orders.front().tileIndex );
+                    TurnOrders liveOrders;
+                    liveOrders.color = session.localColor();
+                    if ( managementPending ) {
+                        liveOrders.orders = managementOrders.orders;
+                        managementPending = false;
+                    }
+                    liveOrders.orders.push_back( moveOrders.orders.front() );
+                    result.ordersSubmitted += static_cast<uint32_t>( liveOrders.orders.size() );
+
+                    if ( !session.submitLocalLiveMove( liveOrders ) ) {
+                        success = false;
+                        break;
+                    }
+
+                    const uint64_t hashBefore = Game::HashAuthoritativeWorldState();
+                    while ( session.processPendingLiveMove( hostLiveMoveAnimator ) ) {
+                    }
+                    if ( Game::HashAuthoritativeWorldState() == hashBefore ) {
+                        break;
+                    }
+                }
+                if ( !success ) {
+                    break;
+                }
+
+                if ( managementPending ) {
+                    localOrders.orders = std::move( managementOrders.orders );
+                    result.ordersSubmitted += static_cast<uint32_t>( localOrders.orders.size() );
+                }
+            }
+
+            if ( !session.submitLocalOrders( localOrders ) ) {
+                success = false;
+                break;
+            }
 
             while ( !session.allOrdersReady() ) {
                 session.process();
@@ -601,82 +646,98 @@ namespace
                 }
 
                 TurnOrders orders;
-                Game::Bot::collectOrders( session.localColor(), orders, options.seed, nextTurn );
-
+                orders.color = session.localColor();
                 bool submitted = false;
                 if ( options.liveMoves ) {
-                    std::vector<PlayerOrder> prefixOrders;
-                    std::vector<PlayerOrder> moveOrders;
-                    for ( const PlayerOrder & order : orders.orders ) {
-                        if ( order.type == OrderType::MoveHero ) {
-                            moveOrders.push_back( order );
+                    TurnOrders managementOrders;
+                    Game::Bot::collectManagementOrders( session.localColor(), managementOrders );
+                    bool managementPending = !managementOrders.empty();
+                    std::set<int32_t> attemptedDestinations;
+
+                    const auto submitOne = [&]( TurnOrders & liveOrders ) -> bool {
+                        const Clock::time_point submitDeadline = Clock::now() + std::chrono::seconds( 5 );
+                        while ( !hasExpired( submitDeadline ) ) {
+                            if ( session.submitLiveMove( liveOrders ) ) {
+                                return true;
+                            }
+                            pumpNetworkBotClient( result, session, options, droppedOnDecision );
+                            if ( session.isConnectionFailed() || session.isHostShutdown() ) {
+                                return false;
+                            }
+                            std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
                         }
-                        else {
-                            prefixOrders.push_back( order );
-                        }
-                    }
+                        return false;
+                    };
 
-                    if ( !moveOrders.empty() ) {
-                        const auto submitOne = [&]( TurnOrders & liveOrders ) -> bool {
-                            const Clock::time_point submitDeadline = Clock::now() + std::chrono::seconds( 5 );
-                            while ( !hasExpired( submitDeadline ) ) {
-                                if ( session.submitLiveMove( liveOrders ) ) {
-                                    return true;
-                                }
-                                pumpNetworkBotClient( result, session, options, droppedOnDecision );
-                                if ( session.isConnectionFailed() || session.isHostShutdown() ) {
-                                    return false;
-                                }
-                                std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
-                            }
-                            return false;
-                        };
-
-                        bool liveFailed = false;
-                        for ( size_t i = 0; i < moveOrders.size(); ++i ) {
-                            TurnOrders liveOrders;
-                            liveOrders.color = session.localColor();
-                            if ( i == 0 ) {
-                                liveOrders.orders = prefixOrders;
-                            }
-                            liveOrders.orders.push_back( moveOrders[i] );
-                            result.ordersSubmitted += static_cast<uint32_t>( liveOrders.orders.size() );
-                            if ( !submitOne( liveOrders ) ) {
-                                liveFailed = true;
-                                break;
-                            }
-
-                            const Clock::time_point delayDeadline = Clock::now() + std::chrono::milliseconds( options.liveMoveDelayMs );
-                            while ( !hasExpired( delayDeadline ) && !session.isHostShutdown() && !session.isConnectionFailed() ) {
-                                pumpNetworkBotClient( result, session, options, droppedOnDecision );
-                                std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
-                            }
-                            if ( session.isHostShutdown() || session.isConnectionFailed() ) {
-                                liveFailed = true;
-                                break;
-                            }
-                        }
-
-                        if ( liveFailed ) {
-                            if ( !session.isHostShutdown() ) {
-                                if ( !reconnectNetworkBotClient( result, session, options, deadline, droppedOnDecision ) ) {
-                                    std::cerr << "Network bot client failed to submit live move for turn " << nextTurn << '.' << std::endl;
-                                    success = false;
-                                    break;
-                                }
-                                continue;
-                            }
+                    bool liveFailed = false;
+                    for ( uint32_t liveMoveCount = 0; liveMoveCount < 256; ++liveMoveCount ) {
+                        TurnOrders moveOrders;
+                        Game::Bot::collectHeroMoveOrders( session.localColor(), moveOrders, options.seed, nextTurn, &attemptedDestinations );
+                        if ( moveOrders.empty() ) {
                             break;
                         }
 
-                        // All order components were sent with the live move prefix/moves.
-                        orders.clear();
+                        attemptedDestinations.insert( moveOrders.orders.front().tileIndex );
+                        TurnOrders liveOrders;
+                        liveOrders.color = session.localColor();
+                        if ( managementPending ) {
+                            liveOrders.orders = managementOrders.orders;
+                            managementPending = false;
+                        }
+                        liveOrders.orders.push_back( moveOrders.orders.front() );
+                        result.ordersSubmitted += static_cast<uint32_t>( liveOrders.orders.size() );
+
+                        const uint32_t acksBefore = session.liveMoveAcks();
+                        const uint64_t hashBefore = Game::HashAuthoritativeWorldState();
+                        if ( !submitOne( liveOrders ) ) {
+                            liveFailed = true;
+                            break;
+                        }
+
+                        const Clock::time_point delayDeadline = Clock::now() + std::chrono::milliseconds( options.liveMoveDelayMs );
+                        bool ackObserved = false;
+                        while ( !session.isHostShutdown() && !session.isConnectionFailed() && !hasExpired( deadline ) ) {
+                            pumpNetworkBotClient( result, session, options, droppedOnDecision );
+                            if ( session.liveMoveAcks() != acksBefore ) {
+                                ackObserved = true;
+                            }
+                            if ( ackObserved && !hasExpired( delayDeadline ) ) {
+                                std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
+                                continue;
+                            }
+                            if ( ackObserved ) {
+                                break;
+                            }
+                            std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
+                        }
+                        if ( session.isHostShutdown() || session.isConnectionFailed() || !ackObserved ) {
+                            liveFailed = true;
+                            break;
+                        }
+                        if ( Game::HashAuthoritativeWorldState() == hashBefore ) {
+                            break;
+                        }
                     }
-                    else {
-                        result.ordersSubmitted += static_cast<uint32_t>( orders.orders.size() );
+
+                    if ( liveFailed ) {
+                        if ( !session.isHostShutdown() ) {
+                            if ( !reconnectNetworkBotClient( result, session, options, deadline, droppedOnDecision ) ) {
+                                std::cerr << "Network bot client failed to submit live move for turn " << nextTurn << '.' << std::endl;
+                                success = false;
+                                break;
+                            }
+                            continue;
+                        }
+                        break;
                     }
+
+                    if ( managementPending ) {
+                        orders.orders = std::move( managementOrders.orders );
+                    }
+                    result.ordersSubmitted += static_cast<uint32_t>( orders.orders.size() );
                 }
                 else {
+                    Game::Bot::collectOrders( session.localColor(), orders, options.seed, nextTurn );
                     result.ordersSubmitted += static_cast<uint32_t>( orders.orders.size() );
                 }
 

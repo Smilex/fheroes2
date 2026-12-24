@@ -370,6 +370,7 @@ namespace Network
         bool submitOrders( const TurnOrders & orders );
         bool submitLiveMove( const TurnOrders & orders );
         bool submitLiveMove( const PlayerOrder & order );
+        uint32_t liveMoveAcks() const;
         bool takePendingLiveMove( TurnOrders & orders );
         bool takePendingInteractiveBattle( PendingInteractiveBattle & request );
         bool takePendingInteractiveBattleTurn( PendingInteractiveBattleTurn & request );
@@ -429,6 +430,7 @@ namespace Network
         TurnStatusMessage _turnStatus;
         int32_t _lastChangedAIHeroId{ -1 };
         uint32_t _worldStateUpdates{ 0 };
+        uint32_t _liveMoveAcks{ 0 };
         uint32_t _turnStarts{ 0 };
         std::vector<TurnResolutionResult> _resolutionResults;
         std::vector<Battle::TraceEvent> _battleEvents;

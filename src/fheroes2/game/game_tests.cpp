@@ -8252,7 +8252,7 @@ return false;
                                    && currentWorld.getTile( remoteDestination ).getHero() == remoteAfter
                                    && currentWorld.getTile( remoteStart ).getHero() == nullptr
                                    && currentWorld.getTile( remoteDestination ).getFogDirection() != DIRECTION_ALL
-                                   && activeOrderCollection() == &clientOrders;
+                                   && activeOrderCollection() == &clientOrders && client.liveMoveAcks() > 0;
         setActiveOrderCollection( nullptr );
 
         client.shutdown();
@@ -12416,6 +12416,81 @@ return false;
         return sawBuild && sawRecruit;
     }
 
+    bool testBotRecruitHero( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.empty() ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const PlayerColor color = humanColors[0];
+        Kingdom & kingdom = currentWorld.GetKingdom( color );
+        kingdom.AddFundsResource( Funds( 100000, 100000, 100000, 100000, 100000, 100000, 100000 ) );
+
+        Castle * target = nullptr;
+        for ( Castle * castle : kingdom.GetCastles() ) {
+            if ( castle == nullptr || castle->GetColor() != color ) {
+                continue;
+            }
+            if ( currentWorld.GetHero( *castle ) == nullptr ) {
+                target = castle;
+                break;
+            }
+        }
+        if ( target == nullptr ) {
+            const int32_t runStart = findOpenHorizontalRun();
+            for ( Castle * castle : kingdom.GetCastles() ) {
+                if ( castle == nullptr || castle->GetColor() != color ) {
+                    continue;
+                }
+                Heroes * hero = currentWorld.GetHero( *castle );
+                if ( runStart < 0 || hero == nullptr ) {
+                    continue;
+                }
+                hero->GetPath().Reset();
+                hero->SetMove( false );
+                hero->Move2Dest( runStart );
+                currentWorld.resetPathfinder();
+                target = castle;
+                break;
+            }
+        }
+        if ( target == nullptr || !target->AllowBuyHero() ) {
+            return false;
+        }
+
+        const Recruits & recruits = kingdom.GetRecruits();
+        if ( recruits.GetHero1() == nullptr && recruits.GetHero2() == nullptr ) {
+            return false;
+        }
+
+        const size_t heroCountBefore = kingdom.GetHeroes().size();
+        TurnOrders orders;
+        Game::Bot::collectManagementOrders( color, orders );
+
+        const PlayerOrder * recruitOrder = nullptr;
+        for ( const PlayerOrder & order : orders.orders ) {
+            if ( order.type == OrderType::RecruitCastleHero && order.tileIndex == target->GetIndex() ) {
+                recruitOrder = &order;
+                break;
+            }
+        }
+        if ( recruitOrder == nullptr ) {
+            return false;
+        }
+
+        const int32_t recruitedHeroId = recruitOrder->targetIndex;
+        TurnResolutionResult result;
+        if ( Game::ResolveTurnOrders( orders, result, false ) != fheroes2::GameMode::CANCEL ) {
+            return false;
+        }
+
+        const Heroes * recruitedHero = currentWorld.GetHeroes( recruitedHeroId );
+        return kingdom.GetHeroes().size() > heroCountBefore && recruitedHero != nullptr && recruitedHero->GetColor() == color
+               && currentWorld.GetHero( *target ) == recruitedHero;
+    }
+
     bool testBotPlaytestDeterministic( const std::string & mapPath )
     {
         Game::BotPlayOptions options;
@@ -12571,6 +12646,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.orders.hero_meeting_move", [&mapPath]() { return testHeroMeetingMoveOrder( mapPath ); } },
         { "simultaneous.hero_dig_order", [&mapPath]() { return testHeroDigOrder( mapPath ); } },
         { "state.bot.management_orders", [&mapPath]() { return testBotManagementOrders( mapPath ); } },
+        { "state.bot.recruit_hero", [&mapPath]() { return testBotRecruitHero( mapPath ); } },
         { "state.bot.playtest_deterministic", [&mapPath]() { return testBotPlaytestDeterministic( mapPath ); } },
     };
 
