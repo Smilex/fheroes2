@@ -2595,4 +2595,6 @@ no source edits before Step 0 map; no commits on master.
   for remote orders, allowing manually played UI clients to move live against a bot host.
 - Exposed `--live-moves` and `--live-delay-ms` in `script/network/run_bot_players.py` and documented self-testing
   recipes for manual host UI vs remote bot and manual client UI vs bot host in `docs/NETWORKING.md`.
-- Verification: default Make build 122 passed, 0 failed.
+- Verification: default Make build 122 passed, 0 failed; `run_bot_players.py --live-moves --live-delay-ms 30`
+  completed two GNS bot processes with matching state hash; rebuilt GNS app bundle passed all 129 tests with strict
+  codesign valid, updated ZIP SHA-256 `082b226f50bbd07f9c201843dfbe6575efd7820aa3ecdd0acb84010444e5f653`.
