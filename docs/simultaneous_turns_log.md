@@ -2627,3 +2627,15 @@ no source edits before Step 0 map; no commits on master.
 - Verification: default Make build 123 passed, 0 failed; rebuilt GNS app bundle 130 passed, 0 failed with strict
   codesign valid; two-process live-move bot check matched state hash; ZIP SHA-256
   `42ed05e165310be927ed4d0e48dd33dbd433112aafd700ac7b18b08f02279c81`.
+
+## Keep local order collection responsive while allies act
+
+- Fixed local input stalling while an allied player was moving during the local order-collection phase. Remote live
+  moves received by a host or client who is actively collecting orders now apply the authoritative world update
+  immediately instead of replaying a blocking synchronous movement animation. Local-host and own-client moves still
+  animate, and waiting/sleeping hosts and clients keep the smooth ally animation playback after ending their turn.
+- Updated networking notes to describe the active-collection versus waiting/sleeping animation behavior.
+- Verification: default Make build 123 passed, 0 failed. Rebuilt GNS app bundle passed 129 of 130 tests; the only
+  failure was `state.network.gns_smoke` because a live `fheroes2 --network-host ... --network-port 24567` process
+  already held UDP port 24567. ZIP SHA-256
+  `b13cad0b869ecb33cf047960ce4b55f7afeacde71b3de7f2170da2fbca8659c2`.

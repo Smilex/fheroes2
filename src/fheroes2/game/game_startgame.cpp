@@ -2638,7 +2638,14 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 TurnOrders liveMove;
                 const PlayerColor viewerColor = networkSession->localColor();
                 while ( networkSession->takePendingLiveMove( liveMove ) ) {
-                    if ( animateNetworkLiveMove( liveMove.color, liveMove.orders.front(), viewerColor ) ) {
+                    // Replaying a remote ally's animation synchronously while the
+                    // local player is collecting orders blocks local input for the
+                    // whole movement. Apply the authoritative snapshot immediately
+                    // in that phase; waiting/sleeping clients still animate below.
+                    if ( liveMove.color == viewerColor && animateNetworkLiveMove( liveMove.color, liveMove.orders.front(), viewerColor ) ) {
+                        animateUpdate = true;
+                    }
+                    else if ( liveMove.color != viewerColor ) {
                         animateUpdate = true;
                     }
                     networkSession->applyNextDeferredWorldState();
@@ -2702,7 +2709,20 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     Game::AutoSave();
                 }
                 const Network::HostGameSession::LiveMoveAnimator animator = [this, networkSession]( const PlayerColor color, const PlayerOrder & order ) {
-                    animateNetworkLiveMove( color, order, networkSession->localColor() );
+                    if ( color == networkSession->localColor() ) {
+                        animateNetworkLiveMove( color, order, networkSession->localColor() );
+                        return;
+                    }
+
+                    // Do not block the host's own order collection behind a
+                    // remote ally's movement animation. The authoritative state
+                    // update is applied immediately; host waiting screens still
+                    // use the animated path above.
+                    TurnOrders orders;
+                    orders.color = color;
+                    orders.orders.push_back( order );
+                    TurnResolutionResult result;
+                    Game::ResolveTurnOrders( orders, result, false );
                 };
                 bool resolvedReadyOrders = false;
                 const bool liveMoveProcessed = networkSession->processPendingLiveMove( animator );
