@@ -2649,4 +2649,6 @@ no source edits before Step 0 map; no commits on master.
 - Updated networking notes to describe interruptible playback instead of skipped animation, and added
   `state.network.ally_live_snapshot_visible` covering allied host/client live-move state, tile occupant, fog visibility
   and active order-collection preservation without animation replay.
-- Verification: default Make build 124 passed, 0 failed.
+- Verification: default Make build 124 passed, 0 failed; rebuilt GNS app bundle 130 passed, 1 failed
+  (`state.network.gns_smoke` blocked because a live `--network-host` process holds UDP port 24567). ZIP SHA-256
+  `da354c44a73ac62a7f729db0aa14c47c06551888be753c77f674943feab9c6a0`.
