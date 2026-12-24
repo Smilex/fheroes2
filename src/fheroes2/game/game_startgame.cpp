@@ -191,8 +191,9 @@ namespace
             Settings::Get().SetCurrentColor( session.localColor() );
         }
 
-        switch ( prompt.type ) {
-        case ResolutionPromptType::TextButtons: {
+        if ( !Game::tryResolveNetworkDecisionPrompt( prompt, decisions ) ) {
+            switch ( prompt.type ) {
+            case ResolutionPromptType::TextButtons: {
             const int result = fheroes2::showStandardTextMessage( prompt.header, prompt.body, prompt.buttons );
             DecisionOrder decision;
             decision.type = DecisionType::ButtonChoice;
@@ -276,8 +277,9 @@ namespace
         case ResolutionPromptType::ThievesGuild:
             Dialog::ThievesGuild( true );
             break;
-        default:
-            break;
+            default:
+                break;
+            }
         }
 
         if ( session.localColor() != PlayerColor::NONE ) {
@@ -2090,20 +2092,6 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
         return false;
     }
 
-    const bool previousInputLocked = Game::isNetworkLiveMoveInputLocked();
-    const bool lockInputForRemoteHostMove = Game::isNetworkHost() && color != viewerColor;
-    Game::setNetworkLiveMoveInputLocked( previousInputLocked || lockInputForRemoteHostMove );
-    struct InputLockRestorer
-    {
-        bool previous;
-
-        ~InputLockRestorer()
-        {
-            Game::setNetworkLiveMoveInputLocked( previous );
-        }
-    };
-    const InputLockRestorer inputLockRestorer{ previousInputLocked };
-
     const Player * orderingPlayer = Players::Get( color );
     const bool aiControlled = orderingPlayer != nullptr && orderingPlayer->isControlAI();
 
@@ -3352,8 +3340,7 @@ fheroes2::GameMode Interface::AdventureMap::ResolveTurnOrders( const TurnOrders 
                 continue;
             }
 
-            if ( !Game::isNetworkPreviewMode() && !Game::isNetworkLiveMoveInputLocked()
-                 && ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.isMouseRightButtonPressed() ) ) {
+            if ( Game::shouldStopHeroMovementOnInput() && ( le.isAnyKeyPressed() || le.MouseClickLeft() || le.isMouseRightButtonPressed() ) ) {
                 stopHero = true;
             }
 

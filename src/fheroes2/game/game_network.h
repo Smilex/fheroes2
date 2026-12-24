@@ -21,10 +21,12 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "color.h"
+#include "game_turn_orders.h"
 
 class Heroes;
 struct PlayerOrder;
@@ -59,8 +61,14 @@ namespace Game
     // loop. The main adventure loops pause this callback because they already
     // process network events themselves.
     void setNetworkUiEventPumpingPaused( bool paused );
-    void processNetworkEventsDuringModalUi();
+    void processNetworkEventsDuringModalUi( bool allowHeadless = false );
     void processClientNetworkModalUiActions();
+
+    // Optional headless/test provider for forwarded resolution prompts. When
+    // set, the client modal pump resolves prompts without opening UI dialogs.
+    using NetworkDecisionProvider = std::function<std::vector<DecisionOrder>( const ResolutionPrompt & prompt )>;
+    void setNetworkDecisionProvider( NetworkDecisionProvider provider );
+    bool tryResolveNetworkDecisionPrompt( const ResolutionPrompt & prompt, std::vector<DecisionOrder> & decisions );
 
     // Called by AI action/movement code on the host to stream authoritative
     // intermediate world updates to network clients and spectators.
@@ -110,6 +118,10 @@ namespace Game
     bool canSaveNetworkGame();
     Network::HostGameSession * activeNetworkHostSession();
     Network::ClientGameSession * activeNetworkClientSession();
+
+    // Test-only session override for headless loopback tests that do not run
+    // through the interactive network menu/lobby holder.
+    void setActiveNetworkSessionsForTests( Network::HostGameSession * host, Network::ClientGameSession * client );
     // Schedules a recovered host lobby using the given network recovery save
     // and the endpoint settings of the lost client session. The next
     // GameMode::NETWORK_MENU transition opens the host lobby directly.

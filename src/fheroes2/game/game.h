@@ -93,6 +93,7 @@ namespace Game
     // the hero early. Used while the host plays a remote player's live move.
     bool isNetworkLiveMoveInputLocked();
     void setNetworkLiveMoveInputLocked( const bool enable );
+    bool shouldStopHeroMovementOnInput();
 
     // Single entry point for applying one player's collected turn orders.
     // In interactive mode it animates movement; in headless mode it executes the

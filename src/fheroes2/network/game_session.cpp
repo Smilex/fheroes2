@@ -1620,17 +1620,22 @@ namespace Network
 
         TurnOrders * const localPreviewOrders = activeOrderCollection();
         const bool hasLocalPreviewOrders = localPreviewOrders != nullptr && localPreviewOrders->color == _localColor;
-        setActiveOrderCollection( nullptr );
+        if ( hasLocalPreviewOrders ) {
+            setActiveOrderCollection( nullptr );
+        }
         struct ActiveOrdersRestorer
         {
             TurnOrders * previous;
+            bool active;
 
             ~ActiveOrdersRestorer()
             {
-                setActiveOrderCollection( previous );
+                if ( active ) {
+                    setActiveOrderCollection( previous );
+                }
             }
         };
-        const ActiveOrdersRestorer activeOrdersRestorer{ localPreviewOrders };
+        const ActiveOrdersRestorer activeOrdersRestorer{ localPreviewOrders, hasLocalPreviewOrders };
 
         const bool previousHeadless = Game::isHeadlessMode();
         const bool previousAutoResolve = Settings::Get().BattleAutoResolve();
@@ -1739,6 +1744,18 @@ namespace Network
             const PlayerColorsSet localVisibilityColors = ( _localColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( _localColor );
             const bool animateLocally = animator != nullptr && isHeroMoveVisibleForColors( *hero, action.order, localVisibilityColors );
             if ( animateLocally ) {
+                const bool previousInputLocked = Game::isNetworkLiveMoveInputLocked();
+                Game::setNetworkLiveMoveInputLocked( previousInputLocked || action.color != _localColor );
+                struct InputLockRestorer
+                {
+                    bool previous;
+
+                    ~InputLockRestorer()
+                    {
+                        Game::setNetworkLiveMoveInputLocked( previous );
+                    }
+                };
+                const InputLockRestorer inputLockRestorer{ previousInputLocked };
                 animator( action.color, action.order );
                 _turnStartState = Game::SerializeWorldState();
             }

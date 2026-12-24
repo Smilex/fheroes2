@@ -6030,12 +6030,13 @@ return false;
             host.shutdown();
             return false;
         }
+        Game::setActiveNetworkSessionsForTests( &host, nullptr );
         for ( int i = 0; i < 8; ++i ) {
-            host.process();
+            Game::processNetworkEventsDuringModalUi( true );
         }
-        const bool processed = host.processPendingLiveMove( Network::HostGameSession::LiveMoveAnimator(), true );
+        Game::setActiveNetworkSessionsForTests( nullptr, nullptr );
         const bool hostPreviewPreserved = hostKingdom.GetFunds().wood == hostWoodPreview && hostKingdom.GetFunds().gold == hostGoldPreview
-                                          && hostLocalOrders.orders.size() == 1
+                                          && hostLocalOrders.orders.size() == 1 && activeOrderCollection() == &hostLocalOrders
                                           && currentWorld.GetHeroes( remoteHeroId ) != nullptr
                                           && currentWorld.GetHeroes( remoteHeroId )->GetIndex() == remoteDestination
                                           && remoteDestination != remoteStart;
@@ -6043,13 +6044,18 @@ return false;
 
         for ( int i = 0; i < 8; ++i ) {
             client.process();
+            TurnOrders pendingMove;
+            while ( client.takePendingLiveMove( pendingMove ) ) {
+                client.applyNextDeferredWorldState();
+            }
+            client.applyDeferredWorldStates();
         }
         const bool clientGotCleanState = client.worldStateUpdates() >= 2 && hostKingdom.GetFunds().wood == hostWoodBefore
                                          && hostKingdom.GetFunds().gold == hostGoldBefore;
 
         client.shutdown();
         host.shutdown();
-        return processed && hostPreviewPreserved && clientGotCleanState;
+        return hostPreviewPreserved && clientGotCleanState;
     }
 
     bool testNetworkModalLiveMoveDeferred( const std::string & mapPath )
@@ -6128,20 +6134,26 @@ return false;
         }
 
         host.beginTurn();
+        TurnOrders hostModalOrders;
+        hostModalOrders.color = hostColor;
+        setActiveOrderCollection( &hostModalOrders );
         if ( !client.submitLiveMove( remoteMove.orders.front() ) ) {
+            setActiveOrderCollection( nullptr );
             return false;
         }
-        for ( int i = 0; i < 8; ++i ) {
-            host.process();
-        }
-
         const int32_t remoteStartIndex = remoteHero->GetIndex();
         const uint64_t stateBeforeDeferred = Game::HashAuthoritativeWorldState();
-        const bool deferred = !host.processPendingLiveMove( Network::HostGameSession::LiveMoveAnimator(), true );
+        Game::setActiveNetworkSessionsForTests( &host, nullptr );
+        for ( int i = 0; i < 8; ++i ) {
+            Game::processNetworkEventsDuringModalUi( true );
+        }
+        Game::setActiveNetworkSessionsForTests( nullptr, nullptr );
         const Heroes * deferredHero = currentWorld.GetHeroes( remoteHeroId );
         const bool untouched = deferredHero != nullptr && deferredHero->GetIndex() == remoteStartIndex
-                               && Game::HashAuthoritativeWorldState() == stateBeforeDeferred;
-        if ( !deferred || !untouched ) {
+                               && Game::HashAuthoritativeWorldState() == stateBeforeDeferred
+                               && activeOrderCollection() == &hostModalOrders && hostModalOrders.empty();
+        setActiveOrderCollection( nullptr );
+        if ( !untouched ) {
             client.shutdown();
             host.shutdown();
             return false;
@@ -6155,6 +6167,476 @@ return false;
         client.shutdown();
         host.shutdown();
         return processed && resolved;
+    }
+
+    bool testNetworkHostRemoteMoveInputLocked( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+
+        const int32_t remoteHeroId = remoteHero->GetID();
+        relocateHeroesToOpenRun( *remoteHero, *hostHero, runStart );
+        const int32_t remoteStart = remoteHero->GetIndex();
+        const int32_t remoteDestination = runStart + 2;
+        TurnOrders remoteMove;
+        remoteMove.color = remoteColor;
+        if ( !collectHeroMoveOrder( remoteMove, *remoteHero, remoteDestination ) || remoteMove.orders.size() != 1
+             || remoteMove.orders.front().path.size() < 2 ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "input-lock-map", humanColors, "HostInputLock" );
+        Network::ClientGameSession client( *clientTransport, "input-lock-map", "RemoteInputLock", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24723 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor ) {
+            return false;
+        }
+
+        host.beginTurn();
+        if ( !client.submitLiveMove( remoteMove.orders.front() ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8; ++i ) {
+            host.process();
+        }
+
+        bool lockObserved = false;
+        bool inputStopAllowed = true;
+        bool truncated = false;
+        const Network::HostGameSession::LiveMoveAnimator animator = [&]( const PlayerColor color, const PlayerOrder & order ) {
+            if ( color == remoteColor ) {
+                lockObserved = Game::isNetworkLiveMoveInputLocked();
+                inputStopAllowed = Game::shouldStopHeroMovementOnInput();
+            }
+
+            TurnOrders orders;
+            orders.color = color;
+            orders.orders.push_back( order );
+            if ( color == remoteColor && order.type == OrderType::MoveHero && Game::shouldStopHeroMovementOnInput() && !order.path.empty() ) {
+                PlayerOrder partial = order;
+                const auto first = order.path.begin();
+                partial.path.assign( first, std::next( first ) );
+                partial.tileIndex = partial.path.back().GetIndex();
+                partial.destinationObjectType = currentWorld.getTile( partial.tileIndex ).getMainObjectType();
+                partial.destinationObjectOwner = currentWorld.ColorCapturedObject( partial.tileIndex );
+                orders.orders.front() = std::move( partial );
+                truncated = true;
+            }
+
+            TurnResolutionResult result;
+            Game::ResolveTurnOrders( orders, result, false );
+        };
+
+        const bool processed = host.processPendingLiveMove( animator );
+        const Heroes * movedHero = currentWorld.GetHeroes( remoteHeroId );
+        const bool reachedDestination = movedHero != nullptr && movedHero->GetIndex() == remoteDestination && remoteDestination != remoteStart;
+        const bool lockCleared = !Game::isNetworkLiveMoveInputLocked();
+
+        const bool previousPreview = Game::isNetworkPreviewMode();
+        const bool previousLock = Game::isNetworkLiveMoveInputLocked();
+        Game::setNetworkPreviewMode( false );
+        Game::setNetworkLiveMoveInputLocked( true );
+        const bool lockedRejectsStop = !Game::shouldStopHeroMovementOnInput();
+        Game::setNetworkLiveMoveInputLocked( false );
+        const bool unlockedAllowsStop = Game::shouldStopHeroMovementOnInput();
+        Game::setNetworkPreviewMode( true );
+        const bool previewRejectsStop = !Game::shouldStopHeroMovementOnInput();
+        Game::setNetworkPreviewMode( previousPreview );
+        Game::setNetworkLiveMoveInputLocked( previousLock );
+
+        client.shutdown();
+        host.shutdown();
+        return processed && lockObserved && !inputStopAllowed && !truncated && reachedDestination && lockCleared && lockedRejectsStop && unlockedAllowsStop
+               && previewRejectsStop;
+    }
+
+    bool testNetworkModalDecisionPump( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( true );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+        hostHero->GetPath().Reset();
+        hostHero->SetMove( false );
+        remoteHero->GetPath().Reset();
+        remoteHero->SetMove( false );
+        hostHero->Move2Dest( runStart + 4 );
+        remoteHero->Move2Dest( runStart );
+        const int32_t targetTile = runStart + 1;
+        Maps::Tile & chestTile = currentWorld.getTile( targetTile );
+        chestTile.getMainObjectPart() = Maps::ObjectPart( Maps::OBJECT_LAYER, 424242U, MP2::OBJ_ICN_TYPE_OBJNRSRC, 19 );
+        chestTile.setMainObjectType( MP2::OBJ_TREASURE_CHEST );
+        chestTile.metadata()[0] = Artifact::UNKNOWN;
+        chestTile.metadata()[1] = 1500;
+        currentWorld.ClearFog( hostColor );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+
+        TurnOrders remoteMove;
+        remoteMove.color = remoteColor;
+        if ( !collectHeroMoveOrder( remoteMove, *remoteHero, targetTile ) || remoteMove.orders.size() != 1 ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "modal-decision-map", humanColors, "HostModalDecision" );
+        Network::ClientGameSession client( *clientTransport, "modal-decision-map", "RemoteModalDecision", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24724 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor ) {
+            return false;
+        }
+
+        Kingdom & remoteKingdom = currentWorld.GetKingdom( remoteColor );
+        const int32_t baseWood = remoteKingdom.GetFunds().wood;
+        const int32_t baseGold = remoteKingdom.GetFunds().gold;
+        host.beginTurn();
+
+        TurnOrders clientPreviewOrders;
+        clientPreviewOrders.color = remoteColor;
+        setActiveOrderCollection( &clientPreviewOrders );
+
+        bool decisionRequested = false;
+        ResolutionPromptType requestedType = ResolutionPromptType::TextButtons;
+        Game::setNetworkDecisionProvider( [&]( const ResolutionPrompt & prompt ) {
+            decisionRequested = true;
+            requestedType = prompt.type;
+            DecisionOrder decision;
+            decision.type = DecisionType::ButtonChoice;
+            decision.value = Dialog::YES;
+            return std::vector<DecisionOrder>{ decision };
+        } );
+        struct DecisionProviderRestorer
+        {
+            ~DecisionProviderRestorer()
+            {
+                Game::setNetworkDecisionProvider( {} );
+            }
+        };
+        const DecisionProviderRestorer decisionProviderRestorer;
+
+        int waitTicks = 0;
+        host.setWaitUiCallback( [&]( const std::string & ) -> bool {
+            for ( int i = 0; i < 8; ++i ) {
+                Game::processNetworkEventsDuringModalUi( true );
+            }
+            return ++waitTicks < 200;
+        } );
+
+        if ( !client.submitLiveMove( remoteMove.orders.front() ) ) {
+            setActiveOrderCollection( nullptr );
+            client.shutdown();
+            host.shutdown();
+            return false;
+        }
+        for ( int i = 0; i < 8; ++i ) {
+            host.process();
+        }
+        Game::setActiveNetworkSessionsForTests( nullptr, &client );
+        const bool processed = host.processPendingLiveMove();
+        for ( int i = 0; i < 8; ++i ) {
+            Game::processNetworkEventsDuringModalUi( true );
+        }
+        Game::setActiveNetworkSessionsForTests( nullptr, nullptr );
+
+        const bool promptCompleted
+            = activeOrderCollection() == &clientPreviewOrders && clientPreviewOrders.orders.empty()
+              && remoteKingdom.GetFunds().wood == baseWood && remoteKingdom.GetFunds().gold == baseGold + 1500;
+        setActiveOrderCollection( nullptr );
+
+        client.shutdown();
+        host.shutdown();
+        return processed && decisionRequested && requestedType == ResolutionPromptType::SelectGoldOrExp && promptCompleted;
+    }
+
+    bool testNetworkClientPromptPreviewPreserved( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const PlayerColor remoteColor = humanColors[1];
+        Kingdom & remoteKingdom = currentWorld.GetKingdom( remoteColor );
+        remoteKingdom.AddFundsResource( Funds( Resource::WOOD, 10 ) );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "prompt-preview-map", humanColors, "HostPromptPreview" );
+        Network::ClientGameSession client( *clientTransport, "prompt-preview-map", "RemotePromptPreview", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24726 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> cleanHostState = Game::SerializeWorldState();
+        const int32_t baseWood = remoteKingdom.GetFunds().wood;
+        const int32_t baseGold = remoteKingdom.GetFunds().gold;
+        if ( cleanHostState.empty() ) {
+            return false;
+        }
+
+        TurnOrders clientPreviewOrders;
+        clientPreviewOrders.color = remoteColor;
+        setActiveOrderCollection( &clientPreviewOrders );
+        const bool traded = executeMarketplaceTrade( remoteKingdom, Resource::WOOD, Resource::GOLD, 1, 7 );
+        const bool previewApplied = traded && clientPreviewOrders.orders.size() == 1 && remoteKingdom.GetFunds().wood == baseWood - 1
+                                    && remoteKingdom.GetFunds().gold == baseGold + 7;
+        const bool promptStateApplied = previewApplied && client.applyResolutionPromptWorldState( cleanHostState );
+        const bool previewPreserved = promptStateApplied && activeOrderCollection() == &clientPreviewOrders
+                                      && clientPreviewOrders.orders.size() == 1 && remoteKingdom.GetFunds().wood == baseWood - 1
+                                      && remoteKingdom.GetFunds().gold == baseGold + 7;
+
+        setActiveOrderCollection( nullptr );
+        client.shutdown();
+        host.shutdown();
+        return previewPreserved;
+    }
+
+    bool testNetworkModalInteractiveBattleDeferred( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings & conf = Settings::Get();
+        conf.SetGameType( Game::TYPE_NETWORK );
+        const bool previousAutoResolve = conf.BattleAutoResolve();
+        conf.setBattleAutoResolve( false );
+        struct AutoResolveRestorer
+        {
+            bool previous;
+
+            ~AutoResolveRestorer()
+            {
+                Settings::Get().setBattleAutoResolve( previous );
+            }
+        };
+        const AutoResolveRestorer autoResolveRestorer{ previousAutoResolve };
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor remoteColor = humanColors[1];
+        Heroes * hostHero = findHeroForColor( hostColor );
+        Heroes * remoteHero = findHeroForColor( remoteColor );
+        if ( runStart < 0 || hostHero == nullptr || remoteHero == nullptr ) {
+            return false;
+        }
+        hostHero->GetPath().Reset();
+        hostHero->SetMove( false );
+        remoteHero->GetPath().Reset();
+        remoteHero->SetMove( false );
+        hostHero->Move2Dest( runStart + 1 );
+        remoteHero->Move2Dest( runStart );
+        hostHero->GetArmy().Clean();
+        hostHero->GetArmy().JoinTroop( Monster( Monster::PEASANT ), 5, false );
+        remoteHero->GetArmy().Clean();
+        remoteHero->GetArmy().JoinTroop( Monster( Monster::ARCHER ), 5, false );
+        currentWorld.ClearFog( hostColor );
+        currentWorld.ClearFog( remoteColor );
+        currentWorld.resetPathfinder();
+
+        TurnOrders remoteOrders;
+        remoteOrders.color = remoteColor;
+        if ( !collectHeroActionOrder( remoteOrders, *remoteHero, OrderType::DefaultHeroAction, hostHero->GetIndex() ) ) {
+            return false;
+        }
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+
+        Network::HostGameSession host( *hostTransport, "modal-battle-map", humanColors, "HostModalBattle" );
+        Network::ClientGameSession client( *clientTransport, "modal-battle-map", "RemoteModalBattle", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24725 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() != 1 || client.localColor() != remoteColor || !client.submitOrders( remoteOrders ) ) {
+            return false;
+        }
+
+        host.beginTurn();
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        if ( !host.submitLocalOrders( hostOrders ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && !host.allOrdersReady(); ++i ) {
+            host.process();
+        }
+        if ( !host.allOrdersReady() ) {
+            return false;
+        }
+
+        TurnOrders clientModalOrders;
+        clientModalOrders.color = remoteColor;
+        setActiveOrderCollection( &clientModalOrders );
+
+        bool sawBattlePendingDuringModal = false;
+        bool startConsumedAfterModal = false;
+        bool sentRetreat = false;
+        bool modalClosed = false;
+        int modalPumps = 0;
+        host.setWaitUiCallback( [&]( const std::string & ) -> bool {
+            if ( !modalClosed ) {
+                for ( int i = 0; i < 2; ++i ) {
+                    Game::processNetworkEventsDuringModalUi( true );
+                }
+                if ( client.isInteractiveBattleActive() ) {
+                    sawBattlePendingDuringModal = true;
+                }
+                if ( ++modalPumps >= 4 ) {
+                    setActiveOrderCollection( nullptr );
+                    modalClosed = true;
+                }
+                return true;
+            }
+
+            for ( int i = 0; i < 8 && ( !startConsumedAfterModal || !sentRetreat ); ++i ) {
+                client.process();
+                Network::PendingInteractiveBattle start;
+                if ( !startConsumedAfterModal && client.takePendingInteractiveBattle( start ) ) {
+                    startConsumedAfterModal = true;
+                }
+                Network::PendingInteractiveBattleTurn turn;
+                if ( !sentRetreat && client.takePendingInteractiveBattleTurn( turn ) ) {
+                    Battle::CommandBatch batch;
+                    batch.turnNumber = turn.turnNumber;
+                    batch.unitUid = turn.unitUid;
+                    batch.commands.emplace_back( Battle::Command::RETREAT );
+                    sentRetreat = client.submitBattleTurnResponse( turn.battleId, batch );
+                }
+            }
+            return true;
+        } );
+
+        Game::setActiveNetworkSessionsForTests( nullptr, &client );
+        std::vector<TurnResolutionResult> results;
+        const bool resolved = host.resolveTurn( results, false, false ) && results.size() == 2;
+        Game::setActiveNetworkSessionsForTests( nullptr, nullptr );
+        bool retreatRecorded = false;
+        for ( const TurnResolutionResult & result : results ) {
+            for ( const ResolvedBattle & battle : result.battles ) {
+                if ( ( battle.result.attacker & Battle::RESULT_RETREAT ) != 0 ) {
+                    retreatRecorded = true;
+                }
+            }
+        }
+
+        setActiveOrderCollection( nullptr );
+        client.shutdown();
+        host.shutdown();
+        return resolved && sawBattlePendingDuringModal && startConsumedAfterModal && sentRetreat && retreatRecorded;
     }
 
     bool testNetworkLiveMove( const std::string & mapPath )
@@ -11748,6 +12230,10 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.object_identity_preserved", [&mapPath]() { return testNetworkWorldObjectIdentityPreserved( mapPath ); } },
         { "state.network.host_local_preview_preserved", [&mapPath]() { return testNetworkHostLocalPreviewPreserved( mapPath ); } },
         { "state.network.modal_live_move_deferred", [&mapPath]() { return testNetworkModalLiveMoveDeferred( mapPath ); } },
+        { "state.network.host_remote_move_input_locked", [&mapPath]() { return testNetworkHostRemoteMoveInputLocked( mapPath ); } },
+        { "state.network.modal_decision_pump", [&mapPath]() { return testNetworkModalDecisionPump( mapPath ); } },
+        { "state.network.client_prompt_preview_preserved", [&mapPath]() { return testNetworkClientPromptPreviewPreserved( mapPath ); } },
+        { "state.network.modal_battle_deferred", [&mapPath]() { return testNetworkModalInteractiveBattleDeferred( mapPath ); } },
         { "state.network.live_move_pending_order", [&mapPath]() { return testNetworkLiveMoveWithPendingOrder( mapPath ); } },
         { "state.network.fog_live_move", [&mapPath]() { return testNetworkFogLiveMove( mapPath ); } },
         { "state.network.hidden_live_move", [&mapPath]() { return testNetworkHiddenLiveMove( mapPath ); } },

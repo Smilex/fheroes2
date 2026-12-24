@@ -69,6 +69,9 @@ namespace
     std::chrono::steady_clock::time_point lastNetworkHostAIUpdate{};
     bool networkUiEventPumpingPaused = false;
     bool inNetworkUiEventPump = false;
+    Network::HostGameSession * hostSessionTestOverride = nullptr;
+    Network::ClientGameSession * clientSessionTestOverride = nullptr;
+    Game::NetworkDecisionProvider networkDecisionProvider;
 
     constexpr uint16_t defaultRendezvousPort = 24568;
     constexpr const char * defaultRendezvousRoom = "24567";
@@ -1331,15 +1334,26 @@ void Game::setNetworkUiEventPumpingPaused( const bool paused )
     networkUiEventPumpingPaused = paused;
 }
 
-void Game::processNetworkEventsDuringModalUi()
+void Game::setNetworkDecisionProvider( NetworkDecisionProvider provider )
 {
-    if ( inNetworkUiEventPump || networkUiEventPumpingPaused || Game::isHeadlessMode() || !Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
-        return;
-    }
-    if ( isResolutionDecisionRecordingActive() ) {
-        return;
-    }
+    networkDecisionProvider = std::move( provider );
+}
 
+bool Game::tryResolveNetworkDecisionPrompt( const ResolutionPrompt & prompt, std::vector<DecisionOrder> & decisions )
+{
+    if ( !networkDecisionProvider ) {
+        return false;
+    }
+    decisions = networkDecisionProvider( prompt );
+    return true;
+}
+
+void Game::processNetworkEventsDuringModalUi( const bool allowHeadless )
+{
+    if ( inNetworkUiEventPump || networkUiEventPumpingPaused || ( Game::isHeadlessMode() && !allowHeadless )
+         || !Settings::Get().IsGameType( Game::TYPE_NETWORK ) ) {
+        return;
+    }
     const TurnOrders * const activeOrders = activeOrderCollection();
     if ( activeOrders == nullptr || activeOrders->color == PlayerColor::NONE ) {
         return;
@@ -1356,6 +1370,9 @@ void Game::processNetworkEventsDuringModalUi()
     const PumpGuard pumpGuard;
 
     if ( Game::isNetworkHost() ) {
+        if ( isResolutionDecisionRecordingActive() ) {
+            return;
+        }
         Network::HostGameSession * session = Game::activeNetworkHostSession();
         if ( session == nullptr || !session->isOrderingPhase() || session->isHostWatchingBattle() || session->isHostWaitingForDecision()
              || session->isHostWaitingForBattleTurn() ) {
@@ -1377,11 +1394,14 @@ void Game::processNetworkEventsDuringModalUi()
         if ( session == nullptr || !session->isJoined() ) {
             return;
         }
+
+        // Keep receiving network events while a modal dialog is open even if
+        // the host has started a battle; the battle itself remains deferred
+        // until the modal closes.
+        session->process();
         if ( session->turnStatus().state == Network::TurnStatusState::Battle || session->isInteractiveBattleActive() || session->isWatchingAllyBattle() ) {
             return;
         }
-
-        session->process();
         TurnOrders liveMove;
         while ( session->takePendingLiveMove( liveMove ) ) {
             session->applyNextDeferredWorldState();
@@ -1877,12 +1897,12 @@ bool Game::hasNetworkLaunchOptions()
 
 bool Game::isNetworkHost()
 {
-    return networkSessionHolder().hostLobby != nullptr;
+    return hostSessionTestOverride != nullptr || networkSessionHolder().hostLobby != nullptr;
 }
 
 bool Game::isNetworkClient()
 {
-    return networkSessionHolder().clientLobby != nullptr;
+    return clientSessionTestOverride != nullptr || networkSessionHolder().clientLobby != nullptr;
 }
 
 bool Game::canSaveNetworkGame()
@@ -1892,16 +1912,30 @@ bool Game::canSaveNetworkGame()
 
 Network::HostGameSession * Game::activeNetworkHostSession()
 {
+    if ( hostSessionTestOverride != nullptr ) {
+        return hostSessionTestOverride;
+    }
     return networkSessionHolder().hostLobby ? &networkSessionHolder().hostLobby->gameSession() : nullptr;
 }
 
 Network::ClientGameSession * Game::activeNetworkClientSession()
 {
+    if ( clientSessionTestOverride != nullptr ) {
+        return clientSessionTestOverride;
+    }
     return networkSessionHolder().clientLobby ? &networkSessionHolder().clientLobby->gameSession() : nullptr;
+}
+
+void Game::setActiveNetworkSessionsForTests( Network::HostGameSession * host, Network::ClientGameSession * client )
+{
+    hostSessionTestOverride = host;
+    clientSessionTestOverride = client;
 }
 
 void Game::clearNetworkSession()
 {
     networkSessionHolder().hostLobby.reset();
     networkSessionHolder().clientLobby.reset();
+    hostSessionTestOverride = nullptr;
+    clientSessionTestOverride = nullptr;
 }

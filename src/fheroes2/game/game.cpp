@@ -121,6 +121,11 @@ void Game::setNetworkLiveMoveInputLocked( const bool enable )
     networkLiveMoveInputLocked = enable;
 }
 
+bool Game::shouldStopHeroMovementOnInput()
+{
+    return !networkPreviewMode && !networkLiveMoveInputLocked;
+}
+
 bool Game::isCampaign()
 {
     return Settings::Get().isCampaignGameType();
