@@ -230,7 +230,7 @@ against AI players or neutral monsters are auto-resolved. Tested by `state.netwo
 
 ## Traffic compression
 
-Network protocol version 20 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level
+Network protocol version 21 compresses protocol payloads of at least 4 KiB with zlib at a fast compression level
 (`1`) when the compressed result is smaller than the original payload. This primarily reduces the size of full
 world-state snapshots, live AI/world updates, reconnect state, and resolution prompts that embed world state. Small
 messages such as turn orders, live move requests, and battle commands are sent uncompressed. Incompressible payloads
@@ -267,17 +267,25 @@ then resolving all batches in one final pass. Management/toggle batches also app
 its own orders; hero actions and interactive resolutions are deferred until the host enters the end-of-turn wait or
 final pass so they cannot block active order collection. While the local player is actively collecting orders, visible ally live-move
 animations are interruptible: normal playback shows the ally's movement, but any local key or mouse input immediately
-ends the preview and applies the authoritative movement state so local input remains responsive. While sleeping/waiting
-after ending the turn, ally movement animation plays normally with the sleep-only camera-follow behavior. The host still
-waits for every human player to end their turn before advancing the day and running AI turns.
+ends the preview and applies the authoritative movement state so local input remains responsive. Management actions
+taken during order collection (castle construction, recruitment, hero/town army transfers, artifact/army state changes,
+marketplace trades and dismissals) are streamed and applied as host-authoritative live orders as soon as they happen,
+so other players see castle visuals and right-click hero information update without waiting for End Turn. While
+sleeping/waiting after ending the turn, ally movement animation plays normally with the sleep-only camera-follow
+behavior. The host still waits for every human player to end their turn before advancing the day and running AI turns.
 
-The protocol version is 20. The headless loopback tests verify:
+Lobby team assignments are also applied on clients when the host broadcasts lobby state, so allied visibility and
+movement/animation presentation match the host's teams on every connected client.
+
+The protocol version is 21. The headless loopback tests verify:
 - `state.network.state_hash_resync`: initial matching reports, forced client-world corruption, host-triggered resync
   recovery, and repeated failure leading to a disconnect.
 - `state.network.state_hash_resync_pending_decision`: desync recovery while a resolution dialog is pending.
 - `state.network.state_hash_resync_spectator`: spectator hash reporting and resync recovery.
 - `state.network.eager_order_resolution`: submitted order batches apply on arrival in order, safe-only background
   resolution defers mixed/hero-action batches, and the final pass skips already-applied batches.
+- `state.network.live_management_sync`: management actions stream as live orders in both host-to-client and
+  client-to-host directions, leave the final order batch, apply authoritatively and broadcast updated state.
 
 `script/network/install_gns.sh <prefix>` builds and installs the pinned GameNetworkingSockets source with ICE support
 for local or CI network runs.

@@ -93,6 +93,64 @@ namespace Network
             return true;
         }
 
+        bool isSafeManagementOrderType( const OrderType type )
+        {
+            switch ( type ) {
+            case OrderType::BuildCastle:
+            case OrderType::RecruitCastleMonster:
+            case OrderType::RecruitCastleHero:
+            case OrderType::BuyCastleBoat:
+            case OrderType::BuySpellBook:
+            case OrderType::MarketplaceTrade:
+            case OrderType::DismissHero:
+            case OrderType::SetHeroArmy:
+            case OrderType::SetHeroArtifacts:
+            case OrderType::SetCastleArmy:
+            case OrderType::ToggleSleep:
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        bool areSafeManagementOrders( const std::vector<PlayerOrder> & orders )
+        {
+            return !orders.empty() && std::all_of( orders.begin(), orders.end(), []( const PlayerOrder & order ) { return isSafeManagementOrderType( order.type ); } );
+        }
+
+        void applyLobbyConfiguration( const LobbyStateMessage & state )
+        {
+            std::map<PlayerColor, uint32_t> teams;
+            for ( const LobbySlotInfo & slot : state.slots ) {
+                const PlayerColor color = static_cast<PlayerColor>( slot.color );
+                if ( color == PlayerColor::NONE || color == PlayerColor::UNUSED || slot.team == 0 ) {
+                    continue;
+                }
+                teams[color] = slot.team;
+                if ( Players::Get( color ) != nullptr ) {
+                    Players::SetPlayerControl( color, slot.human ? CONTROL_HUMAN : CONTROL_AI );
+                }
+            }
+
+            Players & players = Settings::Get().GetPlayers();
+            for ( Player * player : players ) {
+                if ( player == nullptr ) {
+                    continue;
+                }
+                const auto iter = teams.find( player->GetColor() );
+                if ( iter == teams.end() ) {
+                    continue;
+                }
+                PlayerColorsSet friends = static_cast<PlayerColorsSet>( player->GetColor() );
+                for ( const auto & [color, team] : teams ) {
+                    if ( team == iter->second ) {
+                        friends |= static_cast<PlayerColorsSet>( color );
+                    }
+                }
+                player->SetFriends( friends );
+            }
+        }
+
         struct LocalFocusState
         {
             int32_t type{ FOCUS_UNSEL };
@@ -1236,6 +1294,21 @@ namespace Network
                     _pendingLiveMoves.push_back( std::move( pending ) );
                 }
             }
+            else if ( event.message.type == MessageType::LiveOrders ) {
+                if ( _activeResolutionColor != PlayerColor::NONE || _battleInProgress ) {
+                    break;
+                }
+
+                TurnOrders orders;
+                if ( deserializeTurnOrdersPayload( event.message.payload, orders ) && orders.color == colorIter->second
+                     && areSafeManagementOrders( orders.orders ) ) {
+                    PendingLiveMove pending;
+                    pending.color = orders.color;
+                    pending.prefixOrders = std::move( orders.orders );
+                    pending.hasMove = false;
+                    _pendingLiveMoves.push_back( std::move( pending ) );
+                }
+            }
             break;
         }
         default:
@@ -1599,6 +1672,20 @@ namespace Network
         return submitLocalLiveMove( orders );
     }
 
+    bool HostGameSession::submitLocalLiveOrders( const TurnOrders & orders )
+    {
+        if ( _localColor == PlayerColor::NONE || orders.color != _localColor || !areSafeManagementOrders( orders.orders ) ) {
+            return false;
+        }
+
+        PendingLiveMove pending;
+        pending.color = _localColor;
+        pending.prefixOrders = orders.orders;
+        pending.hasMove = false;
+        _pendingLiveMoves.push_back( std::move( pending ) );
+        return true;
+    }
+
     bool HostGameSession::isPendingLiveMoveSafeForModalUi() const
     {
         if ( _pendingLiveMoves.empty() ) {
@@ -1606,27 +1693,16 @@ namespace Network
         }
 
         const PendingLiveMove & action = _pendingLiveMoves.front();
+        if ( !action.hasMove ) {
+            return areSafeManagementOrders( action.prefixOrders );
+        }
+
         if ( action.order.type != OrderType::MoveHero || action.order.path.empty() ) {
             return false;
         }
 
-        for ( const PlayerOrder & prefix : action.prefixOrders ) {
-            switch ( prefix.type ) {
-            case OrderType::BuildCastle:
-            case OrderType::RecruitCastleMonster:
-            case OrderType::RecruitCastleHero:
-            case OrderType::BuyCastleBoat:
-            case OrderType::BuySpellBook:
-            case OrderType::MarketplaceTrade:
-            case OrderType::DismissHero:
-            case OrderType::SetHeroArmy:
-            case OrderType::SetHeroArtifacts:
-            case OrderType::SetCastleArmy:
-            case OrderType::ToggleSleep:
-                break;
-            default:
-                return false;
-            }
+        if ( !action.prefixOrders.empty() && !areSafeManagementOrders( action.prefixOrders ) ) {
+            return false;
         }
 
         for ( const Route::Step & step : action.order.path ) {
@@ -1753,94 +1829,106 @@ namespace Network
             }
         }
 
-        if ( !action.prefixOrders.empty() ) {
-            TurnOrders prefix;
-            prefix.color = action.color;
-            prefix.orders = action.prefixOrders;
-
-            TurnResolutionResult prefixResult;
-            const fheroes2::GameMode prefixMode = Game::ResolveTurnOrders( prefix, prefixResult, false );
-            if ( prefixMode != fheroes2::GameMode::CANCEL ) {
+        if ( !action.hasMove ) {
+            TurnOrders batch;
+            batch.color = action.color;
+            batch.orders = action.prefixOrders;
+            TurnResolutionResult batchResult;
+            if ( Game::ResolveTurnOrders( batch, batchResult, false ) != fheroes2::GameMode::CANCEL ) {
                 return false;
             }
-
             _turnStartState = Game::SerializeWorldState();
         }
+        else {
+            if ( !action.prefixOrders.empty() ) {
+                TurnOrders prefix;
+                prefix.color = action.color;
+                prefix.orders = action.prefixOrders;
 
-        Heroes * hero = world.GetHeroes( action.order.heroId );
-        bool validMove = action.order.type == OrderType::MoveHero && hero != nullptr && hero->GetColor() == action.color && hero->isActive();
-        if ( validMove ) {
-            bool pathBlocked = false;
-            const std::list<Route::Step> pathToUse = prepareHeroMovePath( *hero, action.order, pathBlocked );
-            validMove = !pathBlocked && !pathToUse.empty() && hero->MayStillMove( false, true );
-        }
-
-        if ( validMove ) {
-            if ( animator && !broadcastLiveMoveStart( action.color, action.order ) ) {
-                return false;
-            }
-
-            const PlayerColorsSet localVisibilityColors = ( _localColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( _localColor );
-            const bool animateLocally = animator != nullptr && isHeroMoveVisibleForColors( *hero, action.order, localVisibilityColors );
-            if ( animateLocally ) {
-                const bool previousInputLocked = Game::isNetworkLiveMoveInputLocked();
-                Game::setNetworkLiveMoveInputLocked( previousInputLocked || action.color != _localColor );
-                struct InputLockRestorer
-                {
-                    bool previous;
-
-                    ~InputLockRestorer()
-                    {
-                        Game::setNetworkLiveMoveInputLocked( previous );
-                    }
-                };
-                const InputLockRestorer inputLockRestorer{ previousInputLocked };
-                animator( action.color, action.order );
-                if ( Game::consumeNetworkLiveMovePreviewInterrupted() ) {
-                    Heroes * movedHero = world.GetHeroes( action.order.heroId );
-                    if ( movedHero != nullptr && movedHero->isActive() ) {
-                        movedHero->SetMove( false );
-                        movedHero->SetOffset( {} );
-
-                        std::list<Route::Step> remainingPath;
-                        bool foundCurrentStep = false;
-                        for ( const Route::Step & step : action.order.path ) {
-                            if ( !foundCurrentStep ) {
-                                if ( step.GetFrom() != movedHero->GetIndex() ) {
-                                    continue;
-                                }
-                                foundCurrentStep = true;
-                            }
-                            remainingPath.push_back( step );
-                        }
-
-                        if ( !remainingPath.empty() ) {
-                            PlayerOrder remainingOrder = action.order;
-                            remainingOrder.path = std::move( remainingPath );
-                            remainingOrder.tileIndex = remainingOrder.path.back().GetIndex();
-                            remainingOrder.destinationObjectType = world.getTile( remainingOrder.tileIndex ).getMainObjectType();
-                            remainingOrder.destinationObjectOwner = world.ColorCapturedObject( remainingOrder.tileIndex );
-
-                            TurnOrders remainingOrders;
-                            remainingOrders.color = action.color;
-                            remainingOrders.orders.push_back( std::move( remainingOrder ) );
-                            TurnResolutionResult remainingResult;
-                            if ( Game::ResolveTurnOrders( remainingOrders, remainingResult, false ) != fheroes2::GameMode::CANCEL ) {
-                                return false;
-                            }
-                        }
-                    }
+                TurnResolutionResult prefixResult;
+                const fheroes2::GameMode prefixMode = Game::ResolveTurnOrders( prefix, prefixResult, false );
+                if ( prefixMode != fheroes2::GameMode::CANCEL ) {
+                    return false;
                 }
+
                 _turnStartState = Game::SerializeWorldState();
             }
-            else {
-                TurnOrders orders;
-                orders.color = action.color;
-                orders.orders.push_back( action.order );
-                TurnResolutionResult result;
-                const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
-                if ( mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( action.order.heroId ) ) {
+
+            Heroes * hero = world.GetHeroes( action.order.heroId );
+            bool validMove = action.order.type == OrderType::MoveHero && hero != nullptr && hero->GetColor() == action.color && hero->isActive();
+            if ( validMove ) {
+                bool pathBlocked = false;
+                const std::list<Route::Step> pathToUse = prepareHeroMovePath( *hero, action.order, pathBlocked );
+                validMove = !pathBlocked && !pathToUse.empty() && hero->MayStillMove( false, true );
+            }
+
+            if ( validMove ) {
+                if ( animator && !broadcastLiveMoveStart( action.color, action.order ) ) {
+                    return false;
+                }
+
+                const PlayerColorsSet localVisibilityColors = ( _localColor == PlayerColor::NONE ) ? 0 : Players::GetPlayerFriends( _localColor );
+                const bool animateLocally = animator != nullptr && isHeroMoveVisibleForColors( *hero, action.order, localVisibilityColors );
+                if ( animateLocally ) {
+                    const bool previousInputLocked = Game::isNetworkLiveMoveInputLocked();
+                    Game::setNetworkLiveMoveInputLocked( previousInputLocked || action.color != _localColor );
+                    struct InputLockRestorer
+                    {
+                        bool previous;
+
+                        ~InputLockRestorer()
+                        {
+                            Game::setNetworkLiveMoveInputLocked( previous );
+                        }
+                    };
+                    const InputLockRestorer inputLockRestorer{ previousInputLocked };
+                    animator( action.color, action.order );
+                    if ( Game::consumeNetworkLiveMovePreviewInterrupted() ) {
+                        Heroes * movedHero = world.GetHeroes( action.order.heroId );
+                        if ( movedHero != nullptr && movedHero->isActive() ) {
+                            movedHero->SetMove( false );
+                            movedHero->SetOffset( {} );
+
+                            std::list<Route::Step> remainingPath;
+                            bool foundCurrentStep = false;
+                            for ( const Route::Step & step : action.order.path ) {
+                                if ( !foundCurrentStep ) {
+                                    if ( step.GetFrom() != movedHero->GetIndex() ) {
+                                        continue;
+                                    }
+                                    foundCurrentStep = true;
+                                }
+                                remainingPath.push_back( step );
+                            }
+
+                            if ( !remainingPath.empty() ) {
+                                PlayerOrder remainingOrder = action.order;
+                                remainingOrder.path = std::move( remainingPath );
+                                remainingOrder.tileIndex = remainingOrder.path.back().GetIndex();
+                                remainingOrder.destinationObjectType = world.getTile( remainingOrder.tileIndex ).getMainObjectType();
+                                remainingOrder.destinationObjectOwner = world.ColorCapturedObject( remainingOrder.tileIndex );
+
+                                TurnOrders remainingOrders;
+                                remainingOrders.color = action.color;
+                                remainingOrders.orders.push_back( std::move( remainingOrder ) );
+                                TurnResolutionResult remainingResult;
+                                if ( Game::ResolveTurnOrders( remainingOrders, remainingResult, false ) != fheroes2::GameMode::CANCEL ) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
                     _turnStartState = Game::SerializeWorldState();
+                }
+                else {
+                    TurnOrders orders;
+                    orders.color = action.color;
+                    orders.orders.push_back( action.order );
+                    TurnResolutionResult result;
+                    const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false );
+                    if ( mode == fheroes2::GameMode::CANCEL && !result.isPathBlocked( action.order.heroId ) ) {
+                        _turnStartState = Game::SerializeWorldState();
+                    }
                 }
             }
         }
@@ -2602,6 +2690,24 @@ namespace Network
         return submitLiveMove( orders );
     }
 
+    bool ClientGameSession::submitLiveOrders( const TurnOrders & orders )
+    {
+        if ( !_joined || _spectator || _localColor == PlayerColor::NONE || _resyncing || orders.color != _localColor
+             || !areSafeManagementOrders( orders.orders ) ) {
+            return false;
+        }
+
+        const std::vector<uint8_t> payload = serializeTurnOrdersPayload( orders );
+        if ( payload.empty() ) {
+            return false;
+        }
+
+        if ( !submitBattleSettings() ) {
+            return false;
+        }
+        return _session.send( MessageType::LiveOrders, payload, Channel::Orders, SendMode::ReliableOrdered );
+    }
+
     uint32_t ClientGameSession::liveMoveAcks() const
     {
         return _liveMoveAcks;
@@ -3195,6 +3301,7 @@ namespace Network
                 if ( deserializeLobbyState( event.message.payload, state ) ) {
                     _lobbyState = std::move( state );
                     _hasLobbyState = true;
+                    applyLobbyConfiguration( _lobbyState );
                     if ( !_spectator && _joined ) {
                         PlayerColor assignedColor = PlayerColor::NONE;
                         bool assignedReady = false;

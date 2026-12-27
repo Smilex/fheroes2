@@ -33,6 +33,7 @@
 #include "direction.h"
 #include "game.h"
 #include "game_io.h"
+#include "game_network.h"
 #include "game_over.h"
 #include "heroes.h"
 #include "kingdom.h"
@@ -749,6 +750,17 @@ namespace
         }
 
         activeOrders->orders.push_back( std::move( order ) );
+        if ( !Settings::Get().IsGameType( Game::TYPE_NETWORK ) || activeOrders->color == PlayerColor::NONE ) {
+            return;
+        }
+
+        // Management actions are streamed immediately so other players see
+        // building, recruitment and army changes without waiting for End Turn.
+        // Once the host accepts the order it becomes part of the authoritative
+        // baseline and must not be replayed again by this player's final batch.
+        if ( Game::requestNetworkLiveOrder( activeOrders->color, activeOrders->orders.back() ) ) {
+            activeOrders->orders.pop_back();
+        }
     }
 
     std::vector<uint8_t> serializePayload( const Army & army )

@@ -1391,6 +1391,26 @@ bool Game::requestNetworkLiveMove( const PlayerOrder & order )
     return requestNetworkLiveMove( orders );
 }
 
+bool Game::requestNetworkLiveOrder( const PlayerColor color, const PlayerOrder & order )
+{
+    if ( !Settings::Get().IsGameType( Game::TYPE_NETWORK ) || color == PlayerColor::NONE || order.type == OrderType::MoveHero ) {
+        return false;
+    }
+
+    TurnOrders orders;
+    orders.color = color;
+    orders.orders.push_back( order );
+    if ( Game::isNetworkHost() ) {
+        Network::HostGameSession * session = Game::activeNetworkHostSession();
+        return session != nullptr && session->submitLocalLiveOrders( orders );
+    }
+    if ( Game::isNetworkClient() ) {
+        Network::ClientGameSession * session = Game::activeNetworkClientSession();
+        return session != nullptr && session->turnStatus().state != Network::TurnStatusState::Battle && session->submitLiveOrders( orders );
+    }
+    return false;
+}
+
 void Game::setNetworkUiEventPumpingPaused( const bool paused )
 {
     networkUiEventPumpingPaused = paused;

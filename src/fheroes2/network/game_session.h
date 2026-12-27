@@ -193,6 +193,7 @@ namespace Network
         using LiveMoveAnimator = std::function<void( PlayerColor, const PlayerOrder & )>;
         bool submitLocalLiveMove( const TurnOrders & orders );
         bool submitLocalLiveMove( const PlayerOrder & order );
+        bool submitLocalLiveOrders( const TurnOrders & orders );
         bool processPendingLiveMove( const LiveMoveAnimator & animator = LiveMoveAnimator(), bool modalSafeOnly = false );
 
         const Battle::TraceObserver & battleObserver() const;
@@ -261,6 +262,7 @@ namespace Network
             PlayerColor color{ PlayerColor::NONE };
             std::vector<PlayerOrder> prefixOrders;
             PlayerOrder order;
+            bool hasMove{ true };
         };
         std::deque<PendingLiveMove> _pendingLiveMoves;
         Battle::TraceObserver _battleObserver;
@@ -370,6 +372,7 @@ namespace Network
         bool submitOrders( const TurnOrders & orders );
         bool submitLiveMove( const TurnOrders & orders );
         bool submitLiveMove( const PlayerOrder & order );
+        bool submitLiveOrders( const TurnOrders & orders );
         uint32_t liveMoveAcks() const;
         bool takePendingLiveMove( TurnOrders & orders );
         bool takePendingInteractiveBattle( PendingInteractiveBattle & request );

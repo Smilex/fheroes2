@@ -2668,3 +2668,21 @@ no source edits before Step 0 map; no commits on master.
 - Verification: default Make build 125 passed, 0 failed; rebuilt GNS app bundle 132 passed, 0 failed with strict codesign
   valid; `run_bot_players.py --live-moves --live-delay-ms 5` completed 3 days with matching state hash; ZIP SHA-256
   `25c0956b1f599c7e9b0c3c58c7470139a695b4f34278ed91fd01a3c4e042ade0`.
+
+## Live management-order sync and client lobby alliances
+
+- Added `LiveOrders` protocol message (protocol version 21) for management actions recorded during order collection.
+  `appendRecordedOrder` now sends building, recruitment, hero hiring, marketplace, dismissal, hero/town army and
+  artifact-state orders immediately to the host, removes them from the local final batch once queued, and the host
+  applies them to the authoritative turn-start state and broadcasts a world snapshot. Both host and client modal
+  network pumps process safe management-only live actions, preserving an open dialog's remaining preview.
+- This makes castle upgrades and other building visuals appear immediately on remote overworlds, and hero/town army
+  transfers visible to remote right-click hero information without waiting for End Turn or a live move.
+- Clients now apply lobby slot controls and team friendships from every received `LobbyStateMessage`, matching the
+  host's team assignments so allied AI/bot movement visibility and playback work on remote clients during sleeping
+  phases instead of only on the host.
+- Added `state.network.live_management_sync` covering host->client and client->host live management application and
+  final-batch removal.
+- Verification: default Make build 126 passed, 0 failed; rebuilt GNS app bundle 133 passed, 0 failed with strict
+  codesign valid; two-process adaptive live-move bot check matched state hash; ZIP SHA-256
+  `be361dfd0ecd7d621798b28fdca9cb6d95e7b23c492cf5853323458ef60b3a98`.

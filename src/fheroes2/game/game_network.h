@@ -66,6 +66,10 @@ namespace Game
     // non-move orders that have already been applied to the local preview.
     bool requestNetworkLiveMove( const TurnOrders & orders );
     bool requestNetworkLiveMove( const PlayerOrder & order );
+    // Requests immediate host-authoritative application of a single management
+    // order (castle construction, recruitment, hero/town army state and similar)
+    // during order collection so other players see the updated world at once.
+    bool requestNetworkLiveOrder( PlayerColor color, const PlayerOrder & order );
 
     // Keeps network sessions pumping while a modal game dialog owns the event
     // loop. The main adventure loops pause this callback because they already

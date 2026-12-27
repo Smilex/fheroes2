@@ -5923,6 +5923,98 @@ return false;
         return true;
     }
 
+    bool testNetworkLiveManagementSync( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.size() < 2 ) {
+            return false;
+        }
+        Settings::Get().SetGameType( Game::TYPE_NETWORK );
+
+        World & currentWorld = World::Get();
+        const PlayerColor hostColor = humanColors[0];
+        const PlayerColor clientColor = humanColors[1];
+        Kingdom & hostKingdom = currentWorld.GetKingdom( hostColor );
+        Kingdom & clientKingdom = currentWorld.GetKingdom( clientColor );
+        hostKingdom.AddFundsResource( Funds( Resource::WOOD, 10 ) );
+        clientKingdom.AddFundsResource( Funds( Resource::WOOD, 10 ) );
+
+        Network::LoopbackNetwork network;
+        auto hostTransport = network.createTransport();
+        auto clientTransport = network.createTransport();
+        if ( !hostTransport || !clientTransport ) {
+            return false;
+        }
+        Network::HostGameSession host( *hostTransport, "live-management-map", humanColors, "HostLiveManage" );
+        Network::ClientGameSession client( *clientTransport, "live-management-map", "ClientLiveManage", humanColors );
+        const Network::Endpoint endpoint{ "127.0.0.1", 24763 };
+        if ( !host.start( endpoint ) || !client.connect( endpoint ) ) {
+            return false;
+        }
+        for ( int i = 0; i < 12 && ( !host.allPlayersJoined() || !client.isJoined() ); ++i ) {
+            host.process();
+            client.process();
+        }
+        if ( !host.allPlayersJoined() || !client.isJoined() || !host.syncWorldState() ) {
+            return false;
+        }
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == 0; ++i ) {
+            client.process();
+        }
+        if ( client.worldStateUpdates() == 0 || client.localColor() != clientColor ) {
+            return false;
+        }
+
+        host.beginTurn();
+
+        // Host-side management preview changes are queued as live management
+        // orders, removed from the pending final batch, applied authoritatively
+        // and broadcast without waiting for End Turn.
+        TurnOrders hostOrders;
+        hostOrders.color = hostColor;
+        setActiveOrderCollection( &hostOrders );
+        Game::setActiveNetworkSessionsForTests( &host, nullptr );
+        const int32_t hostGoldBefore = hostKingdom.GetFunds().gold;
+        const int32_t hostWoodBefore = hostKingdom.GetFunds().wood;
+        const bool hostTraded = executeMarketplaceTrade( hostKingdom, Resource::WOOD, Resource::GOLD, 1, 7 );
+        const uint32_t updatesBeforeHostLive = client.worldStateUpdates();
+        const bool hostQueued = hostTraded && hostOrders.empty();
+        const bool hostLocalProcessed = hostTraded && host.processPendingLiveMove();
+        const bool hostLiveApplied = hostLocalProcessed && hostKingdom.GetFunds().wood == hostWoodBefore - 1 && hostKingdom.GetFunds().gold == hostGoldBefore + 7;
+        for ( int i = 0; i < 8 && client.worldStateUpdates() == updatesBeforeHostLive; ++i ) {
+            client.process();
+        }
+        const bool clientSawHostLive = client.worldStateUpdates() > updatesBeforeHostLive;
+        Game::setActiveNetworkSessionsForTests( nullptr, nullptr );
+        setActiveOrderCollection( nullptr );
+
+        // Remote client management preview changes are streamed to the host and
+        // applied on the authoritative world before the final order batch.
+        TurnOrders clientOrders;
+        clientOrders.color = clientColor;
+        setActiveOrderCollection( &clientOrders );
+        Game::setActiveNetworkSessionsForTests( nullptr, &client );
+        const int32_t clientGoldBefore = clientKingdom.GetFunds().gold;
+        const int32_t clientWoodBefore = clientKingdom.GetFunds().wood;
+        const bool clientTraded = executeMarketplaceTrade( clientKingdom, Resource::WOOD, Resource::GOLD, 1, 7 );
+        const bool clientQueued = clientTraded && clientOrders.empty();
+        for ( int i = 0; i < 8; ++i ) {
+            host.process();
+        }
+        const bool hostProcessedRemote = host.processPendingLiveMove();
+        const bool remoteLiveApplied = hostProcessedRemote && clientKingdom.GetFunds().wood == clientWoodBefore - 1
+                                       && clientKingdom.GetFunds().gold == clientGoldBefore + 7;
+        for ( int i = 0; i < 8; ++i ) {
+            client.process();
+        }
+        Game::setActiveNetworkSessionsForTests( nullptr, nullptr );
+        setActiveOrderCollection( nullptr );
+
+        client.shutdown();
+        host.shutdown();
+        return hostTraded && hostQueued && hostLiveApplied && clientSawHostLive && clientTraded && clientQueued && remoteLiveApplied;
+    }
+
     bool testNetworkWorldObjectIdentityPreserved( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -12555,6 +12647,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.network.move_sync", [&mapPath]() { return testNetworkMoveSync( mapPath ); } },
         { "state.network.live_move", [&mapPath]() { return testNetworkLiveMove( mapPath ); } },
         { "state.network.object_identity_preserved", [&mapPath]() { return testNetworkWorldObjectIdentityPreserved( mapPath ); } },
+        { "state.network.live_management_sync", [&mapPath]() { return testNetworkLiveManagementSync( mapPath ); } },
         { "state.network.host_local_preview_preserved", [&mapPath]() { return testNetworkHostLocalPreviewPreserved( mapPath ); } },
         { "state.network.modal_live_move_deferred", [&mapPath]() { return testNetworkModalLiveMoveDeferred( mapPath ); } },
         { "state.network.host_remote_move_input_locked", [&mapPath]() { return testNetworkHostRemoteMoveInputLocked( mapPath ); } },
