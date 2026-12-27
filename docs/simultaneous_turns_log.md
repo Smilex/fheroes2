@@ -2686,3 +2686,22 @@ no source edits before Step 0 map; no commits on master.
 - Verification: default Make build 126 passed, 0 failed; rebuilt GNS app bundle 133 passed, 0 failed with strict
   codesign valid; two-process adaptive live-move bot check matched state hash; ZIP SHA-256
   `be361dfd0ecd7d621798b28fdca9cb6d95e7b23c492cf5853323458ef60b3a98`.
+
+## Sleeping camera follow, waiting panning and intended-action preservation
+
+- Camera follow during sleeping now follows every visible remote/AI movement until the local player manually pans the
+  camera; programmatic follow no longer sets `cameraMovedAfterSleep` after the first move, so multiple bots/AI heroes
+  and steps are followed. Camera follow is disabled for moves whose hero or destination tile is in fog.
+- Waiting/sleeping screens now support map-edge scrolling, arrow-key scrolling and inertial drag scrolling while
+  preserving the waiting overlay; manual camera movement still disables automatic follow for that sleep phase.
+- Live management orders now keep their local preview until a host `LiveOrdersAck` (clients), while host-local orders are
+  removed only after queuing. The host tracks applied live order IDs and filters them from the final `TurnOrders`
+  batch, preventing forgotten or duplicated management actions when another player's update interrupts.
+- Planned hero path display arrows are restored from active orders after authoritative world refreshes so an intended
+  move is not visually forgotten when another player acts.
+- Verified Diplomacy NPC joining through `state.decision.diplomacy_monster_join` (gold payment, army join, monster
+  removal and forwarded YES decision). Stone-mine host waiting text was reviewed: waiting for a remote player during a
+  live action/neutral battle is expected while the remote player resolves it or before they end their turn.
+- Verification: default Make build 127 passed, 0 failed; rebuilt GNS app bundle 134 passed, 0 failed with strict
+  codesign valid; two-process adaptive live-move bot check matched state hash; ZIP SHA-256
+  `80bd9eb457643da1f76e938393bbfe4720796abe68d767b354267c886b66163f`.

@@ -92,6 +92,10 @@ struct PlayerOrder
     // Serialized sub-state (army or artifact bag) for management orders.
     std::vector<uint8_t> payload;
 
+    // Local identifier used only to match a streamed live management order
+    // with its host acknowledgement. Zero for non-live orders.
+    uint32_t clientOrderId{ 0 };
+
     // Destination object snapshot used to detect changed/blocked move targets.
     MP2::MapObjectType destinationObjectType{ MP2::OBJ_NONE };
     PlayerColor destinationObjectOwner{ PlayerColor::NONE };
@@ -437,7 +441,7 @@ void swapCastleAndHeroArmies( Castle & castle, Heroes & hero );
 
 // Wire/job representation of collected orders. Format is versioned and
 // independent from the on-disk savegame format.
-constexpr uint8_t turnOrdersFormatVersion = 1;
+constexpr uint8_t turnOrdersFormatVersion = 2;
 
 OStreamBase & operator<<( OStreamBase & stream, const PlayerOrder & order );
 IStreamBase & operator>>( IStreamBase & stream, PlayerOrder & order );

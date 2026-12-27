@@ -65,7 +65,8 @@ namespace Network
         GameResume,
         StateHashReport,
         LiveMoveAck,
-        LiveOrders
+        LiveOrders,
+        LiveOrdersAck
     };
 
     constexpr uint32_t maxLobbySlots = 6;

@@ -238,6 +238,7 @@ namespace Network
         bool _hasLocalOrders{ false };
         std::deque<PlayerColor> _readyOrderColors;
         std::set<PlayerColor> _resolvedOrderColors;
+        std::map<PlayerColor, std::set<uint32_t>> _appliedLiveOrderIds;
         std::vector<uint8_t> _turnStartState;
         std::vector<uint8_t> _lastWorldStatePayload;
         uint64_t _lastWorldStateHash{ 0 };

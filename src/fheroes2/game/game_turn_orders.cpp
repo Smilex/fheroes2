@@ -742,6 +742,7 @@ void refreshHeroMoveOrders( TurnOrders & orders )
 namespace
 {
     TurnOrders * activeOrders = nullptr;
+    uint32_t nextLiveOrderId = 1;
 
     void appendRecordedOrder( PlayerOrder && order )
     {
@@ -756,9 +757,17 @@ namespace
 
         // Management actions are streamed immediately so other players see
         // building, recruitment and army changes without waiting for End Turn.
-        // Once the host accepts the order it becomes part of the authoritative
-        // baseline and must not be replayed again by this player's final batch.
-        if ( Game::requestNetworkLiveOrder( activeOrders->color, activeOrders->orders.back() ) ) {
+        // Keep the local preview order until the host acknowledges it (clients)
+        // or remove it after queuing the authoritative host action, so unrelated
+        // remote updates never forget the player's intended action and the final
+        // batch cannot replay it twice.
+        PlayerOrder & recorded = activeOrders->orders.back();
+        recorded.clientOrderId = nextLiveOrderId++;
+        if ( !Game::requestNetworkLiveOrder( activeOrders->color, recorded ) ) {
+            recorded.clientOrderId = 0;
+            return;
+        }
+        if ( Game::isNetworkHost() && !Game::isNetworkClient() ) {
             activeOrders->orders.pop_back();
         }
     }
@@ -1097,7 +1106,8 @@ bool isHeroMoveVisibleForColors( const Heroes & hero, const PlayerOrder & order,
 OStreamBase & operator<<( OStreamBase & stream, const PlayerOrder & order )
 {
     stream << static_cast<uint8_t>( order.type ) << order.heroId << order.tileIndex << order.spellId << order.targetIndex << order.objectIndex << order.secondaryIndex
-           << order.count << order.count2 << order.path << order.pathShown << order.payload << order.destinationObjectType << order.destinationObjectOwner;
+           << order.count << order.count2 << order.path << order.pathShown << order.payload << order.destinationObjectType << order.destinationObjectOwner
+           << order.clientOrderId;
 
     return stream;
 }
@@ -1109,7 +1119,7 @@ IStreamBase & operator>>( IStreamBase & stream, PlayerOrder & order )
 
     order.type = static_cast<OrderType>( type );
     stream >> order.heroId >> order.tileIndex >> order.spellId >> order.targetIndex >> order.objectIndex >> order.secondaryIndex >> order.count >> order.count2 >> order.path
-        >> order.pathShown >> order.payload >> order.destinationObjectType >> order.destinationObjectOwner;
+        >> order.pathShown >> order.payload >> order.destinationObjectType >> order.destinationObjectOwner >> order.clientOrderId;
 
     return stream;
 }

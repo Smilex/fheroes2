@@ -270,9 +270,15 @@ animations are interruptible: normal playback shows the ally's movement, but any
 ends the preview and applies the authoritative movement state so local input remains responsive. Management actions
 taken during order collection (castle construction, recruitment, hero/town army transfers, artifact/army state changes,
 marketplace trades and dismissals) are streamed and applied as host-authoritative live orders as soon as they happen,
-so other players see castle visuals and right-click hero information update without waiting for End Turn. While
-sleeping/waiting after ending the turn, ally movement animation plays normally with the sleep-only camera-follow
-behavior. The host still waits for every human player to end their turn before advancing the day and running AI turns.
+so other players see castle visuals and right-click hero information update without waiting for End Turn. Clients keep
+their pending management preview until a matching `LiveOrdersAck`, and the host filters already-applied live order IDs
+from the final batch so an action is neither forgotten during another player's update nor applied twice.
+
+While sleeping/waiting after ending the turn, visible remote/AI movement follows with the camera until the local player
+manually pans the camera (mouse drag, map-edge scrolling or arrow hotkeys), which disables automatic following for the
+rest of that sleeping phase. Movement in fog is never followed. Camera panning and inertia remain active during waiting,
+and follow/pan state resets at the next turn start. The host still waits for every human player to end their turn before
+advancing the day and running AI turns.
 
 Lobby team assignments are also applied on clients when the host broadcasts lobby state, so allied visibility and
 movement/animation presentation match the host's teams on every connected client.
@@ -285,7 +291,9 @@ The protocol version is 21. The headless loopback tests verify:
 - `state.network.eager_order_resolution`: submitted order batches apply on arrival in order, safe-only background
   resolution defers mixed/hero-action batches, and the final pass skips already-applied batches.
 - `state.network.live_management_sync`: management actions stream as live orders in both host-to-client and
-  client-to-host directions, leave the final order batch, apply authoritatively and broadcast updated state.
+  client-to-host directions, survive until host acknowledgement and are filtered from the final order batch.
+- `state.decision.diplomacy_monster_join`: verifies a Diplomacy-paid neutral monster stack joins the hero through the
+  normal resolution decision path, deducts gold and removes the monster.
 
 `script/network/install_gns.sh <prefix>` builds and installs the pinned GameNetworkingSockets source with ICE support
 for local or CI network runs.

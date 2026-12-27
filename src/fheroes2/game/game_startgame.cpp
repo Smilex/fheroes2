@@ -407,7 +407,65 @@ namespace
     void updateNetworkWaitDisplay( Interface::AdventureMap & interface, const std::string & displayMessage, std::string & lastRenderedMessage )
     {
         bool shouldRender = ( displayMessage != lastRenderedMessage );
-        if ( interface.getGameArea().processCameraMovementEvents() ) {
+        Interface::GameArea & gameArea = interface.getGameArea();
+        bool cameraMoved = gameArea.processCameraMovementEvents();
+        const Settings & conf = Settings::Get();
+        if ( !gameArea.isDragScroll() && conf.ScrollSpeed() != SCROLL_SPEED_NONE ) {
+            if ( fheroes2::Cursor::isFocusActive() ) {
+                int scrollDirection = Interface::SCROLL_NONE;
+                const fheroes2::Point & mousePos = LocalEvent::Get().getMouseCursorPos();
+                if ( Interface::BaseInterface::isScrollLeft( mousePos ) ) {
+                    scrollDirection |= Interface::SCROLL_LEFT;
+                }
+                else if ( Interface::BaseInterface::isScrollRight( mousePos ) ) {
+                    scrollDirection |= Interface::SCROLL_RIGHT;
+                }
+                if ( Interface::BaseInterface::isScrollTop( mousePos ) ) {
+                    scrollDirection |= Interface::SCROLL_TOP;
+                }
+                else if ( Interface::BaseInterface::isScrollBottom( mousePos ) ) {
+                    scrollDirection |= Interface::SCROLL_BOTTOM;
+                }
+                if ( scrollDirection != Interface::SCROLL_NONE ) {
+                    gameArea.SetScroll( scrollDirection );
+                }
+            }
+
+            if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_LEFT ) ) {
+                gameArea.SetScroll( Interface::SCROLL_LEFT );
+            }
+            else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_RIGHT ) ) {
+                gameArea.SetScroll( Interface::SCROLL_RIGHT );
+            }
+            if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_UP ) ) {
+                gameArea.SetScroll( Interface::SCROLL_TOP );
+            }
+            else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_DOWN ) ) {
+                gameArea.SetScroll( Interface::SCROLL_BOTTOM );
+            }
+            if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_UP_LEFT ) ) {
+                gameArea.SetScroll( Interface::SCROLL_TOP );
+                gameArea.SetScroll( Interface::SCROLL_LEFT );
+            }
+            else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_UP_RIGHT ) ) {
+                gameArea.SetScroll( Interface::SCROLL_TOP );
+                gameArea.SetScroll( Interface::SCROLL_RIGHT );
+            }
+            else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_DOWN_LEFT ) ) {
+                gameArea.SetScroll( Interface::SCROLL_BOTTOM );
+                gameArea.SetScroll( Interface::SCROLL_LEFT );
+            }
+            else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_DOWN_RIGHT ) ) {
+                gameArea.SetScroll( Interface::SCROLL_BOTTOM );
+                gameArea.SetScroll( Interface::SCROLL_RIGHT );
+            }
+
+            if ( gameArea.NeedScroll() && Game::validateAnimationDelay( Game::DelayType::SCROLL_DELAY ) ) {
+                gameArea.Scroll();
+                cameraMoved = true;
+            }
+        }
+        if ( cameraMoved ) {
             interface.markNetworkSleepCameraMoved();
             shouldRender = true;
         }
@@ -2131,6 +2189,14 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
         else {
             followCamera = false;
         }
+
+        if ( followCamera && viewerColors != 0 ) {
+            const Maps::Tile & heroTile = world.getTile( hero->GetIndex() );
+            if ( heroTile.isFog( viewerColors )
+                 || ( Maps::isValidAbsIndex( order.tileIndex ) && world.getTile( order.tileIndex ).isFog( viewerColors ) ) ) {
+                followCamera = false;
+            }
+        }
     }
 
     Settings & conf = Settings::Get();
@@ -2192,15 +2258,7 @@ bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, c
         Game::setNetworkLiveMovePreviewInterruptible( false );
     }
 
-    if ( !ownMove && _gameArea.getCurrentCenterInPixels() != cameraBefore ) {
-        if ( clientSession != nullptr ) {
-            clientSession->markCameraMovedAfterSleep();
-        }
-        else if ( Game::isNetworkHost() ) {
-            _networkHostCameraMovedAfterSleep = true;
-        }
-    }
-
+    (void)cameraBefore;
     const bool previewBattleTriggered = Game::isNetworkPreviewBattle();
     if ( previewBattleTriggered ) {
         if ( Heroes * previewHero = world.GetHeroes( order.heroId ); previewHero != nullptr ) {
@@ -2327,12 +2385,8 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
                     const Heroes * aiHero = world.GetHeroes( aiHeroId );
                     if ( aiHero != nullptr && aiHero->isActive() ) {
                         const PlayerColorsSet viewerColors = isSpectator ? 0 : Players::GetPlayerFriends( session->localColor() );
-                        if ( isSpectator || Maps::isTileVisibleForColors( aiHero->GetIndex(), viewerColors ) ) {
-                            const fheroes2::Point cameraBefore = _gameArea.getCurrentCenterInPixels();
+                        if ( isSpectator || ( viewerColors != 0 && !world.getTile( aiHero->GetIndex() ).isFog( viewerColors ) ) ) {
                             _gameArea.SetCenter( aiHero->GetCenter() );
-                            if ( _gameArea.getCurrentCenterInPixels() != cameraBefore ) {
-                                session->markCameraMovedAfterSleep();
-                            }
                         }
                     }
                 }
@@ -2440,6 +2494,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
         seedPlannedHeroPaths( orders );
         refreshHeroMoveOrders( orders );
         syncPlannedHeroPaths( orders );
+        restorePlannedHeroPathDisplay( orders );
     }
 
     _activeOrders = &orders;
@@ -2692,6 +2747,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     // heroes' authoritative positions.
                     refreshHeroMoveOrders( orders );
                     syncPlannedHeroPaths( orders );
+                    restorePlannedHeroPathDisplay( orders );
                     Settings::Get().SetCurrentColor( networkSession->localColor() );
                     Interface::GameArea::updateMapFogDirections();
                     reset();
@@ -2742,6 +2798,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 if ( liveMoveProcessed || resolvedReadyOrders ) {
                     refreshHeroMoveOrders( orders );
                     syncPlannedHeroPaths( orders );
+                    restorePlannedHeroPathDisplay( orders );
                     Settings::Get().SetCurrentColor( networkSession->localColor() );
                     Interface::GameArea::updateMapFogDirections();
                     reset();

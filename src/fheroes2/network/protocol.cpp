@@ -114,7 +114,7 @@ namespace Network
 
         bool isValidMessageType( const uint8_t type )
         {
-            return type <= static_cast<uint8_t>( MessageType::LiveOrders );
+            return type <= static_cast<uint8_t>( MessageType::LiveOrdersAck );
         }
 
         bool isValidLobbyColor( const uint8_t color )

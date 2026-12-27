@@ -193,6 +193,7 @@ namespace Interface
         void storePlannedHeroPath( const PlayerColor color, const PlayerOrder & order );
         void removePlannedHeroPath( const int32_t heroId );
         void syncPlannedHeroPaths( const TurnOrders & orders );
+        void restorePlannedHeroPathDisplay( const TurnOrders & orders );
         void seedPlannedHeroPaths( TurnOrders & orders );
 
         fheroes2::GameMode HumanTurn( const bool isLoadedFromSave, TurnOrders & orders, const bool isOrderCollectionOnly = false );

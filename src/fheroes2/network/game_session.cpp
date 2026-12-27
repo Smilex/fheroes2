@@ -118,6 +118,22 @@ namespace Network
             return !orders.empty() && std::all_of( orders.begin(), orders.end(), []( const PlayerOrder & order ) { return isSafeManagementOrderType( order.type ); } );
         }
 
+        std::vector<uint8_t> serializeLiveOrderAck( const uint32_t orderId )
+        {
+            return { static_cast<uint8_t>( ( orderId >> 24 ) & 0xFF ), static_cast<uint8_t>( ( orderId >> 16 ) & 0xFF ),
+                     static_cast<uint8_t>( ( orderId >> 8 ) & 0xFF ), static_cast<uint8_t>( orderId & 0xFF ) };
+        }
+
+        bool deserializeLiveOrderAck( const std::vector<uint8_t> & payload, uint32_t & orderId )
+        {
+            if ( payload.size() != 4 ) {
+                return false;
+            }
+            orderId = ( static_cast<uint32_t>( payload[0] ) << 24 ) | ( static_cast<uint32_t>( payload[1] ) << 16 )
+                      | ( static_cast<uint32_t>( payload[2] ) << 8 ) | static_cast<uint32_t>( payload[3] );
+            return orderId != 0;
+        }
+
         void applyLobbyConfiguration( const LobbyStateMessage & state )
         {
             std::map<PlayerColor, uint32_t> teams;
@@ -1269,6 +1285,16 @@ namespace Network
                 TurnOrders orders;
                 if ( deserializeTurnOrdersPayload( event.message.payload, orders ) && orders.color == colorIter->second ) {
                     const PlayerColor color = colorIter->second;
+                    const auto appliedIter = _appliedLiveOrderIds.find( color );
+                    if ( appliedIter != _appliedLiveOrderIds.end() ) {
+                        const std::set<uint32_t> & appliedIds = appliedIter->second;
+                        orders.orders.erase( std::remove_if( orders.orders.begin(), orders.orders.end(),
+                                                            [&appliedIds]( const PlayerOrder & order ) {
+                                                                return order.clientOrderId != 0
+                                                                       && appliedIds.find( order.clientOrderId ) != appliedIds.end();
+                                                            } ),
+                                             orders.orders.end() );
+                    }
                     _remoteOrders[color] = std::move( orders );
                     markOrderBatchReady( color );
                 }
@@ -1553,6 +1579,7 @@ namespace Network
         _remoteOrders.clear();
         _readyOrderColors.clear();
         _resolvedOrderColors.clear();
+        _appliedLiveOrderIds.clear();
         _orderingPhase = true;
         _lastWaitingStatus.clear();
     }
@@ -1837,6 +1864,18 @@ namespace Network
             if ( Game::ResolveTurnOrders( batch, batchResult, false ) != fheroes2::GameMode::CANCEL ) {
                 return false;
             }
+            for ( const PlayerOrder & order : batch.orders ) {
+                if ( order.clientOrderId != 0 ) {
+                    _appliedLiveOrderIds[action.color].insert( order.clientOrderId );
+                    if ( action.color != _localColor ) {
+                        const PeerId ownerPeer = peerForColor( action.color );
+                        if ( ownerPeer != INVALID_PEER_ID ) {
+                            _session.send( ownerPeer, MessageType::LiveOrdersAck, serializeLiveOrderAck( order.clientOrderId ), Channel::Control,
+                                           SendMode::ReliableOrdered );
+                        }
+                    }
+                }
+            }
             _turnStartState = Game::SerializeWorldState();
         }
         else {
@@ -1934,7 +1973,7 @@ namespace Network
         }
 
         const bool broadcasted = broadcastWorldState();
-        if ( action.color != _localColor ) {
+        if ( action.hasMove && action.color != _localColor ) {
             const PeerId ownerPeer = peerForColor( action.color );
             if ( ownerPeer != INVALID_PEER_ID ) {
                 _session.send( ownerPeer, MessageType::LiveMoveAck, {}, Channel::Control, SendMode::ReliableOrdered );
@@ -3295,6 +3334,17 @@ namespace Network
             }
             else if ( event.message.type == MessageType::LiveMoveAck ) {
                 ++_liveMoveAcks;
+            }
+            else if ( event.message.type == MessageType::LiveOrdersAck ) {
+                uint32_t orderId = 0;
+                if ( deserializeLiveOrderAck( event.message.payload, orderId ) ) {
+                    TurnOrders * const collected = activeOrderCollection();
+                    if ( collected != nullptr ) {
+                        collected->orders.erase( std::remove_if( collected->orders.begin(), collected->orders.end(),
+                                                                 [orderId]( const PlayerOrder & order ) { return order.clientOrderId == orderId; } ),
+                                                 collected->orders.end() );
+                    }
+                }
             }
             else if ( event.message.type == MessageType::LobbyState ) {
                 LobbyStateMessage state;

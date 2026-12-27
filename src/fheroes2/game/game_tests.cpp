@@ -682,6 +682,57 @@ namespace
         return joined && result.decisions.size() == 1 && result.decisions[0].type == DecisionType::ButtonChoice && result.decisions[0].value == Dialog::YES;
     }
 
+    bool testDiplomacyMonsterJoin( const std::string & mapPath )
+    {
+        std::vector<PlayerColor> humanColors;
+        if ( !loadMapFixture( mapPath, humanColors ) || humanColors.empty() ) {
+            return false;
+        }
+
+        World & currentWorld = World::Get();
+        const int32_t runStart = findOpenHorizontalRun();
+        Heroes * hero = findHeroForColor( humanColors[0] );
+        if ( runStart < 0 || hero == nullptr ) {
+            return false;
+        }
+
+        hero->GetPath().Reset();
+        hero->SetMove( false );
+        hero->Move2Dest( runStart );
+        currentWorld.ClearFog( hero->GetColor() );
+        hero->GetArmy().Clean();
+        hero->GetArmy().JoinTroop( Monster( Monster::PEASANT ), 100, false );
+        hero->LearnSkill( Skill::Secondary( Skill::Secondary::DIPLOMACY, Skill::Level::EXPERT ) );
+        hero->GetKingdom().AddFundsResource( Funds( Resource::GOLD, 10000 ) );
+
+        const int32_t monsterTileIndex = runStart + 1;
+        Maps::setMonsterOnTile( currentWorld.getTile( monsterTileIndex ), Monster( Monster::PEASANT ), 5 );
+        Maps::setMonsterOnTileJoinCondition( currentWorld.getTile( monsterTileIndex ), Monster::JOIN_CONDITION_MONEY );
+        currentWorld.resetPathfinder();
+
+        const uint32_t peasantCountBefore = hero->GetArmy().GetCountMonsters( Monster( Monster::PEASANT ) );
+        const int32_t goldBefore = hero->GetKingdom().GetFunds().gold;
+
+        TurnOrders orders;
+        orders.color = hero->GetColor();
+        if ( !collectHeroMoveOrder( orders, *hero, monsterTileIndex ) ) {
+            return false;
+        }
+
+        std::vector<DecisionOrder> provided;
+        DecisionOrder join;
+        join.type = DecisionType::ButtonChoice;
+        join.value = Dialog::YES;
+        provided.push_back( join );
+
+        TurnResolutionResult result;
+        const fheroes2::GameMode mode = Game::ResolveTurnOrders( orders, result, false, &provided );
+        const uint32_t peasantCountAfter = hero->GetArmy().GetCountMonsters( Monster( Monster::PEASANT ) );
+        return mode == fheroes2::GameMode::CANCEL && peasantCountAfter == peasantCountBefore + 5 && hero->GetKingdom().GetFunds().gold < goldBefore
+               && currentWorld.getTile( monsterTileIndex ).getMainObjectType() != MP2::OBJ_MONSTER && !result.decisions.empty()
+               && result.decisions.front().type == DecisionType::ButtonChoice && result.decisions.front().value == Dialog::YES;
+    }
+
     bool testDecisionGoldOrExp( const std::string & mapPath )
     {
         std::vector<PlayerColor> humanColors;
@@ -5997,22 +6048,24 @@ return false;
         const int32_t clientGoldBefore = clientKingdom.GetFunds().gold;
         const int32_t clientWoodBefore = clientKingdom.GetFunds().wood;
         const bool clientTraded = executeMarketplaceTrade( clientKingdom, Resource::WOOD, Resource::GOLD, 1, 7 );
-        const bool clientQueued = clientTraded && clientOrders.empty();
+        const bool clientPendingUntilAck = clientTraded && clientOrders.orders.size() == 1 && clientOrders.orders.front().clientOrderId != 0;
         for ( int i = 0; i < 8; ++i ) {
             host.process();
         }
         const bool hostProcessedRemote = host.processPendingLiveMove();
         const bool remoteLiveApplied = hostProcessedRemote && clientKingdom.GetFunds().wood == clientWoodBefore - 1
                                        && clientKingdom.GetFunds().gold == clientGoldBefore + 7;
-        for ( int i = 0; i < 8; ++i ) {
+        for ( int i = 0; i < 8 && !clientOrders.empty(); ++i ) {
             client.process();
         }
+        const bool clientConfirmedAndCleared = clientOrders.empty();
         Game::setActiveNetworkSessionsForTests( nullptr, nullptr );
         setActiveOrderCollection( nullptr );
 
         client.shutdown();
         host.shutdown();
-        return hostTraded && hostQueued && hostLiveApplied && clientSawHostLive && clientTraded && clientQueued && remoteLiveApplied;
+        return hostTraded && hostQueued && hostLiveApplied && clientSawHostLive && clientTraded && clientPendingUntilAck && remoteLiveApplied
+               && clientConfirmedAndCleared;
     }
 
     bool testNetworkWorldObjectIdentityPreserved( const std::string & mapPath )
@@ -12712,6 +12765,7 @@ bool Game::RunOrderTests( const std::string & mapPath, const std::string & filte
         { "state.decision.marketplace_sequence", [&mapPath]() { return testDecisionMarketplace( mapPath ); } },
         { "state.decision.marketplace_during_order_collection", [&mapPath]() { return testDecisionMarketplaceDuringOrderCollection( mapPath ); } },
         { "state.decision.army_join_with_cost", [&mapPath]() { return testDecisionArmyJoinWithCost( mapPath ); } },
+        { "state.decision.diplomacy_monster_join", [&mapPath]() { return testDiplomacyMonsterJoin( mapPath ); } },
         { "state.decision.gold_or_exp", [&mapPath]() { return testDecisionGoldOrExp( mapPath ); } },
         { "state.decision.recruit_monster", [&mapPath]() { return testDecisionRecruitMonster( mapPath ); } },
         { "state.decision.arena_skill", [&mapPath]() { return testDecisionArenaSkill( mapPath ); } },
