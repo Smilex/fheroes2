@@ -1118,8 +1118,9 @@ IStreamBase & operator>>( IStreamBase & stream, PlayerOrder & order )
     stream >> type;
 
     order.type = static_cast<OrderType>( type );
-    stream >> order.heroId >> order.tileIndex >> order.spellId >> order.targetIndex >> order.objectIndex >> order.secondaryIndex >> order.count >> order.count2 >> order.path
-        >> order.pathShown >> order.payload >> order.destinationObjectType >> order.destinationObjectOwner >> order.clientOrderId;
+    stream >> order.heroId >> order.tileIndex >> order.spellId >> order.targetIndex >> order.objectIndex >> order.secondaryIndex >> order.count >> order.count2
+        >> order.path >> order.pathShown >> order.payload >> order.destinationObjectType >> order.destinationObjectOwner;
+    stream >> order.clientOrderId;
 
     return stream;
 }
