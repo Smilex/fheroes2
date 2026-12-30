@@ -275,10 +275,17 @@ their pending management preview until a matching `LiveOrdersAck`, and the host 
 from the final batch so an action is neither forgotten during another player's update nor applied twice.
 
 While sleeping/waiting after ending the turn, visible remote/AI movement follows with the camera until the local player
-manually pans the camera (mouse drag, map-edge scrolling or arrow hotkeys), which disables automatic following for the
-rest of that sleeping phase. Movement in fog is never followed. Camera panning and inertia remain active during waiting,
-and follow/pan state resets at the next turn start. The host still waits for every human player to end their turn before
-advancing the day and running AI turns.
+manually pans the camera (mouse drag, map-edge scrolling, arrow hotkeys or radar clicks), which disables automatic
+following for the rest of that sleeping phase. Movement in fog is never followed. Camera panning, waiting-screen UI
+panels/icon buttons, radar, status, system/kingdom inspection hotkeys and heroic-next selection remain responsive while
+sleeping; turn-mutating buttons are ignored. Follow/pan state resets at the next turn start.
+
+When a client submits a remote live hero move, the green path arrows remain visible and the waiting text/indicator shows
+that the move is queued until the host starts it, instead of flickering between preview updates. `TurnStart` is sent on
+the same reliable ordered control channel as the new-day world snapshot so sleeping clients apply the first state of the
+new day before beginning their turn. Lobby team numbers cycle forward with left click and backward with right click.
+
+The host still waits for every human player to end their turn before advancing the day and running AI turns.
 
 Lobby team assignments are also applied on clients when the host broadcasts lobby state, so allied visibility and
 movement/animation presentation match the host's teams on every connected client.

@@ -407,8 +407,18 @@ namespace
     void updateNetworkWaitDisplay( Interface::AdventureMap & interface, const std::string & displayMessage, std::string & lastRenderedMessage )
     {
         bool shouldRender = ( displayMessage != lastRenderedMessage );
+        if ( interface.needRedraw() ) {
+            shouldRender = true;
+        }
         Interface::GameArea & gameArea = interface.getGameArea();
         bool cameraMoved = gameArea.processCameraMovementEvents();
+        const fheroes2::Point cameraBeforePanelInput = gameArea.getCurrentCenterInPixels();
+        if ( interface.processNetworkWaitInterfaceEvents() != fheroes2::GameMode::CANCEL ) {
+            return;
+        }
+        if ( gameArea.getCurrentCenterInPixels() != cameraBeforePanelInput ) {
+            cameraMoved = true;
+        }
         const Settings & conf = Settings::Get();
         if ( !gameArea.isDragScroll() && conf.ScrollSpeed() != SCROLL_SPEED_NONE ) {
             if ( fheroes2::Cursor::isFocusActive() ) {
@@ -465,6 +475,30 @@ namespace
                 cameraMoved = true;
             }
         }
+        if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_NEXT_HERO ) ) {
+            interface.EventNextHero();
+            shouldRender = true;
+        }
+        else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_NEXT_TOWN ) ) {
+            interface.EventNextTown();
+            shouldRender = true;
+        }
+        else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_KINGDOM_SUMMARY ) ) {
+            interface.EventKingdomInfo();
+            shouldRender = true;
+        }
+        else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_PUZZLE_MAP ) ) {
+            interface.EventPuzzleMaps();
+            shouldRender = true;
+        }
+        else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_SYSTEM_OPTIONS ) ) {
+            interface.EventSystemDialog();
+            shouldRender = true;
+        }
+        else if ( HotKeyPressEvent( Game::HotKeyEvent::WORLD_VIEW_WORLD ) ) {
+            interface.EventViewWorld();
+            shouldRender = true;
+        }
         if ( cameraMoved ) {
             interface.markNetworkSleepCameraMoved();
             shouldRender = true;
@@ -475,7 +509,8 @@ namespace
         }
 
         if ( shouldRender ) {
-            interface.redraw( Interface::REDRAW_GAMEAREA );
+            interface.redraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR | Interface::REDRAW_RADAR_CURSOR | Interface::REDRAW_ICONS | Interface::REDRAW_BUTTONS
+                              | Interface::REDRAW_STATUS );
             drawNetworkWaitingOverlay( displayMessage );
             fheroes2::Display::instance().render();
             lastRenderedMessage = displayMessage;
@@ -643,6 +678,10 @@ namespace
 
     std::string clientWaitingText( const Network::ClientGameSession & session )
     {
+        if ( session.hasPendingLocalLiveMove() ) {
+            return _( "Waiting to start movement..." );
+        }
+
         const PlayerColor aiColor = session.activeAITurnColor();
         if ( aiColor != PlayerColor::NONE ) {
             return std::string( _( "Waiting for computer: " ) ) + lobbyColorName( session, aiColor ) + "...";
@@ -2157,6 +2196,51 @@ fheroes2::GameMode Interface::AdventureMap::StartGame()
     return res;
 }
 
+    fheroes2::GameMode Interface::AdventureMap::processNetworkWaitInterfaceEvents()
+    {
+        LocalEvent & le = LocalEvent::Get();
+        const Settings & conf = Settings::Get();
+        const bool isHiddenInterface = conf.isHideInterfaceEnabled();
+
+        if ( _statusPanel.isMouseCaptured() ) {
+            _statusPanel.QueueEventProcessing();
+            return fheroes2::GameMode::CANCEL;
+        }
+        if ( _buttonsPanel.isMouseCaptured() ) {
+            return _buttonsPanel.queueEventProcessing( false );
+        }
+        if ( _iconsPanel.isMouseCaptured() ) {
+            _iconsPanel.queueEventProcessing();
+            return fheroes2::GameMode::CANCEL;
+        }
+        if ( _radar.isMouseCaptured() ) {
+            _radar.QueueEventProcessing();
+            return fheroes2::GameMode::CANCEL;
+        }
+        if ( _gameArea.isDragScroll() ) {
+            return fheroes2::GameMode::CANCEL;
+        }
+
+        if ( ( !isHiddenInterface || conf.ShowStatus() ) && le.isMouseCursorPosInArea( _statusPanel.GetRect() ) ) {
+            _statusPanel.QueueEventProcessing();
+        }
+        else if ( ( !isHiddenInterface || conf.ShowButtons() ) && le.isMouseCursorPosInArea( _buttonsPanel.GetRect() ) ) {
+            return _buttonsPanel.queueEventProcessing( false );
+        }
+        else if ( ( !isHiddenInterface || conf.ShowIcons() ) && le.isMouseCursorPosInArea( _iconsPanel.GetRect() ) ) {
+            _iconsPanel.queueEventProcessing();
+        }
+        else if ( ( !isHiddenInterface || conf.ShowRadar() ) && le.isMouseCursorPosInArea( _radar.GetRect() ) ) {
+            _radar.QueueEventProcessing();
+        }
+        else if ( isHiddenInterface && conf.ShowControlPanel() && le.isMouseCursorPosInArea( _controlPanel.GetArea() ) ) {
+            // Keep the control panel clickable for options while sleeping.
+            return fheroes2::GameMode::CANCEL;
+        }
+
+        return fheroes2::GameMode::CANCEL;
+    }
+
 bool Interface::AdventureMap::animateNetworkLiveMove( const PlayerColor color, const PlayerOrder & order, const PlayerColor viewerColor, const bool interruptible )
 {
     if ( color == PlayerColor::NONE || order.type != OrderType::MoveHero ) {
@@ -2350,6 +2434,9 @@ fheroes2::GameMode Interface::AdventureMap::startNetworkClientGame()
             TurnOrders liveMove;
             const PlayerColor viewerColor = isSpectator ? PlayerColor::NONE : session->localColor();
             while ( session->takePendingLiveMove( liveMove ) ) {
+                if ( liveMove.color == viewerColor && !liveMove.orders.empty() ) {
+                    removePlanForHero( liveMove.orders.front().heroId );
+                }
                 if ( animateNetworkLiveMove( liveMove.color, liveMove.orders.front(), viewerColor ) ) {
                     animatedUpdate = true;
                 }
@@ -2588,6 +2675,7 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
     const std::vector<Game::DelayType> delayTypes = { Game::DelayType::CURRENT_HERO_DELAY, Game::DelayType::MAPS_DELAY };
 
     std::string lastNetworkWaitOverlay;
+    std::string lastMovementWaitOverlay;
 
     LocalEvent & le = LocalEvent::Get();
     Cursor & cursor = Cursor::Get();
@@ -2700,6 +2788,15 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                 const PlayerColor viewerColor = networkSession->localColor();
                 while ( networkSession->takePendingLiveMove( liveMove ) ) {
                     if ( liveMove.color == viewerColor ) {
+                        if ( !liveMove.orders.empty() ) {
+                            const int32_t startedHeroId = liveMove.orders.front().heroId;
+                            orders.orders.erase( std::remove_if( orders.orders.begin(), orders.orders.end(),
+                                                                 [startedHeroId]( const PlayerOrder & order ) {
+                                                                     return order.type == OrderType::MoveHero && order.heroId == startedHeroId;
+                                                                 } ),
+                                                 orders.orders.end() );
+                            removePlanForHero( startedHeroId );
+                        }
                         if ( animateNetworkLiveMove( liveMove.color, liveMove.orders.front(), viewerColor ) ) {
                             animateUpdate = true;
                         }
@@ -2758,6 +2855,14 @@ fheroes2::GameMode Interface::AdventureMap::HumanTurn( const bool isLoadedFromSa
                     _radar.SetHide( false );
                     _statusPanel.Reset();
                     _gameArea.SetUpdateCursor();
+                    redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
+                    validateFadeInAndRender();
+                }
+                if ( networkSession->hasPendingLocalLiveMove() ) {
+                    updateNetworkWaitDisplay( *this, _( "Waiting to start movement..." ), lastMovementWaitOverlay );
+                }
+                else if ( !lastMovementWaitOverlay.empty() ) {
+                    lastMovementWaitOverlay.clear();
                     redraw( REDRAW_GAMEAREA | REDRAW_RADAR | REDRAW_ICONS | REDRAW_BUTTONS | REDRAW_STATUS | REDRAW_BORDER );
                     validateFadeInAndRender();
                 }

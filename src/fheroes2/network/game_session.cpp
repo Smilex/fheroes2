@@ -750,7 +750,9 @@ namespace Network
     bool HostGameSession::requestOrders()
     {
         process();
-        return _session.broadcast( MessageType::TurnStart, {}, Channel::Orders, SendMode::ReliableOrdered );
+        // Keep TurnStart on the same reliable ordered channel as WorldState so
+        // clients always apply the new-day snapshot before beginning the turn.
+        return _session.broadcast( MessageType::TurnStart, {}, Channel::Control, SendMode::ReliableOrdered );
     }
 
     bool HostGameSession::broadcastLobbyStart()
@@ -2439,6 +2441,9 @@ namespace Network
         _lastStateHash = 0;
         _lastStateRevision = 0;
         _liveMoveAcks = 0;
+        _submittedLocalLiveMoves = 0;
+        _startedLocalLiveMoves = 0;
+        _completedLocalLiveMoves = 0;
         _allyBattleStream.reset();
         _interactiveBattleSession.reset();
         _pendingInteractiveBattles.clear();
@@ -2714,7 +2719,11 @@ namespace Network
         if ( !submitBattleSettings() ) {
             return false;
         }
-        return _session.send( MessageType::LiveMove, payload, Channel::Orders, SendMode::ReliableOrdered );
+        if ( !_session.send( MessageType::LiveMove, payload, Channel::Orders, SendMode::ReliableOrdered ) ) {
+            return false;
+        }
+        ++_submittedLocalLiveMoves;
+        return true;
     }
 
     bool ClientGameSession::submitLiveMove( const PlayerOrder & order )
@@ -2745,6 +2754,11 @@ namespace Network
             return false;
         }
         return _session.send( MessageType::LiveOrders, payload, Channel::Orders, SendMode::ReliableOrdered );
+    }
+
+    bool ClientGameSession::hasPendingLocalLiveMove() const
+    {
+        return _submittedLocalLiveMoves > std::max( _startedLocalLiveMoves, _completedLocalLiveMoves );
     }
 
     uint32_t ClientGameSession::liveMoveAcks() const
@@ -3179,6 +3193,9 @@ namespace Network
             _lastStateHash = 0;
             _lastStateRevision = 0;
             _liveMoveAcks = 0;
+            _submittedLocalLiveMoves = 0;
+            _startedLocalLiveMoves = 0;
+            _completedLocalLiveMoves = 0;
             _pendingDecisionRequests.clear();
             _allyBattleStream.reset();
             _currentBattleTrace = Battle::Trace{};
@@ -3329,11 +3346,15 @@ namespace Network
                 TurnOrders orders;
                 if ( deserializeTurnOrdersPayload( event.message.payload, orders ) && orders.orders.size() == 1
                      && orders.orders.front().type == OrderType::MoveHero ) {
+                    if ( orders.color == _localColor ) {
+                        ++_startedLocalLiveMoves;
+                    }
                     _pendingLiveMoves.push_back( std::move( orders ) );
                 }
             }
             else if ( event.message.type == MessageType::LiveMoveAck ) {
                 ++_liveMoveAcks;
+                ++_completedLocalLiveMoves;
             }
             else if ( event.message.type == MessageType::LiveOrdersAck ) {
                 uint32_t orderId = 0;

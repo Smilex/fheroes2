@@ -159,6 +159,12 @@ namespace Interface
 
         // Returns the planned move for a hero in the currently active order collection, if any.
         const PlayerOrder * findActivePlayerOrder( const Heroes & hero ) const;
+        const PlayerOrder * findPlannedPlayerOrder( const Heroes & hero ) const;
+        void removePlanForHero( int32_t heroId );
+
+        // Processes UI panel interactions while the local player is sleeping
+        // in a network game. Turn-mutating buttons are ignored.
+        fheroes2::GameMode processNetworkWaitInterfaceEvents();
 
         void mouseCursorAreaClickLeft( const int32_t tileIndex ) override;
         void mouseCursorAreaPressRight( const int32_t tileIndex ) const override;

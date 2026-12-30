@@ -2705,3 +2705,21 @@ no source edits before Step 0 map; no commits on master.
 - Verification: default Make build 127 passed, 0 failed; rebuilt GNS app bundle 134 passed, 0 failed with strict
   codesign valid; two-process adaptive live-move bot check matched state hash; ZIP SHA-256
   `80bd9eb457643da1f76e938393bbfe4720796abe68d767b354267c886b66163f`.
+
+## Lobby team cycling, turn-start ordering and waiting UI polish
+
+- Host lobby team selection now cycles teams backward with right click (wrapping around) while left click keeps
+  cycling forward.
+- `TurnStart` is broadcast on the reliable ordered `Control` channel after the new-day world-state snapshot so sleeping
+  clients always apply the day-start state before beginning the new turn.
+- Client-side local live moves now keep their planned path arrows and order until the host broadcasts the matching
+  `LiveMoveStart`, showing `Waiting to start movement...` while queued and preserving planned path display even while
+  another hero's preview animation temporarily clears order collection.
+- Waiting/sleeping screens now process safe UI interactions: status panel, hero/castle icons, radar clicks, next
+  hero/town, kingdom summary, puzzle map, view-world and system-options hotkeys, plus Next Hero/Kingdom/System buttons
+  while ignoring turn-mutating buttons. Camera/media/radar/icon/status redraws keep overlays stable.
+- Keeping planned path display and pending-live-move feedback also reduces green path-arrow flicker during remote
+  movement.
+- Verification: default Make build 127 passed, 0 failed; rebuilt GNS app bundle 134 passed, 0 failed with strict
+  codesign valid; two-process adaptive live-move bot check matched state hash; ZIP SHA-256
+  `b58776b0504cdec2a1f42d08fe3e6c7f2966e43cd1f704e028d23592eccb68e5`.

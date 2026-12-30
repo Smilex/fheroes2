@@ -720,8 +720,11 @@ void Interface::GameArea::Redraw( fheroes2::Image & dst, int flag, bool isPuzzle
         Route::Path plannedPath( *currentHero );
         const Route::Path * pathPtr = nullptr;
 
-        if ( const PlayerOrder * order = Interface::AdventureMap::Get().findActivePlayerOrder( *currentHero );
-             order != nullptr && order->pathShown && isHeroMoveOrderPathValid( *currentHero, *order ) ) {
+        const PlayerOrder * order = Interface::AdventureMap::Get().findActivePlayerOrder( *currentHero );
+        if ( order == nullptr ) {
+            order = Interface::AdventureMap::Get().findPlannedPlayerOrder( *currentHero );
+        }
+        if ( order != nullptr && order->pathShown && isHeroMoveOrderPathValid( *currentHero, *order ) ) {
             plannedPath.setPath( order->path );
             plannedPath.Show();
             pathPtr = &plannedPath;

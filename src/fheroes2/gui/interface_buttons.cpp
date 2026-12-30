@@ -128,7 +128,7 @@ void Interface::ButtonsPanel::_redraw()
     _buttonSystem.draw();
 }
 
-fheroes2::GameMode Interface::ButtonsPanel::queueEventProcessing()
+fheroes2::GameMode Interface::ButtonsPanel::queueEventProcessing( const bool allowTurnActions )
 {
     captureMouse();
 
@@ -159,12 +159,16 @@ fheroes2::GameMode Interface::ButtonsPanel::queueEventProcessing()
     };
 
     drawOnPressOrRelease( _buttonNextHero, _nextHeroRect );
-    drawOnPressOrRelease( _buttonHeroMovement, _heroMovementRect );
+    if ( allowTurnActions ) {
+        drawOnPressOrRelease( _buttonHeroMovement, _heroMovementRect );
+        drawOnPressOrRelease( _buttonSpell, _spellRect );
+        drawOnPressOrRelease( _buttonEndTurn, _endTurnRect );
+    }
     drawOnPressOrRelease( _buttonKingdom, _kingdomRect );
-    drawOnPressOrRelease( _buttonSpell, _spellRect );
-    drawOnPressOrRelease( _buttonEndTurn, _endTurnRect );
-    drawOnPressOrRelease( _buttonAdventure, _adventureRect );
-    drawOnPressOrRelease( _buttonFile, _fileRect );
+    if ( allowTurnActions ) {
+        drawOnPressOrRelease( _buttonAdventure, _adventureRect );
+        drawOnPressOrRelease( _buttonFile, _fileRect );
+    }
     drawOnPressOrRelease( _buttonSystem, _systemRect );
 
     fheroes2::GameMode res = fheroes2::GameMode::CANCEL;
@@ -176,14 +180,14 @@ fheroes2::GameMode Interface::ButtonsPanel::queueEventProcessing()
     else if ( _buttonNextHero.isEnabled() && le.MouseClickLeft( _nextHeroRect ) ) {
         _interface.EventNextHero();
     }
-    else if ( _buttonHeroMovement.isEnabled() && le.MouseClickLeft( _heroMovementRect ) ) {
+    else if ( allowTurnActions && _buttonHeroMovement.isEnabled() && le.MouseClickLeft( _heroMovementRect ) ) {
         res = _interface.EventHeroMovement();
     }
     // The 'MouseLongPressLeft()' for '_heroMovementRect' should be called only if current hero
     // has valid path not to trigger the '_mouseButtonLongPressDelay'.
     // The inlined 'isMouseLeftButtonPressedInArea()' method is called not to call 'isValidForMovement()'
     // method every time this button is enabled.
-    else if ( _buttonHeroMovement.isEnabled() && le.isMouseLeftButtonPressedInArea( _heroMovementRect ) &&
+    else if ( allowTurnActions && _buttonHeroMovement.isEnabled() && le.isMouseLeftButtonPressedInArea( _heroMovementRect ) &&
               []() {
                   const Heroes * currentHero = GetFocusHeroes();
                   assert( currentHero != nullptr );
@@ -201,16 +205,16 @@ fheroes2::GameMode Interface::ButtonsPanel::queueEventProcessing()
     else if ( le.MouseClickLeft( _kingdomRect ) ) {
         _interface.EventKingdomInfo();
     }
-    else if ( _buttonSpell.isEnabled() && le.MouseClickLeft( _spellRect ) ) {
+    else if ( allowTurnActions && _buttonSpell.isEnabled() && le.MouseClickLeft( _spellRect ) ) {
         _interface.EventCastSpell();
     }
-    else if ( le.MouseClickLeft( _endTurnRect ) ) {
+    else if ( allowTurnActions && le.MouseClickLeft( _endTurnRect ) ) {
         res = _interface.EventEndTurn();
     }
-    else if ( le.MouseClickLeft( _adventureRect ) ) {
+    else if ( allowTurnActions && le.MouseClickLeft( _adventureRect ) ) {
         res = _interface.EventAdventureDialog();
     }
-    else if ( le.MouseClickLeft( _fileRect ) ) {
+    else if ( allowTurnActions && le.MouseClickLeft( _fileRect ) ) {
         res = _interface.EventFileDialog();
     }
     else if ( le.MouseClickLeft( _systemRect ) ) {

@@ -6858,7 +6858,7 @@ return false;
 
         host.gameSession().beginTurn();
         if ( !host.gameSession().submitLocalLiveMove( hostOrders.orders.front() )
-             || !client.gameSession().submitLiveMove( clientOrders.orders.front() ) ) {
+             || !client.gameSession().submitLiveMove( clientOrders.orders.front() ) || !client.gameSession().hasPendingLocalLiveMove() ) {
             return false;
         }
         host.process();
@@ -6908,6 +6908,9 @@ return false;
         }
         for ( int i = 0; i < 4; ++i ) {
             client.process();
+        }
+        if ( client.gameSession().hasPendingLocalLiveMove() ) {
+            return false;
         }
 
         // End-of-turn resolution must preserve already executed live moves.

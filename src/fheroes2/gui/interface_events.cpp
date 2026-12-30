@@ -244,6 +244,20 @@ void Interface::AdventureMap::seedPlannedHeroPaths( TurnOrders & orders )
     }
 }
 
+const PlayerOrder * Interface::AdventureMap::findPlannedPlayerOrder( const Heroes & hero ) const
+{
+    const auto iter = _plannedHeroPaths.find( hero.GetID() );
+    if ( iter == _plannedHeroPaths.end() || iter->second.color != hero.GetColor() || iter->second.order.type != OrderType::MoveHero ) {
+        return nullptr;
+    }
+    return &iter->second.order;
+}
+
+void Interface::AdventureMap::removePlanForHero( const int32_t heroId )
+{
+    removePlannedHeroPath( heroId );
+}
+
 bool Interface::AdventureMap::submitActiveNetworkLiveMove( Heroes & hero )
 {
     if ( _activeOrders == nullptr || !Settings::Get().IsGameType( Game::TYPE_NETWORK ) || !hero.MayStillMove( true, true ) ) {
@@ -269,14 +283,16 @@ bool Interface::AdventureMap::submitActiveNetworkLiveMove( Heroes & hero )
         return false;
     }
 
-    _activeOrders->orders.erase( std::remove_if( _activeOrders->orders.begin(), _activeOrders->orders.end(),
-                                                 [&orderCopy]( const PlayerOrder & queued ) {
-                                                     return ( queued.type != OrderType::MoveHero && queued.clientOrderId == 0 )
-                                                            || ( queued.heroId == orderCopy.heroId && queued.type == OrderType::MoveHero
-                                                                 && queued.tileIndex == orderCopy.tileIndex );
-                                                 } ),
-                                  _activeOrders->orders.end() );
-    removePlannedHeroPath( orderCopy.heroId );
+    if ( !Game::isNetworkClient() ) {
+        _activeOrders->orders.erase( std::remove_if( _activeOrders->orders.begin(), _activeOrders->orders.end(),
+                                                     [&orderCopy]( const PlayerOrder & queued ) {
+                                                         return ( queued.type != OrderType::MoveHero && queued.clientOrderId == 0 )
+                                                                || ( queued.heroId == orderCopy.heroId && queued.type == OrderType::MoveHero
+                                                                     && queued.tileIndex == orderCopy.tileIndex );
+                                                     } ),
+                                      _activeOrders->orders.end() );
+        removePlannedHeroPath( orderCopy.heroId );
+    }
     _gameArea.SetRedraw();
     _buttonsPanel.setRedraw();
     return true;

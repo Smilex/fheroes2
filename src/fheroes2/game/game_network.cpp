@@ -753,10 +753,12 @@ namespace
                         redraw = true;
                         break;
                     }
-                    if ( le.MouseClickLeft( teamRects[i] ) ) {
+                    const bool teamLeftClick = le.MouseClickLeft( teamRects[i] );
+                    const bool teamRightClick = le.MouseClickRight( teamRects[i] );
+                    if ( teamLeftClick || teamRightClick ) {
                         const Network::LobbySlot & slot = drawnSlots[i];
                         const uint32_t maxTeam = static_cast<uint32_t>( std::max<size_t>( 1, drawnSlots.size() ) );
-                        const uint32_t nextTeam = ( slot.team % maxTeam ) + 1;
+                        const uint32_t nextTeam = teamRightClick ? ( slot.team <= 1 ? maxTeam : slot.team - 1 ) : ( slot.team % maxTeam ) + 1;
                         if ( lobby.setTeam( slot.color, nextTeam ) ) {
                             feedback.clear();
                         }
